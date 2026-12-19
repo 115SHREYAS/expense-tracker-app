@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
-import { ArrowLeftRight, ChartPie, ChevronDown, LayoutDashboard, LogOut, Upload } from "lucide-react";
+import { ArrowLeftRight, ChartPie, LayoutDashboard, LogOut, Upload } from "lucide-react";
 import { useAuth } from "../context/useAuth";
 import ThemeSwitch from "./ThemeSwitch";
 import { Brand } from "./UI";
 
 const navigation = [
-  { path: "/", label: "Dashboard", icon: LayoutDashboard },
+  { path: "/", label: "Overview", icon: LayoutDashboard },
   { path: "/transactions", label: "Transactions", icon: ArrowLeftRight },
   { path: "/budgets", label: "Budgets", icon: ChartPie },
   { path: "/upload", label: "Import", icon: Upload },
@@ -36,12 +36,13 @@ function Account() {
       if (event.key === "Escape") { setOpen(false); trigger.current?.focus(); }
     }}>
       <button ref={trigger} aria-label="Account" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span>{user?.email.charAt(0).toUpperCase()}</span><ChevronDown size={15} />
+        <span>{user?.email.charAt(0).toUpperCase()}</span>
       </button>
       {open && (
         <div className="account-menu">
           <p className="break-all">{user?.email}</p>
-          <button onClick={logout}><LogOut size={16} />Sign out</button>
+          <div className="appearance-row">Theme <ThemeSwitch /></div>
+          <button className="sign-out" onClick={logout}><LogOut size={16} />Sign out</button>
         </div>
       )}
     </div>
@@ -65,10 +66,7 @@ export default function Layout() {
               <NavLink key={path} to={path} end><Icon size={17} />{label}</NavLink>
             ))}
           </nav>
-          <div className="flex items-center gap-3 sm:gap-5">
-            <ThemeSwitch />
-            <Account />
-          </div>
+          <Account />
         </div>
       </header>
       <main className="wrap page"><Outlet /></main>

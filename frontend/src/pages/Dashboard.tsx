@@ -55,15 +55,24 @@ async function loadDashboard(period: Period) {
   return { summary: summary.data, categories: breakdown.data, series, recent: recent.data.transactions };
 }
 
-function Balance({ summary }: { summary: Summary }) {
+function CashFlow({ summary, series }: { summary: Summary; series: TimePoint[] }) {
   return (
-    <section className="balance numbers" aria-label="Financial summary">
-      <div className="balance-label">Net balance</div>
-      <div className="net">{money(summary.totalIncome - summary.totalExpense)}</div>
-      <div className="cash-flow">
-        <div><span><ArrowDownLeft size={16} />Income</span><strong>{money(summary.totalIncome)}</strong></div>
-        <div><span><ArrowUpRight size={16} />Expenses</span><strong>{money(summary.totalExpense)}</strong></div>
-      </div>
+    <section className="cash-flow numbers" aria-label="Financial summary">
+      <SpendingChart data={series} balance={summary.totalIncome - summary.totalExpense} />
+      <dl className="cash-totals">
+        <div>
+          <dt>Income <ArrowDownLeft size={20} /></dt>
+          <dd>{money(summary.totalIncome)}</dd>
+        </div>
+        <div>
+          <dt>Expenses <ArrowUpRight size={20} /></dt>
+          <dd>{money(summary.totalExpense)}</dd>
+        </div>
+        <div className="cash-count">
+          <dt>Transactions</dt>
+          <dd className="amount">{summary.transactionCount}</dd>
+        </div>
+      </dl>
     </section>
   );
 }
@@ -78,7 +87,7 @@ function BudgetTracker() {
   const budgets = useResource(currentBudgets);
   const month = new Date().toLocaleDateString("en-IN", { month: "long" });
   return (
-    <section className="panel padded">
+    <section className="budget-tracker">
       <div className="section-heading">
         <h2>{month} budgets</h2>
         <Link className="text-button" to="/budgets">Manage</Link>
@@ -106,22 +115,22 @@ function BudgetTracker() {
   );
 }
 
-function Recent({ items, count }: { items: Transaction[]; count: number }) {
+function Recent({ items }: { items: Transaction[] }) {
   return (
-    <section className="panel padded">
+    <section className="activity">
       <div className="section-heading">
         <h2>Recent transactions</h2>
         <Link className="text-button" to="/transactions">View all</Link>
       </div>
-      <p className="muted mt-1 text-sm">{count} {count === 1 ? "transaction" : "transactions"} in this period</p>
-      <ul className="recent-list">
+      <ul className="activity-list">
         {items.map(t => (
           <li key={t.id}>
-            <CategoryIcon name={t.isSplit ? "split" : t.category?.icon} />
-            <div className="min-w-0">
-              <p className="truncate font-semibold" title={t.description}>{t.description}</p>
-              <p className="muted text-xs">{transactionDate(t.date)}</p>
+            <div className="merchant">
+              <CategoryIcon name={t.isSplit ? "split" : t.category?.icon} />
+              <span className="truncate" title={t.description}>{t.description}</span>
             </div>
+            <span className="muted activity-category">{t.isSplit ? "Split payment" : t.category?.name || "Uncategorized"}</span>
+            <time className="muted" dateTime={t.date}>{transactionDate(t.date)}</time>
             <span className={t.type === "CREDIT" ? "income amount" : "amount"}>{t.type === "CREDIT" ? "+" : "−"}{money(t.amount)}</span>
           </li>
         ))}
@@ -139,7 +148,7 @@ export default function Dashboard() {
   return (
     <>
       <div className="page-heading">
-        <h1>Dashboard</h1>
+        <h1>Cash flow</h1>
         <div className="actions">
           <label className="period">
             <CalendarDays size={16} />
@@ -153,15 +162,14 @@ export default function Dashboard() {
       </div>
       {!data ? <Pending {...dashboard} /> : (
         <div className="dashboard-grid">
-          <Balance summary={data.summary} />
+          <CashFlow summary={data.summary} series={data.series} />
           {data.summary.transactionCount > 0 ? (
             <>
-              <SpendingChart data={data.series} />
+              <Recent items={data.recent} />
               <CategoryChart data={data.categories} />
-              <Recent items={data.recent} count={data.summary.transactionCount} />
             </>
           ) : (
-            <section className="panel empty">
+            <section className="empty">
               <ReceiptText size={32} />
               <h2>No transactions in this period</h2>
               <p>Add a transaction or import a bank statement to see your spending here.</p>

@@ -13,11 +13,11 @@ const icons: Record<string, LucideIcon> = {
 
 export function CategoryIcon({ name }: { name?: string }) {
   const Icon = icons[name ?? ""] ?? Tag;
-  return <span className="category-icon" data-icon={name}><Icon size={17} /></span>;
+  return <span className="category-icon"><Icon size={17} /></span>;
 }
 
 export function Brand() {
-  return <span className="brand"><img width="38" height="38" src="/mark.svg" alt="" />Expense Tracker</span>;
+  return <span className="brand"><img width="31" height="31" src="/mark.svg" alt="" />Expense Tracker</span>;
 }
 
 export function Notice({ children }: { children: ReactNode }) {

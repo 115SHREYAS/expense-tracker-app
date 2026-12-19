@@ -161,7 +161,7 @@ export default function Transactions() {
         </div>
       </div>
 
-      <section className="panel ledger">
+      <section className="ledger">
         <div className="search-tools">
           <div className="input-wrap">
             <Search size={17} />

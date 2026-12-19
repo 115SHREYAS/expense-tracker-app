@@ -82,7 +82,7 @@ export default function UploadPage() {
         </section>
       ) : (
         <div className="import-body">
-          <form className="panel import-form" onSubmit={upload}>
+          <form className="import-form" onSubmit={upload}>
             <fieldset disabled={uploading}>
               <legend>Choose your bank</legend>
               <div className="form-pair">

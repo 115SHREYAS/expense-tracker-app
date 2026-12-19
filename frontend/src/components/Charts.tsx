@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChartColumn, ChartSpline } from "lucide-react";
+import { ChartColumn, ChartLine } from "lucide-react";
 import {
   Area, Bar, CartesianGrid, Cell, ComposedChart, Pie, PieChart, ResponsiveContainer,
   Tooltip, XAxis, YAxis,
@@ -20,10 +20,10 @@ export interface TimePoint {
   amount: number;
 }
 
-const colors = ["var(--chart)", "#edb058", "#70b3c4", "#ad91c8", "#df8166", "#9ab796"];
+const colors = ["var(--chart)", "#f1c179", "#b1b8cf", "#76809b", "#c47a60", "#7a665b"];
 const tooltip = {
   background: "var(--surface)", border: "1px solid var(--line)", color: "var(--ink)",
-  borderRadius: 10, fontSize: 13, boxShadow: "0 4px 20px #001e171a",
+  borderRadius: 7, fontSize: 13, boxShadow: "0 4px 20px #0002",
 };
 
 function formatTick(value: string) {
@@ -33,49 +33,54 @@ function formatTick(value: string) {
   });
 }
 
-const compactMoney = new Intl.NumberFormat("en-IN", {
-  notation: "compact", maximumFractionDigits: 1, style: "currency", currency: "INR",
-});
-
-export function SpendingChart({ data }: { data: TimePoint[] }) {
+export function SpendingChart({ data, balance }: { data: TimePoint[]; balance: number }) {
   const [bars, setBars] = useState(false);
   const empty = data.every(item => !item.amount);
+  const label = data[0]?.date.length === 7 ? "Monthly spending" : "Daily spending";
 
   return (
-    <section className="panel padded">
-      <div className="section-heading">
-        <h2>Spending trend</h2>
-        <div className="chart-switch" role="group" aria-label="Chart type">
-          <button aria-label="Line chart" aria-pressed={!bars} onClick={() => setBars(false)}><ChartSpline size={17} /></button>
-          <button aria-label="Bar chart" aria-pressed={bars} onClick={() => setBars(true)}><ChartColumn size={17} /></button>
+    <div className="trend">
+      <div className="trend-heading">
+        <div>
+          <h2>Net balance</h2>
+          <div className="net">{money(balance)}</div>
         </div>
+        {!empty && (
+          <div className="chart-options">
+            <span>{label}</span>
+            <div className="chart-switch" role="group" aria-label="Chart type">
+              <button aria-label="Line chart" title="Line chart" aria-pressed={!bars} onClick={() => setBars(false)}><ChartLine size={16} /></button>
+              <button aria-label="Bar chart" title="Bar chart" aria-pressed={bars} onClick={() => setBars(true)}><ChartColumn size={16} /></button>
+            </div>
+          </div>
+        )}
       </div>
-      {empty ? <div className="chart-empty">No expenses in this period.</div> :
-        <div className="trend-chart">
+      {empty ? <div className="trend-chart chart-empty">No expenses in this period.</div> :
+        <div className="trend-chart" role="group" aria-label={label + " in rupees"}>
           <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 320, height: 186 }}>
-            <ComposedChart data={data} margin={{ top: 8, right: 9, left: 0, bottom: 0 }}>
+            <ComposedChart data={data} margin={{ top: 7, right: 4, left: 3, bottom: 1 }}>
               <defs>
                 <linearGradient id="spending-fill" x1="0" x2="0" y1="0" y2="1">
-                  <stop offset="0%" stopColor="var(--chart)" stopOpacity={0.25} />
+                  <stop offset="0%" stopColor="var(--chart)" stopOpacity={0.32} />
                   <stop offset="100%" stopColor="var(--chart)" stopOpacity={0.01} />
                 </linearGradient>
               </defs>
-              <CartesianGrid stroke="var(--line)" strokeDasharray="4 5" vertical={false} />
-              <XAxis dataKey="date" tickLine={false} axisLine={false} minTickGap={20} tickMargin={12}
+              <CartesianGrid stroke="var(--line)" vertical={false} />
+              <XAxis dataKey="date" tickLine={false} axisLine={false} minTickGap={48} tickMargin={12}
+                interval="preserveStartEnd"
                 tick={{ fill: "var(--muted)", fontSize: 12 }} tickFormatter={formatTick} />
-              <YAxis tickLine={false} axisLine={false} tickMargin={8} width={54}
-                tick={{ fill: "var(--muted)", fontSize: 12 }} tickFormatter={value => compactMoney.format(value)} />
+              <YAxis hide tickCount={4} />
               <Tooltip contentStyle={tooltip} cursor={{ stroke: "var(--field-line)", fill: "var(--soft)" }}
                 labelFormatter={value => formatTick(String(value))} itemStyle={{ color: "var(--ink)" }}
                 formatter={value => [money(Number(value)), "Spent"]} />
-              {bars ? <Bar dataKey="amount" fill="var(--chart)" radius={[4, 4, 0, 0]} maxBarSize={38} isAnimationActive={false} />
-                : <Area dataKey="amount" type="monotone" fill="url(#spending-fill)" stroke="var(--chart)"
-                  strokeWidth={2.5} dot={data.length === 1} activeDot={{ r: 5 }} isAnimationActive={false} />}
+              {bars ? <Bar dataKey="amount" fill="var(--chart)" radius={[2, 2, 0, 0]} maxBarSize={38} isAnimationActive={false} />
+                : <Area dataKey="amount" type="linear" fill="url(#spending-fill)" stroke="var(--chart)"
+                  strokeWidth={2.6} dot={data.length === 1} activeDot={{ r: 4 }} isAnimationActive={false} />}
             </ComposedChart>
           </ResponsiveContainer>
         </div>
       }
-    </section>
+    </div>
   );
 }
 
@@ -88,7 +93,7 @@ export function CategoryChart({ data }: { data: Breakdown[] }) {
   ];
 
   return (
-    <section className="panel padded">
+    <section className="category-overview">
       <div className="section-heading">
         <h2>By category</h2>
         {total > 0 && <button className="text-button" onClick={() => setDetails(true)}>View details</button>}
@@ -99,7 +104,7 @@ export function CategoryChart({ data }: { data: Breakdown[] }) {
             <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 182, height: 182 }}>
               <PieChart>
                 <Pie data={groups} dataKey="total" nameKey="categoryName" innerRadius="73%" outerRadius="100%"
-                  stroke="var(--surface)" strokeWidth={2} startAngle={90} endAngle={-270} isAnimationActive={false}>
+                  stroke="var(--canvas)" strokeWidth={3} startAngle={90} endAngle={-270} isAnimationActive={false}>
                   {groups.map((group, index) => <Cell key={group.categoryName} fill={colors[index]} />)}
                 </Pie>
                 <Tooltip contentStyle={tooltip} itemStyle={{ color: "var(--ink)" }} formatter={value => money(Number(value))} />

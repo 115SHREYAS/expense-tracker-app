@@ -85,12 +85,15 @@ function BudgetSummary({ budgets }: { budgets: Budget[] }) {
   const total = budgets.reduce((sum, b) => sum + b.amount, 0);
   const spent = budgets.reduce((sum, b) => sum + b.spent, 0);
   const remaining = Math.round((total - spent) * 100) / 100;
+  const used = total > 0 ? (spent / total) * 100 : 0;
 
   return (
-    <section className="budget-total numbers">
+    <section className="budget-total numbers" data-status={remaining < 0 ? "over" : "under"}>
       <h2>{remaining < 0 ? "Over budget" : "Remaining budget"}</h2>
-      <p className="amount">{money(Math.abs(remaining))}</p>
+      <p className="remaining">{money(Math.abs(remaining))}</p>
+      <Progress value={used} />
       <dl>
+        <div><dt>Budget used</dt><dd>{Math.round(used)}%</dd></div>
         <div><dt>Total budget</dt><dd>{money(total)}</dd></div>
         <div><dt>Spent in these categories</dt><dd>{money(spent)}</dd></div>
       </dl>
@@ -131,7 +134,7 @@ export default function Budgets() {
         </div>
       </div>
       {!budgets ? <Pending {...state} /> : budgets.length === 0 ? (
-        <div className="empty panel">
+        <div className="empty">
           <Target size={34} />
           <h2>No budgets for {label}</h2>
           <p>Pick a category and set a spending limit for the month.</p>
@@ -140,7 +143,7 @@ export default function Budgets() {
       ) : (
         <div className="budgets">
           <BudgetSummary budgets={budgets} />
-          <section className="panel padded">
+          <section className="budget-categories">
             <h2>Category budgets</h2>
             <ul>
               {budgets.map(b => {

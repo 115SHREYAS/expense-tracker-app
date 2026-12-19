@@ -1,10 +1,12 @@
 import { useState, useLayoutEffect, type ReactNode } from "react";
 import { ThemeContext, type Theme } from "./useTheme";
 
+const appearanceKey = "expense-tracker:carbon:appearance";
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>(() => {
-    const stored = localStorage.getItem("theme");
-    return stored === "light" || stored === "dark" ? stored : "system";
+    const stored = localStorage.getItem(appearanceKey);
+    return stored === "light" || stored === "system" ? stored : "dark";
   });
 
   useLayoutEffect(() => {
@@ -14,7 +16,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       document.documentElement.classList.toggle("dark", dark);
     };
     apply();
-    localStorage.setItem("theme", theme);
+    localStorage.setItem(appearanceKey, theme);
     if (theme === "system") {
       media.addEventListener("change", apply);
       return () => media.removeEventListener("change", apply);

@@ -35,7 +35,10 @@ export default function Login() {
   return (
     <main className="auth">
       <header><Brand /><ThemeSwitch /></header>
-      <div className="auth-art" aria-hidden="true" />
+      <picture className="auth-art">
+        <source media="(max-width: 780px)" srcSet="/sunset-wide.webp" />
+        <img src="/sunset.webp" alt="" width="1122" height="1402" fetchPriority="high" />
+      </picture>
       <section className="auth-content">
         <h1>{registering ? "Create an account" : "Welcome back"}</h1>
         <p>{registering ? "Start tracking your spending and monthly budgets." : "Sign in to your Expense Tracker account."}</p>
