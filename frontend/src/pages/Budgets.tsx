@@ -1,290 +1,178 @@
-import { useState, useEffect, useCallback } from "react";
-import api from "../lib/api";
-import { Plus, Pencil, Trash2, ChevronLeft, ChevronRight, X, Check } from "lucide-react";
-import TargetIllustration from "../components/illustrations/TargetIllustration";
+import { useCallback, useState, type FormEvent } from "react";
+import { ChevronLeft, ChevronRight, Pencil, Plus, Target, Trash2 } from "lucide-react";
+import api, { errorMessage } from "../lib/api";
+import { money, type Category } from "../lib/finance";
+import { useResource } from "../lib/useResource";
+import { CategoryIcon, Dialog, Notice, Pending, Progress } from "../components/UI";
+import "./Budgets.css";
 
-interface BudgetItem {
+interface Budget {
   id: string;
   categoryId: string;
   categoryName: string;
   categoryIcon: string;
   amount: number;
   spent: number;
-  month: number;
-  year: number;
 }
 
-interface Category {
-  id: string;
-  name: string;
-  icon: string;
-}
+type Action = { type: "add" } | { type: "edit" | "delete"; budget: Budget };
 
-const MONTH_NAMES = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December",
-];
-
-export default function Budgets() {
-  const now = new Date();
-  const [month, setMonth] = useState(now.getMonth() + 1);
-  const [year, setYear] = useState(now.getFullYear());
-  const [budgets, setBudgets] = useState<BudgetItem[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editAmount, setEditAmount] = useState("");
-  const [formData, setFormData] = useState({ categoryId: "", amount: "" });
+function BudgetDialog({ action, categories, period, onClose, onSaved }: {
+  action: Action; categories: Category[]; period: Date; onClose: () => void; onSaved: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const title = { add: "Add budget", edit: "Edit budget", delete: "Delete budget" }[action.type];
+  const month = period.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
 
-  const formatCurrency = (amount: number) =>
-    new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(amount);
-
-  const fetchBudgets = useCallback(async () => {
-    try {
-      setLoading(true);
-      const [budgetRes, catRes] = await Promise.all([
-        api.get("/budgets", { params: { month, year } }),
-        api.get("/categories"),
-      ]);
-      setBudgets(budgetRes.data.budgets);
-      setCategories(catRes.data);
-    } catch (err) {
-      console.error("Failed to fetch budgets:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, [month, year]);
-
-  useEffect(() => {
-    fetchBudgets();
-  }, [fetchBudgets]);
-
-  const prevMonth = () => {
-    if (month === 1) { setMonth(12); setYear(year - 1); }
-    else setMonth(month - 1);
-  };
-
-  const nextMonth = () => {
-    if (month === 12) { setMonth(1); setYear(year + 1); }
-    else setMonth(month + 1);
-  };
-
-  const getPercentage = (spent: number, amount: number) =>
-    amount > 0 ? Math.round((spent / amount) * 100) : 0;
-
-  const getStatusColor = (pct: number) => {
-    if (pct >= 100) return { bar: "bg-red-500", text: "text-red-600", bg: "bg-red-50 dark:bg-red-900/30" };
-    if (pct >= 80) return { bar: "bg-amber-500", text: "text-amber-600", bg: "bg-amber-50 dark:bg-amber-900/30" };
-    return { bar: "bg-green-500", text: "text-green-600", bg: "bg-green-50 dark:bg-green-900/30" };
-  };
-
-  // Categories not already budgeted this month
-  const availableCategories = categories.filter(
-    (c) => !budgets.some((b) => b.categoryId === c.id)
-  );
-
-  const handleCreate = async () => {
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const amount = Number(data.get("amount"));
+    setBusy(true);
     setError("");
-    if (!formData.categoryId || !formData.amount) {
-      setError("Please select a category and enter an amount");
-      return;
-    }
     try {
-      await api.post("/budgets", {
-        categoryId: formData.categoryId,
-        amount: parseFloat(formData.amount),
-        month,
-        year,
-      });
-      setShowForm(false);
-      setFormData({ categoryId: "", amount: "" });
-      fetchBudgets();
-    } catch (err: any) {
-      setError(err.response?.data?.error || "Failed to create budget");
-    }
-  };
-
-  const handleUpdate = async (id: string) => {
-    if (!editAmount || parseFloat(editAmount) <= 0) return;
-    try {
-      await api.put(`/budgets/${id}`, { amount: parseFloat(editAmount) });
-      setEditingId(null);
-      fetchBudgets();
+      if (action.type === "add") {
+        await api.post("/budgets", {
+          categoryId: data.get("categoryId"), amount, month: period.getMonth() + 1, year: period.getFullYear(),
+        });
+      } else if (action.type === "edit") {
+        await api.put("/budgets/" + action.budget.id, { amount });
+      } else {
+        await api.delete("/budgets/" + action.budget.id);
+      }
+      onSaved();
     } catch (err) {
-      console.error("Failed to update budget:", err);
+      setError(errorMessage(err, "Couldn't update your budgets. Try again."));
+      setBusy(false);
     }
-  };
-
-  const handleDelete = async (id: string) => {
-    try {
-      await api.delete(`/budgets/${id}`);
-      fetchBudgets();
-    } catch (err) {
-      console.error("Failed to delete budget:", err);
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-20">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
-      </div>
-    );
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Monthly Budgets</h1>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 bg-gray-100 dark:bg-gray-800 rounded-lg p-1">
-            <button onClick={prevMonth} className="p-1.5 hover:bg-white dark:hover:bg-gray-600 rounded-md transition-colors text-gray-700 dark:text-gray-300">
-              <ChevronLeft size={16} />
-            </button>
-            <span className="text-sm font-medium px-2 min-w-[130px] text-center text-gray-900 dark:text-gray-100">
-              {MONTH_NAMES[month - 1]} {year}
-            </span>
-            <button onClick={nextMonth} className="p-1.5 hover:bg-white dark:hover:bg-gray-600 rounded-md transition-colors text-gray-700 dark:text-gray-300">
-              <ChevronRight size={16} />
-            </button>
+    <Dialog title={title} onClose={onClose} busy={busy}>
+      <form className="form-stack" onSubmit={submit}>
+        {error && <Notice>{error}</Notice>}
+        {action.type === "delete" ? (
+          <p>Delete the {money(action.budget.amount)} budget for {action.budget.categoryName} in {month}? Your transactions will stay in place.</p>
+        ) : (
+          <>
+            {action.type === "add" ? (
+              <label className="field">Category
+                <select name="categoryId" required defaultValue="">
+                  <option value="" disabled>Choose a category</option>
+                  {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </label>
+            ) : <p className="flex gap-3 items-center font-semibold"><CategoryIcon name={action.budget.categoryIcon} />{action.budget.categoryName}</p>}
+            <label className="field">Spending limit for {month} (₹)
+              <input name="amount" type="number" inputMode="decimal" min="0.01" step="0.01" required
+                placeholder="0.00" defaultValue={action.type === "edit" ? action.budget.amount : ""} />
+            </label>
+          </>
+        )}
+        <div className="actions justify-end">
+          <button type="button" className="button" disabled={busy} onClick={onClose}>Cancel</button>
+          <button className={action.type === "delete" ? "button danger" : "button primary"} disabled={busy}>
+            {busy ? "Updating…" : action.type === "edit" ? "Save changes" : title}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function BudgetSummary({ budgets }: { budgets: Budget[] }) {
+  const total = budgets.reduce((sum, b) => sum + b.amount, 0);
+  const spent = budgets.reduce((sum, b) => sum + b.spent, 0);
+  const remaining = Math.round((total - spent) * 100) / 100;
+
+  return (
+    <section className="budget-total numbers">
+      <h2>{remaining < 0 ? "Over budget" : "Remaining budget"}</h2>
+      <p className="amount">{money(Math.abs(remaining))}</p>
+      <dl>
+        <div><dt>Total budget</dt><dd>{money(total)}</dd></div>
+        <div><dt>Spent in these categories</dt><dd>{money(spent)}</dd></div>
+      </dl>
+    </section>
+  );
+}
+
+export default function Budgets() {
+  const [period, setPeriod] = useState(() => new Date());
+  const [action, setAction] = useState<Action | null>(null);
+  const month = period.getMonth() + 1;
+  const year = period.getFullYear();
+  const label = period.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+  const load = useCallback(async () => {
+    const [list, categories] = await Promise.all([
+      api.get<{ budgets: Budget[] }>("/budgets", { params: { month, year } }),
+      api.get<Category[]>("/categories"),
+    ]);
+    return { budgets: list.data.budgets, categories: categories.data };
+  }, [month, year]);
+  const state = useResource(load);
+  const budgets = state.data?.budgets;
+  const available = state.data?.categories.filter(c => !budgets?.some(b => b.categoryId === c.id)) ?? [];
+
+  return (
+    <>
+      <div className="page-heading">
+        <h1>Monthly budgets</h1>
+        <div className="actions">
+          <div className="month-picker">
+            <button className="icon-button" aria-label="Previous month" onClick={() => setPeriod(new Date(year, month - 2, 1))}><ChevronLeft size={16} /></button>
+            <span aria-live="polite">{label}</span>
+            <button className="icon-button" aria-label="Next month" onClick={() => setPeriod(new Date(year, month, 1))}><ChevronRight size={16} /></button>
           </div>
-          <button
-            onClick={() => { setShowForm(true); setError(""); }}
-            className="flex items-center gap-1.5 px-3 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors"
-          >
-            <Plus size={16} />
-            Add Budget
+          <button className="button primary" disabled={!available.length} onClick={() => setAction({ type: "add" })}>
+            <Plus size={17} />Add budget
           </button>
         </div>
       </div>
-
-      {/* Add Budget Form */}
-      {showForm && (
-        <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">New Budget</h2>
-            <button onClick={() => setShowForm(false)} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
-              <X size={20} />
-            </button>
-          </div>
-          {error && (
-            <div className="mb-4 p-3 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg text-sm text-red-600 dark:text-red-400">{error}</div>
-          )}
-          <div className="flex flex-col sm:flex-row gap-3">
-            <select
-              value={formData.categoryId}
-              onChange={(e) => setFormData({ ...formData, categoryId: e.target.value })}
-              className="flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              <option value="">Select category...</option>
-              {availableCategories.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
-            <input
-              type="number"
-              placeholder="Amount (INR)"
-              value={formData.amount}
-              onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
-              className="w-full sm:w-40 px-3 py-2 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              min="1"
-            />
-            <button
-              onClick={handleCreate}
-              className="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors"
-            >
-              Save
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Budget List */}
-      {budgets.length === 0 ? (
-        <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-12 text-center flex flex-col items-center">
-          <div className="w-48 mb-6">
-            <TargetIllustration />
-          </div>
-          <p className="text-gray-900 dark:text-gray-100 font-medium text-lg">No budgets set for this month.</p>
-          <p className="text-gray-500 dark:text-gray-400 text-sm mt-1">Add one to start tracking your spending!</p>
+      {!budgets ? <Pending {...state} /> : budgets.length === 0 ? (
+        <div className="empty panel">
+          <Target size={34} />
+          <h2>No budgets for {label}</h2>
+          <p>Pick a category and set a spending limit for the month.</p>
+          <button className="button" disabled={!available.length} onClick={() => setAction({ type: "add" })}>Set a budget</button>
         </div>
       ) : (
-        <div className="space-y-3">
-          {budgets.map((budget) => {
-            const pct = getPercentage(budget.spent, budget.amount);
-            const colors = getStatusColor(pct);
-            const isEditing = editingId === budget.id;
-
-            return (
-              <div key={budget.id} className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-5">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold text-gray-900 dark:text-gray-100">{budget.categoryName}</span>
-                    <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${colors.bg} ${colors.text}`}>
-                      {pct}%
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {isEditing ? (
-                      <>
-                        <input
-                          type="number"
-                          value={editAmount}
-                          onChange={(e) => setEditAmount(e.target.value)}
-                          className="w-24 px-2 py-1 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                          min="1"
-                          autoFocus
-                        />
-                        <button
-                          onClick={() => handleUpdate(budget.id)}
-                          className="p-1.5 text-green-600 hover:bg-green-50 dark:hover:bg-green-900/30 rounded transition-colors"
-                        >
-                          <Check size={16} />
-                        </button>
-                        <button
-                          onClick={() => setEditingId(null)}
-                          className="p-1.5 text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors"
-                        >
-                          <X size={16} />
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          onClick={() => { setEditingId(budget.id); setEditAmount(String(budget.amount)); }}
-                          className="p-1.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors"
-                        >
-                          <Pencil size={14} />
-                        </button>
-                        <button
-                          onClick={() => handleDelete(budget.id)}
-                          className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 rounded transition-colors"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-                {/* Progress bar */}
-                <div className="w-full bg-gray-100 dark:bg-gray-700 rounded-full h-2.5 mb-2">
-                  <div
-                    className={`h-2.5 rounded-full transition-all ${colors.bar}`}
-                    style={{ width: `${Math.min(pct, 100)}%` }}
-                  />
-                </div>
-                <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400">
-                  <span>Spent: {formatCurrency(budget.spent)}</span>
-                  <span>Budget: {formatCurrency(budget.amount)}</span>
-                </div>
-              </div>
-            );
-          })}
+        <div className="budgets">
+          <BudgetSummary budgets={budgets} />
+          <section className="panel padded">
+            <h2>Category budgets</h2>
+            <ul>
+              {budgets.map(b => {
+                const percentage = Math.round(b.spent / b.amount * 100);
+                const status = b.spent >= b.amount ? "over" : percentage >= 80 ? "warning" : "under";
+                return (
+                  <li key={b.id} className="budget-row" data-status={status}>
+                    <div className="flex items-center gap-2 mb-3">
+                      <CategoryIcon name={b.categoryIcon} />
+                      <h3>{b.categoryName}</h3>
+                      <div className="flex ml-auto">
+                        <button className="icon-button" aria-label={"Edit budget for " + b.categoryName}
+                          onClick={() => setAction({ type: "edit", budget: b })}><Pencil size={16} /></button>
+                        <button className="icon-button danger" aria-label={"Delete budget for " + b.categoryName}
+                          onClick={() => setAction({ type: "delete", budget: b })}><Trash2 size={16} /></button>
+                      </div>
+                    </div>
+                    <Progress value={percentage} />
+                    <div className="muted numbers flex justify-between gap-2 flex-wrap mt-2">
+                      <span><strong>{money(b.spent)}</strong> of {money(b.amount)}</span>
+                      <span className="budget-status">{percentage}% used{b.spent > b.amount && ", " + money(b.spent - b.amount) + " over"}</span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            {!available.length && <p className="muted mt-5">Every category has a budget for {label}.</p>}
+          </section>
         </div>
       )}
-    </div>
+      {action && <BudgetDialog action={action} categories={available} period={period}
+        onClose={() => setAction(null)} onSaved={() => { setAction(null); state.refresh(); }} />}
+    </>
   );
 }

@@ -1,585 +1,246 @@
-import { useState, useEffect, useCallback, Fragment } from "react";
-import api from "../lib/api";
-import { ChevronLeft, ChevronRight, Plus, X, Scissors, ChevronDown, ChevronUp, Search, FilterX, Download } from "lucide-react";
+import { useCallback, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  ChevronDown, ChevronLeft, ChevronRight, Download, ReceiptText, Scissors, Search, SlidersHorizontal, Upload,
+} from "lucide-react";
+import api, { errorMessage } from "../lib/api";
+import { money, paymentModes, transactionDate, type Category, type Transaction } from "../lib/finance";
+import { useResource } from "../lib/useResource";
+import { CategoryIcon, Notice, Pending } from "../components/UI";
+import AddTransaction from "../components/AddTransaction";
 import SplitModal from "../components/SplitModal";
-import EmptyStateIllustration from "../components/illustrations/EmptyStateIllustration";
+import "./Transactions.css";
 
-interface Category {
-  id: string;
-  name: string;
-  icon: string;
+const initialFilters = { search: "", category: "", paymentMode: "", type: "", startDate: "", endDate: "" };
+const pageSize = 25;
+
+interface Results {
+  transactions: Transaction[];
+  total: number;
+  totalPages: number;
 }
 
-interface TransactionSplit {
-  id: string;
-  categoryId: string;
-  amount: number;
-  category: Category;
+async function getCategories() {
+  return (await api.get<Category[]>("/categories")).data;
 }
 
-interface Transaction {
-  id: string;
-  date: string;
-  description: string;
-  amount: number;
-  type: "DEBIT" | "CREDIT";
-  paymentMode: string;
-  category: Category | null;
-  isSplit: boolean;
-  splits: TransactionSplit[];
-  source: string;
-}
+function Entry({ item, categories, onSplit, refresh }: {
+  item: Transaction; categories: Category[]; onSplit: () => void; refresh: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
-export default function Transactions() {
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [splitTarget, setSplitTarget] = useState<Transaction | null>(null);
-  const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set());
-
-  // Filters
-  const [filterSearch, setFilterSearch] = useState("");
-  const [filterCategory, setFilterCategory] = useState("");
-  const [filterPaymentMode, setFilterPaymentMode] = useState("");
-  const [filterType, setFilterType] = useState("");
-  const [filterStartDate, setFilterStartDate] = useState("");
-  const [filterEndDate, setFilterEndDate] = useState("");
-
-  const hasActiveFilters = !!(filterSearch || filterCategory || filterPaymentMode || filterType || filterStartDate || filterEndDate);
-
-  const exportCSV = async () => {
+  async function categorize(value: string) {
+    setSaving(true);
+    setError("");
     try {
-      const params: any = {};
-      if (filterSearch) params.search = filterSearch;
-      if (filterCategory) params.category = filterCategory;
-      if (filterPaymentMode) params.paymentMode = filterPaymentMode;
-      if (filterType) params.type = filterType;
-      if (filterStartDate) params.startDate = filterStartDate;
-      if (filterEndDate) params.endDate = filterEndDate;
-
-      const res = await api.get("/transactions/export", { params, responseType: "blob" });
-      const url = URL.createObjectURL(res.data);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `transactions_${new Date().toISOString().split("T")[0]}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+      await api.patch("/transactions/" + item.id, { categoryId: value || null });
+      refresh();
     } catch (err) {
-      console.error("Export failed:", err);
-    }
-  };
-
-  const clearFilters = () => {
-    setFilterSearch("");
-    setFilterCategory("");
-    setFilterPaymentMode("");
-    setFilterType("");
-    setFilterStartDate("");
-    setFilterEndDate("");
-    setPage(1);
-  };
-
-  const fetchTransactions = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params: any = { page, limit: 25 };
-      if (filterSearch) params.search = filterSearch;
-      if (filterCategory) params.category = filterCategory;
-      if (filterPaymentMode) params.paymentMode = filterPaymentMode;
-      if (filterType) params.type = filterType;
-      if (filterStartDate) params.startDate = filterStartDate;
-      if (filterEndDate) params.endDate = filterEndDate;
-
-      const res = await api.get("/transactions", { params });
-      setTransactions(res.data.transactions);
-      setTotal(res.data.total);
-      setTotalPages(res.data.totalPages);
-    } catch (err) {
-      console.error(err);
+      setError(errorMessage(err, "Couldn't change the category. Try again."));
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
-  }, [page, filterSearch, filterCategory, filterPaymentMode, filterType, filterStartDate, filterEndDate]);
+  }
 
-  useEffect(() => {
-    api.get("/categories").then((res) => setCategories(res.data)).catch(console.error);
-  }, []);
-
-  useEffect(() => {
-    fetchTransactions();
-  }, [fetchTransactions]);
-
-  const updateCategory = async (txnId: string, categoryId: string) => {
-    try {
-      const res = await api.patch(`/transactions/${txnId}`, { categoryId });
-      setTransactions((prev) => prev.map((t) => (t.id === txnId ? { ...t, category: res.data.category } : t)));
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const formatCurrency = (amount: number) =>
-    new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(amount);
-
-  const formatDate = (dateStr: string) =>
-    new Date(dateStr).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
-
-  const toggleExpand = (id: string) => {
-    setExpandedRows((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const paymentModeColors: Record<string, string> = {
-    UPI: "bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300",
-    CARD: "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300",
-    CASH: "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300",
-    BANK: "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300",
-  };
-
+  const credit = item.type === "CREDIT";
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Transactions</h1>
-        <div className="flex gap-2">
-          <button
-            onClick={exportCSV}
-            className="flex items-center gap-1.5 px-3 py-2 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-md text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
-            title="Export current view as CSV"
-          >
-            <Download size={16} />
-            Export CSV
-          </button>
-          <button
-            onClick={() => setShowAddModal(true)}
-            className="flex items-center gap-1.5 px-3 py-2 bg-blue-600 text-white rounded-md text-sm font-medium hover:bg-blue-700 transition-colors"
-          >
-            <Plus size={16} />
-            Add Manual
-          </button>
-        </div>
-      </div>
-
-      {/* Filters */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
-        <div className="space-y-3">
-          <div className="relative">
-            <Search size={15} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
-            <input
-              type="text"
-              value={filterSearch}
-              onChange={(e) => { setFilterSearch(e.target.value); setPage(1); }}
-              placeholder="Search by description…"
-              className="w-full pl-8 pr-3 py-1.5 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-md text-sm"
-            />
+    <>
+      <tr className="entry">
+        <td className="entry-name">
+          <div className="flex items-center gap-3">
+            <CategoryIcon name={item.isSplit ? "split" : item.category?.icon} />
+            <span>{item.description}</span>
           </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <input
-            type="date"
-            value={filterStartDate}
-            onChange={(e) => { setFilterStartDate(e.target.value); setPage(1); }}
-            className="px-2 py-1.5 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-md text-sm"
-            placeholder="Start date"
-          />
-          <input
-            type="date"
-            value={filterEndDate}
-            onChange={(e) => { setFilterEndDate(e.target.value); setPage(1); }}
-            className="px-2 py-1.5 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-md text-sm"
-          />
-          <select
-            value={filterCategory}
-            onChange={(e) => { setFilterCategory(e.target.value); setPage(1); }}
-            className="px-2 py-1.5 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-md text-sm"
-          >
-            <option value="">All Categories</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>{c.name}</option>
-            ))}
-          </select>
-          <select
-            value={filterPaymentMode}
-            onChange={(e) => { setFilterPaymentMode(e.target.value); setPage(1); }}
-            className="px-2 py-1.5 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-md text-sm"
-          >
-            <option value="">All Modes</option>
-            <option value="UPI">UPI</option>
-            <option value="CARD">Card</option>
-            <option value="CASH">Cash</option>
-            <option value="BANK">Bank</option>
-          </select>
-          <select
-            value={filterType}
-            onChange={(e) => { setFilterType(e.target.value); setPage(1); }}
-            className="px-2 py-1.5 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-md text-sm"
-          >
-            <option value="">All Types</option>
-            <option value="DEBIT">Debit</option>
-            <option value="CREDIT">Credit</option>
-          </select>
-          {hasActiveFilters && (
-            <button
-              onClick={clearFilters}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-gray-500 dark:text-gray-400 hover:text-red-600 dark:hover:text-red-400 border border-gray-300 dark:border-gray-600 rounded-md transition-colors ml-auto"
-            >
-              <FilterX size={14} />
-              Clear
+        </td>
+        <td className="entry-date muted">{transactionDate(item.date)}</td>
+        <td className="entry-category">
+          {item.isSplit ? (
+            <button className="text-button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
+              {item.splits.length} categories <ChevronDown size={14} className={expanded ? "rotate-180" : ""} />
             </button>
+          ) : (
+            <select value={item.category?.id ?? ""} disabled={saving} onChange={event => categorize(event.target.value)}
+              aria-label={"Category for " + item.description}>
+              <option value="">Uncategorized</option>
+              {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
           )}
-        </div>
-        </div>
-      </div>
-
-      {/* Table */}
-      <div className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
-        {loading ? (
-          <div className="flex justify-center py-12">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
-          </div>
-        ) : transactions.length === 0 ? (
-          <div className="py-16">
-            <EmptyStateIllustration message="No transactions found" />
-          </div>
-        ) : (
-          <>
-            {/* Mobile card layout */}
-            <div className="sm:hidden divide-y divide-gray-100 dark:divide-gray-700">
-              {transactions.map((txn) => (
-                <div key={txn.id} className="p-4 space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">{txn.description}</p>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{formatDate(txn.date)}</p>
-                    </div>
-                    <p className={`text-sm font-semibold whitespace-nowrap ${
-                      txn.type === "CREDIT" ? "text-green-600" : "text-red-600"
-                    }`}>
-                      {txn.type === "CREDIT" ? "+" : "-"}{formatCurrency(txn.amount)}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${paymentModeColors[txn.paymentMode] || ""}`}>
-                      {txn.paymentMode}
-                    </span>
-                    {txn.isSplit ? (
-                      <button
-                        onClick={() => toggleExpand(txn.id)}
-                        className="text-xs px-2 py-0.5 rounded-full font-medium bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 flex items-center gap-1"
-                      >
-                        Split ({txn.splits.length})
-                        {expandedRows.has(txn.id) ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                      </button>
-                    ) : (
-                      <select
-                        value={txn.category?.id || ""}
-                        onChange={(e) => updateCategory(txn.id, e.target.value)}
-                        className={`text-xs px-2 py-1 rounded-md border ${
-                          txn.category ? "border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100" : "border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
-                        }`}
-                      >
-                        <option value="">Uncategorized</option>
-                        {categories.map((c) => (
-                          <option key={c.id} value={c.id}>{c.name}</option>
-                        ))}
-                      </select>
-                    )}
-                    <button
-                      onClick={() => setSplitTarget(txn)}
-                      className="p-1 text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400"
-                      title="Split transaction"
-                    >
-                      <Scissors size={14} />
-                    </button>
-                  </div>
-                  {txn.isSplit && expandedRows.has(txn.id) && (
-                    <div className="ml-4 space-y-1 pt-1">
-                      {txn.splits.map((s) => (
-                        <div key={s.id} className="flex items-center justify-between text-xs text-gray-600 dark:text-gray-400">
-                          <span className="flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
-                            {s.category.name}
-                          </span>
-                          <span>{formatCurrency(s.amount)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            {/* Desktop table layout */}
-            <div className="hidden sm:block overflow-x-auto">
-              <table className="w-full">
-                <thead className="bg-gray-50 dark:bg-gray-700/50">
-                  <tr>
-                    <th className="text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase px-4 py-3">Date</th>
-                    <th className="text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase px-4 py-3">Description</th>
-                    <th className="text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase px-4 py-3">Category</th>
-                    <th className="text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase px-4 py-3">Mode</th>
-                    <th className="text-right text-xs font-medium text-gray-500 dark:text-gray-400 uppercase px-4 py-3">Amount</th>
-                    <th className="px-4 py-3 w-10"></th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
-                  {transactions.map((txn) => (
-                    <Fragment key={txn.id}>
-                      <tr className="hover:bg-gray-50 dark:hover:bg-gray-700/50">
-                        <td className="px-4 py-3 text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">{formatDate(txn.date)}</td>
-                        <td className="px-4 py-3 text-sm text-gray-900 dark:text-gray-100 max-w-xs truncate">{txn.description}</td>
-                        <td className="px-4 py-3">
-                          {txn.isSplit ? (
-                            <button
-                              onClick={() => toggleExpand(txn.id)}
-                              className="text-xs px-2 py-0.5 rounded-full font-medium bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 flex items-center gap-1"
-                            >
-                              Split ({txn.splits.length})
-                              {expandedRows.has(txn.id) ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                            </button>
-                          ) : (
-                            <select
-                              value={txn.category?.id || ""}
-                              onChange={(e) => updateCategory(txn.id, e.target.value)}
-                              className={`text-xs px-2 py-1 rounded-md border ${
-                                txn.category ? "border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100" : "border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
-                              }`}
-                            >
-                              <option value="">Uncategorized</option>
-                              {categories.map((c) => (
-                                <option key={c.id} value={c.id}>{c.name}</option>
-                              ))}
-                            </select>
-                          )}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${paymentModeColors[txn.paymentMode] || ""}`}>
-                            {txn.paymentMode}
-                          </span>
-                        </td>
-                        <td className={`px-4 py-3 text-sm font-medium text-right whitespace-nowrap ${
-                          txn.type === "CREDIT" ? "text-green-600" : "text-red-600"
-                        }`}>
-                          {txn.type === "CREDIT" ? "+" : "-"}{formatCurrency(txn.amount)}
-                        </td>
-                        <td className="px-4 py-3">
-                          <button
-                            onClick={() => setSplitTarget(txn)}
-                            className="p-1 text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400"
-                            title="Split transaction"
-                          >
-                            <Scissors size={14} />
-                          </button>
-                        </td>
-                      </tr>
-                      {txn.isSplit && expandedRows.has(txn.id) && (
-                        <tr key={`${txn.id}-splits`} className="bg-indigo-50/50 dark:bg-indigo-900/20">
-                          <td colSpan={6} className="px-4 py-2">
-                            <div className="ml-8 space-y-1">
-                              {txn.splits.map((s) => (
-                                <div key={s.id} className="flex items-center justify-between text-xs text-gray-600 dark:text-gray-400">
-                                  <span className="flex items-center gap-1.5">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-indigo-400" />
-                                    {s.category.name}
-                                  </span>
-                                  <span className="font-medium">{formatCurrency(s.amount)}</span>
-                                </div>
-                              ))}
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Pagination */}
-            <div className="flex items-center justify-between px-4 py-3 border-t border-gray-200 dark:border-gray-700">
-              <p className="text-sm text-gray-500 dark:text-gray-400">
-                <span className="hidden sm:inline">Showing </span>{(page - 1) * 25 + 1}-{Math.min(page * 25, total)} of {total}
-              </p>
-              <div className="flex gap-1">
-                <button
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  disabled={page === 1}
-                  className="p-1.5 rounded-md border border-gray-300 dark:border-gray-600 dark:text-gray-300 disabled:opacity-30 hover:bg-gray-50 dark:hover:bg-gray-700"
-                >
-                  <ChevronLeft size={16} />
-                </button>
-                <button
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={page === totalPages}
-                  className="p-1.5 rounded-md border border-gray-300 dark:border-gray-600 dark:text-gray-300 disabled:opacity-30 hover:bg-gray-50 dark:hover:bg-gray-700"
-                >
-                  <ChevronRight size={16} />
-                </button>
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-
-      {/* Add Manual Transaction Modal */}
-      {showAddModal && (
-        <AddTransactionModal
-          categories={categories}
-          onClose={() => setShowAddModal(false)}
-          onAdded={() => { setShowAddModal(false); fetchTransactions(); }}
-        />
+        </td>
+        <td className="entry-method muted">{paymentModes[item.paymentMode as keyof typeof paymentModes] ?? item.paymentMode}</td>
+        <td className={"entry-amount amount" + (credit ? " income" : "")}>{credit ? "+" : "−"}{money(item.amount)}</td>
+        <td className="entry-tools">
+          <button className="icon-button" onClick={onSplit} aria-label={(item.isSplit ? "Edit split for " : "Split ") + item.description}
+            title={item.isSplit ? "Edit split" : "Split transaction"}><Scissors size={16} /></button>
+        </td>
+      </tr>
+      {error && <tr><td colSpan={6}><Notice>{error}</Notice></td></tr>}
+      {expanded && item.isSplit && (
+        <tr><td colSpan={6} className="allocations">
+          {item.splits.map(split => (
+            <div key={split.id}><span>{split.category.name}</span><span className="amount">{money(split.amount)}</span></div>
+          ))}
+        </td></tr>
       )}
-
-      {/* Split Transaction Modal */}
-      {splitTarget && (
-        <SplitModal
-          transaction={splitTarget}
-          categories={categories}
-          onClose={() => setSplitTarget(null)}
-          onSaved={() => { setSplitTarget(null); fetchTransactions(); }}
-        />
-      )}
-    </div>
+    </>
   );
 }
 
-function AddTransactionModal({
-  categories,
-  onClose,
-  onAdded,
-}: {
-  categories: Category[];
-  onClose: () => void;
-  onAdded: () => void;
-}) {
-  const [form, setForm] = useState({
-    date: new Date().toISOString().split("T")[0],
-    description: "",
-    amount: "",
-    type: "DEBIT",
-    paymentMode: "CASH",
-    categoryId: "",
-  });
-  const [loading, setLoading] = useState(false);
+export default function Transactions() {
+  const [page, setPage] = useState(1);
+  const [filters, setFilters] = useState(initialFilters);
+  const [open, setOpen] = useState(false);
+  const [split, setSplit] = useState<Transaction | null>(null);
   const [error, setError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const categories = useResource(getCategories);
+  const options = categories.data;
+  const count = Object.values(filters).filter(Boolean).length;
+  const filterCount = count - Number(Boolean(filters.search));
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
+  function change(field: keyof typeof filters, value: string) {
+    setFilters({ ...filters, [field]: value });
+    setPage(1);
+  }
+
+  function clear() {
+    setFilters(initialFilters);
+    setPage(1);
+  }
+
+  const params = useCallback(() => {
+    const values = Object.fromEntries(Object.entries(filters).filter(([, value]) => value));
+    if (values.endDate) values.endDate += "T23:59:59.999Z";
+    return values;
+  }, [filters]);
+
+  const load = useCallback(async () => {
+    return (await api.get<Results>("/transactions", { params: { ...params(), page, limit: pageSize } })).data;
+  }, [page, params]);
+  const results = useResource(load, { keepOnRefresh: true });
+  const { data } = results;
+
+  function refreshEntries() {
+    if (page > 1 && data?.transactions.length === 1 && filters.category) moveTo(page - 1);
+    else results.refresh();
+  }
+
+  async function exportCSV() {
+    setExporting(true);
     setError("");
     try {
-      await api.post("/transactions", form);
-      onAdded();
-    } catch (err: any) {
-      setError(err.response?.data?.error || "Failed to add transaction");
+      const res = await api.get<Blob>("/transactions/export", { params: params(), responseType: "blob" });
+      const url = URL.createObjectURL(res.data);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "transactions_" + new Date().toISOString().slice(0, 10) + ".csv";
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setError("Couldn't export these transactions. Try again.");
     } finally {
-      setLoading(false);
+      setExporting(false);
     }
-  };
+  }
+
+  function moveTo(next: number) {
+    setPage(next);
+    window.scrollTo(0, 0);
+  }
 
   return (
-    <div className="fixed inset-0 bg-black/40 dark:bg-black/60 flex items-center justify-center z-50 p-4">
-      <div className="bg-white dark:bg-gray-800 rounded-lg max-w-md w-full p-6">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Add Transaction</h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
-            <X size={20} />
+    <>
+      <div className="page-heading">
+        <h1>Transactions</h1>
+        <div className="actions">
+          <button className="button" disabled={exporting || !data?.total} onClick={exportCSV}>
+            <Download size={16} />{exporting ? "Exporting…" : "Export CSV"}
           </button>
+          <AddTransaction onAdded={() => { clear(); results.refresh(); }} />
         </div>
-
-        {error && <div className="bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 text-sm p-3 rounded-md mb-4">{error}</div>}
-
-        <form onSubmit={handleSubmit} className="space-y-3">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Date</label>
-              <input
-                type="date"
-                value={form.date}
-                onChange={(e) => setForm({ ...form, date: e.target.value })}
-                required
-                className="w-full px-2 py-1.5 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-md text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Amount</label>
-              <input
-                type="number"
-                value={form.amount}
-                onChange={(e) => setForm({ ...form, amount: e.target.value })}
-                required
-                min="0"
-                step="0.01"
-                className="w-full px-2 py-1.5 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-md text-sm"
-                placeholder="0.00"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Description</label>
-            <input
-              type="text"
-              value={form.description}
-              onChange={(e) => setForm({ ...form, description: e.target.value })}
-              required
-              className="w-full px-2 py-1.5 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-md text-sm"
-              placeholder="Coffee at Starbucks"
-            />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Type</label>
-              <select
-                value={form.type}
-                onChange={(e) => setForm({ ...form, type: e.target.value })}
-                className="w-full px-2 py-1.5 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-md text-sm"
-              >
-                <option value="DEBIT">Debit</option>
-                <option value="CREDIT">Credit</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Mode</label>
-              <select
-                value={form.paymentMode}
-                onChange={(e) => setForm({ ...form, paymentMode: e.target.value })}
-                className="w-full px-2 py-1.5 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-md text-sm"
-              >
-                <option value="CASH">Cash</option>
-                <option value="UPI">UPI</option>
-                <option value="CARD">Card</option>
-                <option value="BANK">Bank</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">Category</label>
-              <select
-                value={form.categoryId}
-                onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
-                className="w-full px-2 py-1.5 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-md text-sm"
-              >
-                <option value="">Auto</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-2 bg-blue-600 text-white rounded-md text-sm font-medium hover:bg-blue-700 disabled:opacity-50 transition-colors"
-          >
-            {loading ? "Adding..." : "Add Transaction"}
-          </button>
-        </form>
       </div>
-    </div>
+
+      <section className="panel ledger">
+        <div className="search-tools">
+          <div className="input-wrap">
+            <Search size={17} />
+            <input type="search" value={filters.search} aria-label="Search by description" placeholder="Search"
+              onChange={event => change("search", event.target.value)} />
+          </div>
+          <button className="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <SlidersHorizontal size={16} />Filters{filterCount ? " (" + filterCount + ")" : ""}
+          </button>
+          {count > 0 && <button className="text-button" onClick={clear}>Clear all</button>}
+        </div>
+        {open && (
+          <div className="filter-fields">
+            <label className="field">From
+              <input type="date" max={filters.endDate} value={filters.startDate} onChange={event => change("startDate", event.target.value)} />
+            </label>
+            <label className="field">To
+              <input type="date" min={filters.startDate} value={filters.endDate} onChange={event => change("endDate", event.target.value)} />
+            </label>
+            <label className="field">Category
+              <select value={filters.category} onChange={event => change("category", event.target.value)}>
+                <option value="">All categories</option>
+                {categories.data?.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
+            <label className="field">Payment method
+              <select value={filters.paymentMode} onChange={event => change("paymentMode", event.target.value)}>
+                <option value="">All methods</option>
+                {Object.entries(paymentModes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+            <label className="field">Type
+              <select value={filters.type} onChange={event => change("type", event.target.value)}>
+                <option value="">All types</option>
+                <option value="DEBIT">Expense</option>
+                <option value="CREDIT">Income</option>
+              </select>
+            </label>
+          </div>
+        )}
+        {error && <Notice>{error}</Notice>}
+        {!options ? <Pending {...categories} /> : !data ? <Pending {...results} /> : !data.transactions.length ? (
+          <div className="empty">
+            <ReceiptText size={32} />
+            <h2>{count ? "No matching transactions" : "No transactions yet"}</h2>
+            {count ? <button className="text-button" onClick={clear}>Clear filters</button> : (
+              <>
+                <p>Add a transaction manually or import a statement from HDFC Bank or SBI.</p>
+                <Link className="button" to="/upload"><Upload size={16} />Import statement</Link>
+              </>
+            )}
+          </div>
+        ) : (
+          <>
+            <table>
+              <thead>
+                <tr>
+                  <th>Description</th><th>Date</th><th>Category</th><th>Method</th>
+                  <th className="text-right">Amount</th><th><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.transactions.map(t => (
+                  <Entry key={t.id} item={t} categories={options} onSplit={() => setSplit(t)} refresh={refreshEntries} />
+                ))}
+              </tbody>
+            </table>
+            <footer className="pagination">
+              <span>{(page - 1) * pageSize + 1} to {Math.min(page * pageSize, data.total)} of {data.total}</span>
+              <div className="flex gap-2">
+                <button className="icon-button" disabled={page === 1} aria-label="Previous page" onClick={() => moveTo(page - 1)}><ChevronLeft size={17} /></button>
+                <button className="icon-button" disabled={page >= data.totalPages} aria-label="Next page" onClick={() => moveTo(page + 1)}><ChevronRight size={17} /></button>
+              </div>
+            </footer>
+          </>
+        )}
+      </section>
+      {split && categories.data && <SplitModal transaction={split} categories={categories.data} onClose={() => setSplit(null)}
+        onSaved={() => { setSplit(null); refreshEntries(); }} />}
+    </>
   );
 }

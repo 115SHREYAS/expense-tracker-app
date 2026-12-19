@@ -1,0 +1,50 @@
+.month-picker {
+  display: flex; align-items: center; justify-content: space-between;
+  background: var(--surface); border: 1px solid var(--field-line); border-radius: 9px;
+  padding: 2px; box-shadow: var(--shadow); font-weight: 600;
+}
+.month-picker span { min-width: 132px; text-align: center; }
+.budgets { display: grid; grid-template-columns: 34% 1fr; align-items: start; gap: 22px; }
+.budget-total { background: #063a31; color: white; border-radius: 16px; overflow: hidden; padding: 28px 28px 0; }
+.budget-total::after {
+  display: block;
+  content: "";
+  height: clamp(170px, 18vw, 270px);
+  margin: 10px -28px 0;
+  background: url('/lake.webp') center 56% / cover;
+  mask-image: linear-gradient(transparent, black 36%);
+}
+.budget-total h2 { color: #cee6db; font: 500 15px "DM Sans Variable", sans-serif; letter-spacing: normal; }
+.budget-total .amount { font-weight: 550; font-size: clamp(33px, 3vw, 42px); letter-spacing: -.05em; margin: 4px 0 18px; overflow-wrap: anywhere; }
+.budget-total dl { display: grid; gap: 12px; padding-top: 21px; border-top: 1px solid #ffffff35; }
+.budget-total dl div { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.budget-total dt { color: #cee6db; }
+.budget-total dd { font-weight: 600; }
+.budget-row { padding: 22px 0; font-size: 13px; }
+.budget-row + .budget-row { border-top: 1px solid var(--line); }
+.budget-row h3 { font-size: 15px; letter-spacing: -.02em; }
+.budget-row strong { color: var(--ink); font-weight: 600; }
+.budget-row:last-child { padding-bottom: 0; }
+.budget-status { font-weight: 600; color: var(--status, var(--accent)); }
+@media (max-width: 900px) {
+  .budgets { grid-template-columns: 1fr; gap: 16px; }
+  .budget-total { position: relative; isolation: isolate; padding: 22px; }
+  .budget-total::after {
+    position: absolute; inset: 0; margin: 0; height: auto; z-index: -1;
+    background-image: url('/panorama.webp'); background-position: 80% center;
+    mask-image: linear-gradient(55deg, transparent 28%, #0002 60%, black);
+  }
+  .budget-total dl { max-width: 370px; padding-top: 13px; gap: 8px; }
+  .budget-total .amount { margin-bottom: 12px; }
+}
+@media (max-width: 440px) {
+  .month-picker { font-size: 13px; }
+  .month-picker span { min-width: 110px; }
+  .month-picker button { width: 28px; }
+  .budget-total dl { font-size: 13px; }
+}
+@media (max-width: 350px) {
+  .month-picker { font-size: 12px; }
+  .month-picker span { min-width: 98px; }
+  .month-picker button { width: 24px; }
+}
