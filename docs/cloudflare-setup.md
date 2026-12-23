@@ -2,6 +2,27 @@
 
 One Cloudflare Worker serves React and the Express API at `expenses.shreyasbuilds.dev`. D1 starts with zero users and zero financial records. The installer adds shared categories and merchant rules. Resend delivers sign-in codes from `login@auth.shreyasbuilds.dev`. The target for 2–3 users is ₹0 per month within the free quotas, plus the existing domain renewal at Name.com. Skip Cloudflare Zero Trust and Access enrollment.
 
+## Deploy changes from GitHub
+
+Cloudflare Workers Builds uses [`115SHREYAS/expense-tracker-app`](https://github.com/115SHREYAS/expense-tracker-app) as its source. Push or merge a reviewed commit into `main` to publish it. Other branches and pull requests do not deploy. The Worker serves the previous version if build tests fail. The database is shared across versions, so changes to its schema must remain compatible with the previous Worker until the release is verified.
+
+In Cloudflare, open **Workers & Pages → expense-tracker → Builds** to check the commit, logs and deployment result. In **Settings → Builds**, use these [Workers Builds settings](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) if you reconnect the repository.
+
+| Setting | Value |
+| --- | --- |
+| Production branch | `main` |
+| Preview builds | Disabled |
+| Root directory | `backend` |
+| Build command | `npm ci --no-audit --no-fund && npm run cloud:build` |
+| Deploy command | `npm run cloud:release` |
+| Build variables | `NODE_VERSION=24`, `SKIP_DEPENDENCY_INSTALL=true`, `D1_DATABASE_ID` set to the existing `expense-tracker-db` ID |
+
+The build installs both lockfiles, generates Prisma types, builds React, checks and packages the Worker, and runs the Cloudflare tests. The release checks the branch and commit, applies pending migrations, verifies ledger ownership and publishes a version labeled with the commit SHA. It takes the hostname and sender from [the checked-in configuration](../backend/cloud/config.example.json). It does not create a database, import history or reseed data.
+
+Use a dedicated deployment token in Cloudflare Workers Builds. Limit it to the deployment account and zone. The GitHub repository and build variables need neither the Resend key nor the OTP secret. Wrangler inherits both from the existing Worker. Keep `.private`, `wrangler.live.json` and backups local.
+
+To roll back a bad release, first check database compatibility, then restore a working Worker version under **Deployments** and revert the offending commit on `main`. Rolling back a Worker leaves D1 changes in place. Review migrations separately before pushing, take a backup before a schema change and keep recovery keys outside the repository.
+
 ## Set up email delivery
 
 1. Check that `shreyasbuilds.dev` is **Active** in the [Cloudflare dashboard](https://dash.cloudflare.com/). Once Cloudflare hosts DNS, leave the nameservers at Name.com as they are. Keep `expenses.shreyasbuilds.dev` free for the [Worker custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/). Cloudflare creates the app's DNS record and certificate at deployment. If a record exists, check its purpose before changing it.
@@ -97,7 +118,7 @@ The deployment helper creates a random 32-byte `OTP_SECRET` and uploads it with 
 5. Try a ₹6,000 card dinner split with five other people in a test ledger. Personal spending should be ₹1,000. Record five ₹1,000 repayments and pay off the card from the bank. Expect ₹0 repayment income, ₹0 outstanding claims and a net bank change of −₹1,000. Check real balances, imports and CSV exports before enabling new writes.
 6. Keep old hosting until validation is complete. Reconcile any new writes before reverting a cutover. Retire old resources only after keeping recoverable backups and approving the shutdown.
 
-For later releases, take a backup, run `npm run cloud:test`, apply pending migrations with `npm run cloud -- provision` and run `npm run cloud:deploy` with both local key variables unset. Omit the initial install. Wrangler reuses both required Worker secrets. Supplying a new sending key rotates the OTP secret and invalidates outstanding codes. Verify delivery before revoking the old provider key.
+For a manual recovery deployment, take a backup, run `npm run cloud:test`, apply pending migrations with `npm run cloud -- provision` and run `npm run cloud:deploy` with both local key variables unset. Omit the initial install. Wrangler reuses both required Worker secrets. Supplying a new sending key rotates the OTP secret and invalidates outstanding codes. Verify delivery before revoking the old provider key.
 
 ## Backups and recovery
 

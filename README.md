@@ -4,6 +4,8 @@ A web-based tracker for personal spending, bank and card activity, shared bills,
 
 ## Cloudflare hosting
 
+[Workers Builds](docs/cloudflare-setup.md#deploy-changes-from-github) runs the Cloudflare test suite and deploys pushes to `main` to [expenses.shreyasbuilds.dev](https://expenses.shreyasbuilds.dev). Changes on other branches stay out of production.
+
 One Cloudflare Worker serves React and the existing Express API with D1 storage. Anyone can create a private ledger by entering a six-digit code sent through Resend. The Worker verifies codes and manages sessions. No Cloudflare Zero Trust subscription is needed. The [setup and recovery guide](docs/cloudflare-setup.md) covers the sender domain, free plan limits, deployment, backups and rollback.
 
 For a separate local demo, run these commands from the repository root with Node 24.
