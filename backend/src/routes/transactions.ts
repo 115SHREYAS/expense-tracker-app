@@ -1,331 +1,253 @@
-import { Router, Response } from "express";
-import { authenticate, AuthRequest } from "../middleware/auth";
-import { categorizeTransaction, inferPaymentMode, learnFromUserEdit } from "../services/categorization";
+import { Router } from "express";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { authenticate, type AuthRequest } from "../middleware/auth";
+import { categorize, inferPaymentMode, learn, rulesFor } from "../services/categorization";
+import { accountAllowed, classify, divide, entry, guard, splitSchema, treatment } from "../services/classify";
+import {
+  amount,
+  categoryAllowed,
+  dateKey,
+  day,
+  entryWhere,
+  include,
+  Invalid,
+  label,
+  optionalId,
+  view,
+  write,
+} from "../services/ledger";
 import prisma from "../utils/prisma";
-import crypto from "crypto";
 
 const router = Router();
+router.use(authenticate);
+const orderBy = [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }] satisfies Array<Record<string, "desc">>;
 
-// List transactions with filters
-router.get("/", authenticate, async (req: AuthRequest, res: Response) => {
-  try {
-    const startDate = req.query.startDate as string | undefined;
-    const endDate = req.query.endDate as string | undefined;
-    const category = req.query.category as string | undefined;
-    const paymentMode = req.query.paymentMode as string | undefined;
-    const type = req.query.type as string | undefined;
-    const search = req.query.search as string | undefined;
-    const page = parseInt((req.query.page as string) || "1", 10);
-    const limit = parseInt((req.query.limit as string) || "50", 10);
-
-    const where: any = { userId: req.userId! };
-    if (startDate || endDate) {
-      where.date = {};
-      if (startDate) where.date.gte = new Date(startDate);
-      if (endDate) where.date.lte = new Date(endDate);
-    }
-    if (category) where.categoryId = category;
-    if (paymentMode) where.paymentMode = paymentMode;
-    if (type) where.type = type;
-    if (search) where.description = { contains: search, mode: "insensitive" };
-
-    const [transactions, total] = await Promise.all([
-      prisma.transaction.findMany({
-        where,
-        include: {
-          category: true,
-          splits: { include: { category: true }, orderBy: { amount: "desc" } },
-        },
-        orderBy: { date: "desc" },
-        skip: (page - 1) * limit,
-        take: limit,
-      }),
-      prisma.transaction.count({ where }),
-    ]);
-
-    res.json({ transactions, total, page, totalPages: Math.ceil(total / limit) });
-  } catch (error) {
-    console.error("List transactions error:", error);
-    res.status(500).json({ error: "Internal server error" });
-  }
+router.get("/", async (req: AuthRequest, res) => {
+  const where = entryWhere(req.userId!, req.query);
+  const { page, limit } = z
+    .object({
+      page: z.coerce.number().int().positive().default(1),
+      limit: z.coerce.number().int().min(1).max(200).default(50),
+    })
+    .parse(req.query);
+  const [rows, total] = await Promise.all([
+    prisma.transaction.findMany({ where, include, orderBy, skip: (page - 1) * limit, take: limit }),
+    prisma.transaction.count({ where }),
+  ]);
+  res.json({ transactions: rows.map(view), total, page, totalPages: Math.ceil(total / limit) });
 });
 
-// Export transactions as CSV
-router.get("/export", authenticate, async (req: AuthRequest, res: Response) => {
-  try {
-    const startDate = req.query.startDate as string | undefined;
-    const endDate = req.query.endDate as string | undefined;
-    const category = req.query.category as string | undefined;
-    const paymentMode = req.query.paymentMode as string | undefined;
-    const type = req.query.type as string | undefined;
-    const search = req.query.search as string | undefined;
-
-    const where: any = { userId: req.userId! };
-    if (startDate || endDate) {
-      where.date = {};
-      if (startDate) where.date.gte = new Date(startDate);
-      if (endDate) where.date.lte = new Date(endDate);
-    }
-    if (category) where.categoryId = category;
-    if (paymentMode) where.paymentMode = paymentMode;
-    if (type) where.type = type;
-    if (search) where.description = { contains: search, mode: "insensitive" };
-
-    const transactions = await prisma.transaction.findMany({
-      where,
-      include: {
-        category: true,
-        splits: { include: { category: true }, orderBy: { amount: "desc" } },
-      },
-      orderBy: { date: "desc" },
-    });
-
-    const escape = (v: string) => `"${v.replace(/"/g, '""')}"`;
-
-    const header = ["Date", "Description", "Amount", "Type", "Payment Mode", "Category", "Source"].join(",");
-    const rows = transactions.map((t) => {
-      const date = t.date.toISOString().split("T")[0];
-      const categoryLabel = t.isSplit
-        ? t.splits.map((s) => s.category.name).join("; ")
-        : (t.category?.name ?? "Uncategorized");
-      return [
-        date,
-        escape(t.description),
+function csv(value: string) {
+  return '"' + value.replace(/^[=+@\-\t\r]/, "'$&").replace(/"/g, '""') + '"';
+}
+router.get("/export", async (req: AuthRequest, res) => {
+  const personal = req.query.basis === "personal";
+  const rows = await prisma.transaction.findMany({ where: entryWhere(req.userId!, req.query), include, orderBy });
+  const header = personal
+    ? "Date,Description,Category,Personal amount,Event ID"
+    : "Date,Description,Amount,Type,Payment Mode,Category,Source,Account,Treatment,Reference,Personal amount";
+  const body = rows.flatMap((row) => {
+    const t = view(row);
+    const start = [dateKey(t.date), csv(t.description)];
+    if (personal)
+      return t.categories
+        .filter((c) => !req.query.category || c.category?.id === req.query.category)
+        .map((c) => [...start, csv(c.category?.name ?? "Uncategorized"), c.amount.toFixed(2), t.id].join(","));
+    return [
+      [
+        ...start,
         t.amount.toFixed(2),
         t.type,
         t.paymentMode,
-        escape(categoryLabel),
+        csv(t.isSplit ? t.splits.map((s) => s.category.name).join("; ") : (t.category?.name ?? "Uncategorized")),
         t.source,
-      ].join(",");
-    });
-
-    const csv = [header, ...rows].join("\n");
-    const filename = `transactions_${new Date().toISOString().split("T")[0]}.csv`;
-
-    res.setHeader("Content-Type", "text/csv");
-    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
-    res.send(csv);
-  } catch (error) {
-    console.error("Export transactions error:", error);
-    res.status(500).json({ error: "Internal server error" });
-  }
+        csv(t.account?.name ?? ""),
+        t.kind,
+        csv(t.reference ?? ""),
+        t.personalAmount.toFixed(2),
+      ].join(","),
+    ];
+  });
+  res
+    .attachment(personal ? "spending.csv" : "transactions.csv")
+    .type("text/csv")
+    .send([header, ...body].join("\r\n"));
 });
 
-// Add manual transaction
-router.post("/", authenticate, async (req: AuthRequest, res: Response) => {
-  try {
-    const { date, description, amount, type, paymentMode, categoryId } = req.body;
+const create = z.object({
+  date: day,
+  description: z.string().trim().min(1).max(500),
+  amount,
+  type: z.enum(["DEBIT", "CREDIT"]),
+  paymentMode: z.enum(["UPI", "CASH", "CARD", "BANK"]).optional(),
+  accountId: optionalId,
+  categoryId: optionalId,
+  app: optionalId,
+  reference: optionalId,
+  requestId: label.optional(),
+  action: treatment.optional(),
+});
 
-    if (!date || !description || !amount || !type) {
-      res.status(400).json({ error: "Missing required fields" });
-      return;
-    }
-
-    const hash = crypto
-      .createHash("sha256")
-      .update(`MANUAL|${req.userId}|${date}|${description}|${amount}|${Date.now()}`)
-      .digest("hex");
-
-    const autoCategory = categoryId || (await categorizeTransaction(description))?.categoryId || null;
-    const mode = paymentMode || inferPaymentMode(description);
-
-    const transaction = await prisma.transaction.create({
+router.post("/", async (req: AuthRequest, res) => {
+  const userId = req.userId!;
+  const data = create.parse(req.body);
+  const hash = "manual:" + (data.requestId ?? randomUUID());
+  const t = await write(userId, async (db) => {
+    const existing = await db.transaction.findFirst({ where: { hash, userId }, include });
+    if (existing) return existing;
+    await categoryAllowed(db, userId, data.categoryId);
+    await accountAllowed(db, userId, data.accountId);
+    const { date, description, type, amount, accountId, app, reference } = data;
+    const categoryId = data.categoryId ?? categorize(description, await rulesFor(userId, db))?.categoryId;
+    const kind =
+      data.action?.kind === "FRIEND"
+        ? "FRIEND"
+        : data.action && ["SETTLEMENT", "TRANSFER", "REFUND"].includes(data.action.kind)
+          ? "REVIEW"
+          : type === "DEBIT"
+            ? "EXPENSE"
+            : "INCOME";
+    const created = await db.transaction.create({
       data: {
-        userId: req.userId!,
-        date: new Date(date),
+        userId,
+        date,
         description,
-        amount: parseFloat(amount),
         type,
-        paymentMode: mode,
-        categoryId: autoCategory,
-        source: "MANUAL",
+        amount,
+        accountId,
+        app,
+        reference,
+        categoryId,
+        kind,
         hash,
+        source: "MANUAL",
+        paymentMode: data.paymentMode ?? inferPaymentMode(description),
       },
-      include: {
-        category: true,
-        splits: { include: { category: true }, orderBy: { amount: "desc" } },
-      },
+      include,
     });
-
-    res.status(201).json(transaction);
-  } catch (error) {
-    console.error("Create transaction error:", error);
-    res.status(500).json({ error: "Internal server error" });
-  }
+    return data.action ? classify(db, created, data.action) : created;
+  });
+  res.status(201).json(view(t));
 });
 
-// Update transaction category
-router.patch("/:id", authenticate, async (req: AuthRequest, res: Response) => {
-  try {
-    const id = req.params.id as string;
-    const { categoryId } = req.body;
-
-    const existing = await prisma.transaction.findFirst({
-      where: { id, userId: req.userId! },
-    });
-    if (!existing) {
-      res.status(404).json({ error: "Transaction not found" });
-      return;
-    }
-
-    if (existing.isSplit) {
-      res.status(400).json({ error: "Cannot change category on a split transaction. Remove the split first." });
-      return;
-    }
-
-    // Learn from user correction
-    if (categoryId && categoryId !== existing.categoryId) {
-      await learnFromUserEdit(existing.description, categoryId);
-    }
-
-    const updated = await prisma.transaction.update({
-      where: { id },
-      data: { categoryId },
-      include: {
-        category: true,
-        splits: { include: { category: true }, orderBy: { amount: "desc" } },
-      },
-    });
-
-    res.json(updated);
-  } catch (error) {
-    console.error("Update transaction error:", error);
-    res.status(500).json({ error: "Internal server error" });
-  }
+const patch = z.object({
+  categoryId: z.string().nullable().optional(),
+  learn: z.boolean().optional(),
+  accountId: z.string().nullable().optional(),
+  revision: z.number().int().positive().optional(),
+  action: treatment.optional(),
+  undo: z.boolean().optional(),
+  scheduleId: z.string().nullable().optional(),
 });
-
-// Split transaction across categories
-router.post("/:id/split", authenticate, async (req: AuthRequest, res: Response) => {
-  try {
-    const id = req.params.id as string;
-    const { splits } = req.body as { splits: { categoryId: string; amount: number }[] };
-
-    const existing = await prisma.transaction.findFirst({
-      where: { id, userId: req.userId! },
-    });
-    if (!existing) {
-      res.status(404).json({ error: "Transaction not found" });
-      return;
-    }
-
-    // Validation
-    if (!splits || !Array.isArray(splits) || splits.length < 2) {
-      res.status(400).json({ error: "At least 2 split entries are required" });
-      return;
-    }
-
-    const categoryIds = splits.map((s) => s.categoryId);
-    if (new Set(categoryIds).size !== categoryIds.length) {
-      res.status(400).json({ error: "Duplicate categories are not allowed" });
-      return;
-    }
-
-    if (splits.some((s) => s.amount <= 0)) {
-      res.status(400).json({ error: "All split amounts must be positive" });
-      return;
-    }
-
-    const totalSplit = splits.reduce((sum, s) => sum + s.amount, 0);
-    if (Math.abs(totalSplit - existing.amount) > 0.01) {
-      res.status(400).json({ error: `Split amounts must sum to transaction total (${existing.amount})` });
-      return;
-    }
-
-    // Verify categories exist
-    const validCategories = await prisma.category.findMany({
-      where: { id: { in: categoryIds } },
-    });
-    if (validCategories.length !== categoryIds.length) {
-      res.status(400).json({ error: "One or more categories not found" });
-      return;
-    }
-
-    // Atomic: delete old splits, create new, update transaction
-    const updated = await prisma.$transaction(async (tx) => {
-      await tx.transactionSplit.deleteMany({ where: { transactionId: id } });
-
-      await tx.transactionSplit.createMany({
-        data: splits.map((s) => ({
-          transactionId: id,
-          categoryId: s.categoryId,
-          amount: s.amount,
-        })),
+router.patch("/:id", async (req: AuthRequest, res) => {
+  const userId = req.userId!;
+  const input = patch.parse(req.body);
+  const t = await write(userId, async (db) => {
+    let row = await entry(db, userId, label.parse(req.params.id));
+    if (input.revision !== undefined && input.revision !== row.revision)
+      throw new Invalid("This payment changed. Refresh and try again.", 409);
+    if (input.categoryId !== undefined && input.categoryId !== row.categoryId) {
+      if (row.isSplit) throw new Invalid("Remove the category split first");
+      await categoryAllowed(db, userId, input.categoryId);
+      if (input.learn && input.categoryId) await learn(db, userId, row.description, input.categoryId);
+      row = await db.transaction.update({
+        where: { id: row.id },
+        data: { categoryId: input.categoryId, revision: { increment: 1 } },
+        include,
       });
-
-      return tx.transaction.update({
-        where: { id },
-        data: { isSplit: true, categoryId: null },
-        include: {
-          category: true,
-          splits: { include: { category: true }, orderBy: { amount: "desc" } },
-        },
+    }
+    if (input.scheduleId !== undefined) {
+      if (input.scheduleId && !(await db.schedule.findFirst({ where: { id: input.scheduleId, userId } })))
+        throw new Invalid("Unknown schedule");
+      row = await db.transaction.update({
+        where: { id: row.id },
+        data: { scheduleId: input.scheduleId, revision: { increment: 1 } },
+        include,
       });
-    });
-
-    res.json(updated);
-  } catch (error) {
-    console.error("Split transaction error:", error);
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-// Remove split from transaction
-router.delete("/:id/split", authenticate, async (req: AuthRequest, res: Response) => {
-  try {
-    const id = req.params.id as string;
-    const { categoryId } = req.body || {};
-
-    const existing = await prisma.transaction.findFirst({
-      where: { id, userId: req.userId! },
-    });
-    if (!existing) {
-      res.status(404).json({ error: "Transaction not found" });
-      return;
     }
-
-    if (!existing.isSplit) {
-      res.status(400).json({ error: "Transaction is not split" });
-      return;
+    if (input.undo) {
+      if (!row.previousKind) throw new Invalid("There is no match to undo");
+      return classify(db, row, treatment.parse({ kind: row.previousKind }), row.accountId, true);
     }
-
-    const updated = await prisma.$transaction(async (tx) => {
-      await tx.transactionSplit.deleteMany({ where: { transactionId: id } });
-
-      return tx.transaction.update({
-        where: { id },
-        data: { isSplit: false, categoryId: categoryId || null },
-        include: {
-          category: true,
-          splits: { include: { category: true }, orderBy: { amount: "desc" } },
-        },
+    if (input.action) {
+      const original = row.kind === "EXPENSE" || row.kind === "REFUND" || row.kind === "FRIEND";
+      const sameShares =
+        "claims" in input.action &&
+        input.action.claims.length === row.claims.length &&
+        new Set(input.action.claims.map((c) => c.person)).size === row.claims.length &&
+        input.action.claims.every((c) =>
+          row.claims.some((r) => r.person === c.person && Number(r.amount) === c.amount),
+        );
+      const sameFriend = input.action.kind === "FRIEND" && row.claims[0]?.person === input.action.person;
+      const sameLink = input.action.kind !== "REFUND" || input.action.linkedId === row.linkedId;
+      const sameReference = !("externalBill" in input.action) || row.externalBill === input.action.externalBill;
+      // A category correction must not replace claim IDs or detach existing receipts.
+      if (
+        original &&
+        row.kind === input.action.kind &&
+        (sameShares || sameFriend) &&
+        sameLink &&
+        sameReference &&
+        (input.accountId === undefined || input.accountId === row.accountId)
+      )
+        return row;
+      return classify(db, row, input.action, input.accountId);
+    }
+    if (input.accountId !== undefined) {
+      if (row.counterId || row.linkedId || row.related.length || row.kind === "FRIEND")
+        throw new Invalid("Unlink the movement first");
+      await accountAllowed(db, userId, input.accountId);
+      return db.transaction.update({
+        where: { id: row.id },
+        data: { accountId: input.accountId, revision: { increment: 1 } },
+        include,
       });
-    });
-
-    res.json(updated);
-  } catch (error) {
-    console.error("Unsplit transaction error:", error);
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-// Delete transaction
-router.delete("/:id", authenticate, async (req: AuthRequest, res: Response) => {
-  try {
-    const id = req.params.id as string;
-    const existing = await prisma.transaction.findFirst({
-      where: { id, userId: req.userId! },
-    });
-    if (!existing) {
-      res.status(404).json({ error: "Transaction not found" });
-      return;
     }
-
-    await prisma.transaction.delete({ where: { id } });
-    res.json({ message: "Transaction deleted" });
-  } catch (error) {
-    console.error("Delete transaction error:", error);
-    res.status(500).json({ error: "Internal server error" });
-  }
+    return row;
+  });
+  res.json(view(t));
 });
 
+router.post("/:id/split", async (req: AuthRequest, res) => {
+  const userId = req.userId!;
+  const splits = splitSchema.parse(req.body.splits);
+  res.json(
+    view(
+      await write(userId, async (db) => {
+        const t = await entry(db, userId, label.parse(req.params.id));
+        if (req.body.revision !== undefined && req.body.revision !== t.revision)
+          throw new Invalid("Refresh before dividing this share", 409);
+        return divide(db, t, splits);
+      }),
+    ),
+  );
+});
+
+router.delete("/:id/split", async (req: AuthRequest, res) => {
+  const userId = req.userId!;
+  const row = await write(userId, async (db) => {
+    const t = await entry(db, userId, label.parse(req.params.id));
+    if (!t.isSplit) throw new Invalid("This transaction has no category split");
+    if (req.body?.revision !== undefined && req.body.revision !== t.revision)
+      throw new Invalid("Refresh before removing this split", 409);
+    return db.transaction.update({
+      where: { id: t.id },
+      data: { isSplit: false, splits: { deleteMany: {} }, revision: { increment: 1 } },
+      include,
+    });
+  });
+  res.json(view(row));
+});
+
+router.delete("/:id", async (req: AuthRequest, res) => {
+  const userId = req.userId!;
+  await write(userId, async (db) => {
+    const t = await entry(db, userId, label.parse(req.params.id));
+    guard(t);
+    if (t.contribution) throw new Invalid("Remove the goal contribution first");
+    await db.transaction.delete({ where: { id: t.id } });
+  });
+  res.json({ success: true });
+});
 export default router;

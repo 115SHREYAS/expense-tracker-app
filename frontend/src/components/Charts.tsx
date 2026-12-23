@@ -42,7 +42,7 @@ export function SpendingChart({ data, balance }: { data: TimePoint[]; balance: n
     <div className="trend">
       <div className="trend-heading">
         <div>
-          <h2>Net balance</h2>
+          <h2>My spending</h2>
           <div className="net">{money(balance)}</div>
         </div>
         {!empty && (
@@ -87,6 +87,7 @@ export function SpendingChart({ data, balance }: { data: TimePoint[]; balance: n
 export function CategoryChart({ data }: { data: Breakdown[] }) {
   const [details, setDetails] = useState(false);
   const total = data.reduce((sum, item) => sum + item.total, 0);
+  if(data.some(c=>c.total<0)) return <section className="category-overview"><h2>By category</h2>{data.map(c=><div className="schedule-row" key={c.categoryId??"none"}>{c.categoryName}<span className="amount ml-auto">{money(c.total)}</span></div>)}</section>;
   const groups = data.length <= colors.length ? data : [
     ...data.slice(0, colors.length - 1),
     { categoryName: "Remaining", total: data.slice(colors.length - 1).reduce((sum, item) => sum + item.total, 0) },

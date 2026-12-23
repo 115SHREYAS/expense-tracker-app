@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
-import { ArrowLeftRight, ChartPie, LayoutDashboard, LogOut, Upload } from "lucide-react";
+import { ArrowLeftRight, ChartPie, LayoutDashboard, LogOut, Users, Wallet, Eye, EyeOff } from "lucide-react";
 import { useAuth } from "../context/useAuth";
 import ThemeSwitch from "./ThemeSwitch";
 import { Brand } from "./UI";
 
 const navigation = [
   { path: "/", label: "Overview", icon: LayoutDashboard },
-  { path: "/transactions", label: "Transactions", icon: ArrowLeftRight },
-  { path: "/budgets", label: "Budgets", icon: ChartPie },
-  { path: "/upload", label: "Import", icon: Upload },
+  { path: "/transactions", label: "Activity", icon: ArrowLeftRight },
+  { path: "/accounts", label: "Accounts", icon: Wallet },
+  { path: "/people", label: "People", icon: Users },
+  { path: "/budgets", label: "Plan", icon: ChartPie },
 ];
 
 function Account() {
@@ -51,10 +52,12 @@ function Account() {
 
 export default function Layout() {
   const { pathname } = useLocation();
+  const [hidden,setHidden]=useState(false);
+  const active=pathname==="/goals"||pathname==="/schedules"?"/budgets":pathname==="/upload"?"/transactions":pathname;
   useEffect(() => {
     window.scrollTo(0, 0);
-    document.title = navigation.find(item => item.path === pathname)?.label + " | Expense Tracker";
-  }, [pathname]);
+    document.title = navigation.find(item => item.path === active)?.label + " | Expense Tracker";
+  }, [pathname,active]);
 
   return (
     <>
@@ -63,13 +66,13 @@ export default function Layout() {
           <Link to="/"><Brand /></Link>
           <nav aria-label="Main navigation" className="main-nav">
             {navigation.map(({ path, label, icon: Icon }) => (
-              <NavLink key={path} to={path} end><Icon size={17} />{label}</NavLink>
+              <NavLink key={path} to={path} className={path===active?"active":""} end><Icon size={17} />{label}</NavLink>
             ))}
           </nav>
-          <Account />
+          <div className="actions justify-self-end"><button className="icon-button" aria-label={hidden?"Show amounts":"Hide amounts"} onClick={()=>setHidden(!hidden)}>{hidden?<EyeOff size={17}/>:<Eye size={17}/>}</button><Account /></div>
         </div>
       </header>
-      <main className="wrap page"><Outlet /></main>
+      <main className={"wrap page"+(hidden?" private":"")}><Outlet /></main>
     </>
   );
 }

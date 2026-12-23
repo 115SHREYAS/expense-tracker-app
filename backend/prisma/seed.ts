@@ -77,7 +77,7 @@ async function main() {
   const categoryMap: Record<string, string> = {};
   for (const cat of defaultCategories) {
     const created = await prisma.category.upsert({
-      where: { name: cat.name },
+      where: { scope_name: { scope: "system", name: cat.name } },
       update: { icon: cat.icon },
       create: { name: cat.name, icon: cat.icon, isCustom: false },
     });
@@ -89,7 +89,7 @@ async function main() {
     const categoryId = categoryMap[rule.category];
     if (!categoryId) continue;
     await prisma.categorizationRule.upsert({
-      where: { keyword_categoryId: { keyword: rule.keyword, categoryId } },
+      where: { scope_keyword_categoryId: { scope: "system", keyword: rule.keyword, categoryId } },
       update: { confidence: rule.confidence },
       create: {
         keyword: rule.keyword,

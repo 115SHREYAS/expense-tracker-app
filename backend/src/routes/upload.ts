@@ -1,240 +1,186 @@
-import { Router, Response } from "express";
+import { Router } from "express";
+import { createHash, randomUUID } from "node:crypto";
 import multer from "multer";
-import { authenticate, AuthRequest } from "../middleware/auth";
+import * as XLSX from "xlsx";
+import { z } from "zod";
+import { authenticate, type AuthRequest } from "../middleware/auth";
 import { HdfcParser } from "../parsers/hdfc-parser";
 import { SbiParser } from "../parsers/sbi-parser";
-import { categorizeTransaction, inferPaymentMode } from "../services/categorization";
-import prisma from "../utils/prisma";
+import { type ParsedTransaction } from "../parsers/base-parser";
+import { accountAllowed } from "../services/classify";
+import { categorize, inferPaymentMode, rulesFor } from "../services/categorization";
+import { amount, dateKey, day, Invalid, label, paise, write } from "../services/ledger";
+import type { Prisma, Treatment } from "../generated/prisma/client";
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
-router.post("/hdfc", authenticate, (req: AuthRequest, res: Response, next: any) => {
-  upload.single("file")(req, res, (err: any) => {
-    if (err) {
-      console.error("Multer error:", err);
-      res.status(400).json({ error: "File upload failed: " + err.message });
-      return;
-    }
-    next();
+function readTemplate(buffer: Buffer): ParsedTransaction[] {
+  const book = XLSX.read(buffer, { type: "buffer", raw: true });
+  const records = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { raw: false, defval: "" });
+  return records.map((row, i) => {
+    const parsed = z
+      .object({
+        Date: day,
+        Description: label,
+        Amount: amount,
+        Type: z.enum(["CREDIT", "DEBIT"]),
+        Reference: z.string().default(""),
+      })
+      .safeParse(row);
+    if (!parsed.success)
+      throw new Invalid("Check row " + (i + 2) + ". Use the CSV template and YYYY-MM-DD dates.");
+    const { Date: date, Description: description, Amount: value, Type: type, Reference: reference } = parsed.data;
+    return { date, description, amount: value, type, reference, hash: digest(JSON.stringify(parsed.data)) };
   });
-}, async (req: AuthRequest, res: Response) => {
+}
+
+router.post("/:source", authenticate, upload.single("file"), async (req: AuthRequest, res) => {
+  const source = z.enum(["SBI", "HDFC", "CARD", "GPAY"]).parse(String(req.params.source).toUpperCase());
+  const userId = req.userId!,
+    accountId = label.parse(req.body.accountId);
+  if (!req.file) throw new Invalid("Choose a statement");
+  const buffer = req.file.buffer;
+  let rows: ParsedTransaction[];
   try {
-    if (!req.file) {
-      console.log("No file in request. Body keys:", Object.keys(req.body || {}));
-      res.status(400).json({ error: "No file uploaded" });
-      return;
-    }
-
-    console.log("Upload received:", req.file.originalname, req.file.size, "bytes", req.file.mimetype);
-
-    const parser = new HdfcParser();
-    const parsed = parser.parse(req.file.buffer);
-
-    console.log("Parsed transactions:", parsed.length);
-
-    if (parsed.length === 0) {
-      res.status(400).json({ error: "No transactions found in file" });
-      return;
-    }
-
-    // Layer 1: Hash-based dedup (fast, catches identical data)
-    const hashes = parsed.map((t) => t.hash);
-    const existing = await prisma.transaction.findMany({
-      where: { hash: { in: hashes }, userId: req.userId! },
-      select: { hash: true },
-    });
-    const existingHashes = new Set(existing.map((e: any) => e.hash));
-
-    let newTransactions = parsed.filter((t) => !existingHashes.has(t.hash));
-
-    // Layer 2: Fallback dedup by date + amount + type + description
-    // Catches duplicates when hashes differ due to normalization changes
-    // or minor formatting differences across statement downloads
-    if (newTransactions.length > 0) {
-      const dates = newTransactions.map((t) => t.date);
-      const minDate = new Date(Math.min(...dates.map((d) => d.getTime())));
-      const maxDate = new Date(Math.max(...dates.map((d) => d.getTime())));
-      // Add 1-day buffer to handle timezone edge cases
-      minDate.setDate(minDate.getDate() - 1);
-      maxDate.setDate(maxDate.getDate() + 1);
-
-      const existingInRange = await prisma.transaction.findMany({
-        where: {
-          userId: req.userId!,
-          date: { gte: minDate, lte: maxDate },
-        },
-        select: { date: true, amount: true, type: true, description: true },
-      });
-
-      const normalize = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
-
-      const existingKeys = new Set(
-        existingInRange.map((e) => {
-          const d = e.date;
-          return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}|${e.amount}|${e.type}|${normalize(e.description)}`;
-        })
-      );
-
-      newTransactions = newTransactions.filter((t) => {
-        const d = t.date;
-        const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}|${t.amount}|${t.type}|${normalize(t.description)}`;
-        return !existingKeys.has(key);
-      });
-    }
-
-    // Import new transactions with auto-categorization
-    const imported = [];
-    for (const txn of newTransactions) {
-      const categoryMatch = await categorizeTransaction(txn.description);
-      const paymentMode = inferPaymentMode(txn.description);
-
-      const created = await prisma.transaction.create({
-        data: {
-          userId: req.userId!,
-          date: txn.date,
-          description: txn.description,
-          amount: txn.amount,
-          type: txn.type,
-          paymentMode,
-          categoryId: categoryMatch?.categoryId || null,
-          source: "HDFC",
-          hash: txn.hash,
-        },
-        include: { category: true },
-      });
-      imported.push(created);
-    }
-
-    res.json({
-      total: parsed.length,
-      imported: imported.length,
-      duplicates: parsed.length - imported.length,
-      transactions: imported,
-    });
+    rows =
+      source === "SBI"
+        ? await new SbiParser().parseAsync(buffer, { password: req.body.password })
+        : source === "HDFC"
+          ? new HdfcParser().parse(buffer)
+          : readTemplate(buffer);
   } catch (error) {
-    console.error("Upload error:", error);
-    res.status(500).json({ error: "Failed to process file" });
+    if (error instanceof Invalid) throw error;
+    throw new Invalid("Could not read this file. Check its format and password.");
   }
-});
-
-router.post("/sbi", authenticate, (req: AuthRequest, res: Response, next: any) => {
-  upload.single("file")(req, res, (err: any) => {
-    if (err) {
-      console.error("Multer error:", err);
-      res.status(400).json({ error: "File upload failed: " + err.message });
-      return;
-    }
-    next();
-  });
-}, async (req: AuthRequest, res: Response) => {
-  try {
-    if (!req.file) {
-      res.status(400).json({ error: "No file uploaded" });
-      return;
-    }
-
-    console.log("SBI Upload received:", req.file.originalname, req.file.size, "bytes");
-
-    const password = req.body?.password as string | undefined;
-    const parser = new SbiParser();
-
-    let parsed;
-    try {
-      parsed = await parser.parseAsync(req.file.buffer, { password });
-    } catch (parseError: any) {
-      const msg = parseError.message || "";
-      if (msg.includes("password") || msg.includes("encrypt") || msg.includes("CFB")) {
-        res.status(400).json({
-          error: "Could not decrypt file. Please check the password and try again.",
-        });
-        return;
+  if (!rows.length || rows.length > 10000) throw new Invalid("Use a statement with 1 to 10,000 payments");
+  const preview = req.body.preview === "true";
+  const batch = randomUUID();
+  const result = await write(userId, async (db) => {
+    await accountAllowed(db, userId, accountId);
+    const account = await db.account.findUniqueOrThrow({ where: { id: accountId } });
+    if (source === "CARD" && account.type !== "CARD") throw new Invalid("Choose a credit card account");
+    const rules = await rulesFor(userId, db);
+    const existing = await db.transaction.findMany({
+      where: { userId, OR: [{ accountId }, { accountId: null }, { counterId: accountId }] },
+      select: {
+        hash: true,
+        reference: true,
+        type: true,
+        amount: true,
+        date: true,
+        description: true,
+        accountId: true,
+        counterId: true,
+        source: true,
+      },
+    });
+    const hashes = new Set(existing.map((t) => t.hash));
+    const signatures = new Map<string, Set<string>>();
+    const transfers = new Set<string>();
+    const otherFeeds = new Set<string>();
+    for (const t of existing) {
+      if (t.counterId === accountId) {
+        transfers.add(
+          [t.date.toISOString().slice(0, 10), t.type === "CREDIT" ? "DEBIT" : "CREDIT", paise(t.amount)].join("|"),
+        );
+        continue;
       }
-      throw parseError;
+      // A merchant in Google Pay and the corresponding bank narration can look entirely different.
+      if (
+        t.accountId === accountId &&
+        t.source !== source &&
+        (source === "GPAY" || t.source === "GPAY" || t.source === "MANUAL")
+      ) {
+        otherFeeds.add([dateKey(t.date), t.type, paise(t.amount)].join("|"));
+      }
+      const key = [
+        t.date.toISOString().slice(0, 10),
+        t.type,
+        paise(t.amount),
+        t.description.trim().toLowerCase(),
+      ].join("|");
+      const sources = signatures.get(key) ?? new Set<string>();
+      sources.add(t.reference && t.accountId ? t.source : "unknown");
+      signatures.set(key, sources);
     }
-
-    console.log("Parsed SBI transactions:", parsed.length);
-
-    if (parsed.length === 0) {
-      res.status(400).json({ error: "No transactions found in file" });
-      return;
-    }
-
-    // Layer 1: Hash-based dedup
-    const hashes = parsed.map((t) => t.hash);
-    const existing = await prisma.transaction.findMany({
-      where: { hash: { in: hashes }, userId: req.userId! },
-      select: { hash: true },
-    });
-    const existingHashes = new Set(existing.map((e: any) => e.hash));
-
-    let newTransactions = parsed.filter((t) => !existingHashes.has(t.hash));
-
-    // Layer 2: Fallback dedup by date + amount + type + description
-    if (newTransactions.length > 0) {
-      const dates = newTransactions.map((t) => t.date);
-      const minDate = new Date(Math.min(...dates.map((d) => d.getTime())));
-      const maxDate = new Date(Math.max(...dates.map((d) => d.getTime())));
-      minDate.setDate(minDate.getDate() - 1);
-      maxDate.setDate(maxDate.getDate() + 1);
-
-      const existingInRange = await prisma.transaction.findMany({
-        where: {
-          userId: req.userId!,
-          date: { gte: minDate, lte: maxDate },
-        },
-        select: { date: true, amount: true, type: true, description: true },
+    const references = new Set(
+      existing.filter((t) => t.reference).map((t) => [t.reference, t.type, paise(t.amount)].join("|")),
+    );
+    const occurrences = new Map<string, number>();
+    const items: Prisma.TransactionCreateManyInput[] = [];
+    let possible = 0;
+    for (const r of rows) {
+      amount.parse(r.amount);
+      const identity = [accountId, source, r.hash].join("|");
+      const index = occurrences.get(identity) ?? 0;
+      occurrences.set(identity, index + 1);
+      const hash = digest(identity + "|" + index);
+      if (hashes.has(hash)) continue;
+      const refKey = [r.reference, r.type, paise(r.amount)].join("|");
+      const signature = [
+        r.date.toISOString().slice(0, 10),
+        r.type,
+        paise(r.amount),
+        r.description.trim().toLowerCase(),
+      ].join("|");
+      const sources = signatures.get(signature);
+      const ambiguous = sources && (!r.reference || sources.size !== 1 || !sources.has(source));
+      const nearby = [-1, 0, 1].some((offset) => {
+        const date = dateKey(new Date(r.date.getTime() + offset * 86400000));
+        const key = [date, r.type, paise(r.amount)].join("|");
+        return otherFeeds.has(key) || transfers.has(key);
       });
-
-      const normalize = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
-
-      const existingKeys = new Set(
-        existingInRange.map((e) => {
-          const d = e.date;
-          return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}|${e.amount}|${e.type}|${normalize(e.description)}`;
-        })
-      );
-
-      newTransactions = newTransactions.filter((t) => {
-        const d = t.date;
-        const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}|${t.amount}|${t.type}|${normalize(t.description)}`;
-        return !existingKeys.has(key);
+      const uncertain =
+        hashes.has(r.hash) || index > 0 || ambiguous || nearby || Boolean(r.reference && references.has(refKey));
+      if (uncertain) possible++;
+      const match = categorize(r.description, rules);
+      const paymentMode = source === "GPAY" ? "UPI" : source === "CARD" ? "CARD" : inferPaymentMode(r.description);
+      const needsReview =
+        /REVERS|REFUND|CARD PAYMENT|BILLPAY|CASHBACK|SETTLE|REIMBURS|ATM|CASH WDL|CASH WITHDRAWAL/i.test(
+          r.description,
+        ) ||
+        ["ATM Withdrawal", "Investment", "Transfer"].includes(match?.category.name ?? "") ||
+        (paymentMode === "UPI" && !match);
+      const kind: Treatment = uncertain
+        ? "PENDING"
+        : needsReview
+          ? "REVIEW"
+          : r.type === "CREDIT"
+            ? match?.category.name === "Salary"
+              ? "INCOME"
+              : "REVIEW"
+            : "EXPENSE";
+      items.push({
+        ...r,
+        reference: r.reference || null,
+        hash,
+        accountId,
+        source,
+        userId,
+        kind,
+        paymentMode,
+        categoryId: match?.categoryId,
+        app: source === "GPAY" ? "Google Pay" : null,
+        batch,
       });
+      if (r.reference) references.add(refKey);
     }
-
-    // Import new transactions with auto-categorization
-    const imported = [];
-    for (const txn of newTransactions) {
-      const categoryMatch = await categorizeTransaction(txn.description);
-      const paymentMode = inferPaymentMode(txn.description);
-
-      const created = await prisma.transaction.create({
-        data: {
-          userId: req.userId!,
-          date: txn.date,
-          description: txn.description,
-          amount: txn.amount,
-          type: txn.type,
-          paymentMode,
-          categoryId: categoryMatch?.categoryId || null,
-          source: "SBI",
-          hash: txn.hash,
-        },
-        include: { category: true },
-      });
-      imported.push(created);
-    }
-
-    res.json({
-      total: parsed.length,
-      imported: imported.length,
-      duplicates: parsed.length - imported.length,
-      transactions: imported,
-    });
-  } catch (error) {
-    console.error("SBI Upload error:", error);
-    res.status(500).json({ error: "Failed to process file" });
-  }
+    if (!preview && items.length) await db.transaction.createMany({ data: items });
+    return {
+      total: rows.length,
+      imported: items.length,
+      duplicates: rows.length - items.length,
+      possible,
+      review: items.filter((t) => t.kind === "REVIEW").length,
+      batch,
+      preview,
+      sample: items
+        .slice(0, 8)
+        .map((t) => ({ description: t.description, amount: t.amount, type: t.type, kind: t.kind })),
+    };
+  });
+  res.json(result);
 });
-
 export default router;

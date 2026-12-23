@@ -57,6 +57,6 @@ export function Dialog({ title, children, onClose, busy }: {
 
 export function Progress({ value }: { value: number }) {
   return <div className="progress-track" aria-hidden="true">
-    <div style={{ width: Math.min(100, value) + "%" }} />
+    <div style={{ width: Math.max(0, Math.min(100, value)) + "%" }} />
   </div>;
 }

@@ -19,7 +19,7 @@ export default function SplitModal({ transaction, categories, onClose, onSaved }
   const [error, setError] = useState("");
   const path = "/transactions/" + transaction.id + "/split";
   const allocated = entries.reduce((sum, e) => sum + Math.round(Number(e.amount) * 100), 0);
-  const remaining = (Math.round(transaction.amount * 100) - allocated) / 100;
+  const remaining = (Math.round(Math.abs(transaction.personalAmount) * 100) - allocated) / 100;
   const valid = remaining === 0 && entries.length >= 2 && entries.every(e => e.categoryId && Number(e.amount) > 0);
 
   function update(index: number, field: keyof typeof blank, value: string) {
@@ -32,9 +32,9 @@ export default function SplitModal({ transaction, categories, onClose, onSaved }
     try {
       if (action === "save") {
         const splits = entries.map(e => ({ categoryId: e.categoryId, amount: Number(e.amount) }));
-        await api.post(path, { splits });
+        await api.post(path, { splits, revision: transaction.revision });
       } else {
-        await api.delete(path);
+        await api.delete(path,{data:{revision:transaction.revision}});
       }
       onSaved();
     } catch (err) {
@@ -44,9 +44,9 @@ export default function SplitModal({ transaction, categories, onClose, onSaved }
   }
 
   return (
-    <Dialog title="Split transaction" onClose={onClose} busy={busy}>
+    <Dialog title="Divide my share by category" onClose={onClose} busy={busy}>
       <form onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); save("save"); }} className="form-stack">
-        <div className="split-info"><span>{transaction.description}</span><span className="amount">{money(transaction.amount)}</span></div>
+        <div className="split-info"><span>{transaction.description}</span><span className="amount">{money(Math.abs(transaction.personalAmount))}</span></div>
         {error && <Notice>{error}</Notice>}
         <div className="grid gap-3">
           {entries.map((entry, index) => (

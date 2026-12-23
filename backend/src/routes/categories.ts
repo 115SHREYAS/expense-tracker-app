@@ -4,9 +4,10 @@ import prisma from "../utils/prisma";
 
 const router = Router();
 
-router.get("/", authenticate, async (_req: AuthRequest, res: Response) => {
+router.get("/", authenticate, async (req: AuthRequest, res: Response) => {
   try {
     const categories = await prisma.category.findMany({
+      where: { scope: { in: ["system", req.userId!] } },
       orderBy: { name: "asc" },
     });
     res.json(categories);
@@ -25,7 +26,7 @@ router.post("/", authenticate, async (req: AuthRequest, res: Response) => {
     }
 
     const category = await prisma.category.create({
-      data: { name, icon: icon || "tag", isCustom: true },
+      data: { scope: req.userId!, name, icon: icon || "tag", isCustom: true },
     });
     res.status(201).json(category);
   } catch (error: any) {

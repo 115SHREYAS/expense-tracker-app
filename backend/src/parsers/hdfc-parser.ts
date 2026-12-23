@@ -88,7 +88,7 @@ export class HdfcParser implements BankParser {
     // Use ref number in hash for uniqueness — same person/amount/date can occur multiple times
     const hash = this.generateHash(date, description, refNo, amount, type);
 
-    return { date, description, amount, type, balance: balance || undefined, hash };
+    return { date, description, amount, type, balance: balanceStr ? balance : undefined, reference:refNo, hash };
   }
 
   private parseDate(str: string): Date | null {
@@ -102,8 +102,8 @@ export class HdfcParser implements BankParser {
     if (year < 100) year += 2000;
 
     if (isNaN(day) || isNaN(month) || isNaN(year)) return null;
-    const date = new Date(year, month, day);
-    if (isNaN(date.getTime())) return null;
+    const date = new Date(Date.UTC(year,month,day));
+    if (!Number.isFinite(date.getTime()) || date.getUTCDate()!==day || date.getUTCMonth()!==month) return null;
     return date;
   }
 
@@ -114,8 +114,8 @@ export class HdfcParser implements BankParser {
   }
 
   private generateHash(date: Date, description: string, refNo: string, amount: number, type: string): string {
-    // Use local date components to avoid timezone-dependent toISOString() shifts
-    const dateStr = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    // Hash the bank calendar date independently of the host time zone.
+    const dateStr = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
     // Normalize to handle minor formatting differences across statement downloads
     const normalizedDesc = description.toLowerCase().replace(/\s+/g, " ").trim();
     const normalizedRef = refNo.toLowerCase().trim();

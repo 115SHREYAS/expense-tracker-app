@@ -9,6 +9,11 @@ import categoryRoutes from "./routes/categories";
 import analyticsRoutes from "./routes/analytics";
 import uploadRoutes from "./routes/upload";
 import budgetRoutes from "./routes/budgets";
+import goalRoutes from "./routes/goals";
+import ledgerRoutes from "./routes/ledger";
+import { Invalid } from "./services/ledger";
+import { z } from "zod";
+import { MulterError } from "multer";
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -56,7 +61,7 @@ const isDev = env === "des" || env === "dev";
 
 const generalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: isDev ? 1000 : 100,
+  max: isDev || env === "test" ? 1000 : 100,
   message: 'Too many requests from this IP, please try again later.',
   standardHeaders: true,
   legacyHeaders: false,
@@ -83,6 +88,20 @@ app.use("/api/categories", categoryRoutes);
 app.use("/api/analytics", analyticsRoutes);
 app.use("/api/upload", uploadRoutes);
 app.use("/api/budgets", budgetRoutes);
+app.use("/api/goals", goalRoutes);
+app.use("/api/ledger",ledgerRoutes);
+
+const errors: express.ErrorRequestHandler = (error:unknown,_req,res,_next) => {
+  if(error instanceof Invalid) res.status(error.status).json({error:error.message});
+  else if(error instanceof MulterError) res.status(400).json({error:"Choose one file up to 10 MB."});
+  else if(error instanceof z.ZodError) res.status(400).json({error:error.issues[0]?.message || "Check the fields"});
+  else if(error instanceof Error && "code" in error && error.code==="P2002") res.status(409).json({error:"This record already exists. Check the name or bill reference."});
+  else {
+    console.error("Ledger operation failed",error instanceof Error?error.name:"unknown");
+    res.status(500).json({error:"Could not complete this operation"});
+  }
+};
+app.use(errors);
 
 app.get("/api/health", (_req, res) => {
   res.json({ 
@@ -93,7 +112,7 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-app.listen(PORT, () => {
+if(require.main===module) app.listen(PORT, () => {
   console.log(`Server running on port ${PORT} [env: ${env}]`);
 });
 

@@ -3,6 +3,7 @@ export interface ParsedTransaction {
   description: string;
   amount: number;
   type: "DEBIT" | "CREDIT";
+  reference: string;
   balance?: number;
   hash: string;
 }

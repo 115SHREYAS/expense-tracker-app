@@ -14,56 +14,117 @@ model User {
   createdAt    DateTime      @default(now()) @map("created_at")
   transactions Transaction[]
   budgets      Budget[]
+  savingsGoals SavingsGoal[]
+  accounts     Account[]
+  schedules    Schedule[]
 
   @@map("users")
 }
 
-model Category {
-  id                 String              @id @default(uuid())
-  name               String              @unique
-  icon               String              @default("tag")
-  isCustom           Boolean             @default(false) @map("is_custom")
-  transactions       Transaction[]
-  categorizationRules CategorizationRule[]
-  budgets            Budget[]
-  splits             TransactionSplit[]
+model SavingsGoal {
+  id           String    @id @default(uuid())
+  userId       String    @map("user_id")
+  name         String
+  targetAmount Decimal   @map("target_amount") @db.Decimal(14, 2)
+  targetDate   DateTime? @map("target_date")
+  color        String    @default("#3b82f6")
+  createdAt    DateTime  @default(now()) @map("created_at")
 
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contributions GoalContribution[]
+
+  @@index([userId])
+  @@map("savings_goals")
+}
+
+model GoalContribution {
+  id        String   @id @default(uuid())
+  goalId    String   @map("goal_id")
+  amount    Decimal  @db.Decimal(14, 2)
+  note      String?
+  date      DateTime @default(now())
+  createdAt DateTime @default(now()) @map("created_at")
+
+  transactionId String?      @unique @map("transaction_id")
+  transaction   Transaction? @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  goal          SavingsGoal  @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  @@index([goalId, date])
+  @@map("goal_contributions")
+}
+
+model Category {
+  id                  String               @id @default(uuid())
+  name                String
+  scope               String               @default("system")
+  icon                String               @default("tag")
+  isCustom            Boolean              @default(false) @map("is_custom")
+  transactions        Transaction[]
+  categorizationRules CategorizationRule[]
+  budgets             Budget[]
+  splits              TransactionSplit[]
+
+  @@unique([scope, name])
   @@map("categories")
 }
 
 model Transaction {
-  id          String   @id @default(uuid())
-  userId      String   @map("user_id")
-  date        DateTime
-  description String
-  amount      Float
-  type        TransactionType
-  paymentMode PaymentMode     @map("payment_mode")
-  categoryId  String?         @map("category_id")
-  isSplit     Boolean         @default(false) @map("is_split")
-  source      TransactionSource
-  hash        String   @unique
-  createdAt   DateTime @default(now()) @map("created_at")
+  id           String            @id @default(uuid())
+  userId       String            @map("user_id")
+  date         DateTime
+  description  String
+  amount       Decimal           @db.Decimal(14, 2)
+  type         TransactionType
+  paymentMode  PaymentMode       @map("payment_mode")
+  categoryId   String?           @map("category_id")
+  isSplit      Boolean           @default(false) @map("is_split")
+  source       TransactionSource
+  hash         String
+  kind         Treatment
+  revision     Int               @default(1)
+  previousKind Treatment?        @map("previous_kind")
+  accountId    String?           @map("account_id")
+  account      Account?          @relation("source", fields: [accountId], references: [id], onDelete: Restrict)
+  counterId    String?           @map("counter_id")
+  counter      Account?          @relation("target", fields: [counterId], references: [id], onDelete: Restrict)
+  linkedId     String?           @map("linked_id")
+  linked       Transaction?      @relation("link", fields: [linkedId], references: [id], onDelete: Restrict)
+  related      Transaction[]     @relation("link")
+  app          String?
+  reference    String?
+  externalBill String?           @map("external_bill")
+  batch        String?
+  balance      Decimal?          @db.Decimal(14, 2)
+  claims       Claim[]
+  allocations  Settlement[]
+  contribution GoalContribution?
+  scheduleId   String?           @map("schedule_id")
+  schedule     Schedule?         @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  createdAt    DateTime          @default(now()) @map("created_at")
 
-  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  user     User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category Category?          @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   splits   TransactionSplit[]
 
+  @@unique([userId, hash])
+  @@unique([userId, externalBill])
+  @@index([userId, accountId, date])
+  @@index([linkedId])
   @@index([userId, date])
-  @@index([hash])
   @@map("transactions")
 }
 
 model CategorizationRule {
-  id                  String   @id @default(uuid())
+  id                  String  @id @default(uuid())
   keyword             String
-  categoryId          String   @map("category_id")
-  confidence          Float    @default(0.8)
-  createdFromUserEdit Boolean  @default(false) @map("created_from_user_edit")
+  scope               String  @default("system")
+  categoryId          String  @map("category_id")
+  confidence          Float   @default(0.8)
+  createdFromUserEdit Boolean @default(false) @map("created_from_user_edit")
 
   category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
 
-  @@unique([keyword, categoryId])
+  @@unique([scope, keyword, categoryId])
   @@map("categorization_rules")
 }
 
@@ -83,7 +144,7 @@ model Budget {
   id         String   @id @default(uuid())
   userId     String   @map("user_id")
   categoryId String   @map("category_id")
-  amount     Float
+  amount     Decimal  @db.Decimal(14, 2)
   month      Int
   year       Int
   createdAt  DateTime @default(now()) @map("created_at")
@@ -97,10 +158,10 @@ model Budget {
 }
 
 model TransactionSplit {
-  id            String @id @default(uuid())
-  transactionId String @map("transaction_id")
-  categoryId    String @map("category_id")
-  amount        Float
+  id            String  @id @default(uuid())
+  transactionId String  @map("transaction_id")
+  categoryId    String  @map("category_id")
+  amount        Decimal @db.Decimal(14, 2)
 
   transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
   category    Category    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
@@ -114,4 +175,94 @@ enum TransactionSource {
   HDFC
   SBI
   MANUAL
+  CARD
+  GPAY
+}
+
+enum Treatment {
+  EXPENSE
+  INCOME
+  FRIEND
+  SETTLEMENT
+  TRANSFER
+  REFUND
+  REVIEW
+  PENDING
+  MATCHED
+}
+
+enum AccountType {
+  BANK
+  CARD
+  CASH
+  WALLET
+  INVESTMENT
+  LOAN
+}
+
+model Account {
+  id           String          @id @default(uuid())
+  userId       String          @map("user_id")
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name         String
+  type         AccountType
+  opening      Decimal?        @db.Decimal(14, 2)
+  openedOn     DateTime?       @map("opened_on") @db.Date
+  transactions Transaction[]   @relation("source")
+  transfers    Transaction[]   @relation("target")
+  statements   CardStatement[]
+
+  @@unique([userId, name])
+  @@map("accounts")
+}
+
+model CardStatement {
+  id        String   @id @default(uuid())
+  accountId String   @map("account_id")
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  closing   DateTime @db.Date
+  due       DateTime @db.Date
+  total     Decimal  @db.Decimal(14, 2)
+  minimum   Decimal  @db.Decimal(14, 2)
+
+  @@unique([accountId, closing])
+  @@map("card_statements")
+}
+
+model Claim {
+  id            String       @id @default(uuid())
+  transactionId String       @map("transaction_id")
+  transaction   Transaction  @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  person        String
+  amount        Decimal      @db.Decimal(14, 2)
+  settlements   Settlement[]
+
+  @@unique([transactionId, person])
+  @@map("claims")
+}
+
+model Settlement {
+  transactionId String      @map("transaction_id")
+  transaction   Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  claimId       String      @map("claim_id")
+  claim         Claim       @relation(fields: [claimId], references: [id], onDelete: Restrict)
+  amount        Decimal     @db.Decimal(14, 2)
+
+  @@id([transactionId, claimId])
+  @@index([claimId])
+  @@map("settlements")
+}
+
+model Schedule {
+  id           String        @id @default(uuid())
+  userId       String        @map("user_id")
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name         String
+  amount       Decimal       @db.Decimal(14, 2)
+  start        DateTime      @db.Date
+  months       Int?
+  transactions Transaction[]
+
+  @@index([userId])
+  @@map("schedules")
 }

@@ -1,246 +1,483 @@
 import { useCallback, useState } from "react";
-import { Link } from "react-router-dom";
-import {
-  ChevronDown, ChevronLeft, ChevronRight, Download, ReceiptText, Scissors, Search, SlidersHorizontal, Upload,
-} from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
+import { Download, Upload, Search, SlidersHorizontal, ChevronLeft, ChevronRight, ChevronDown } from "lucide-react";
 import api, { errorMessage } from "../lib/api";
-import { money, paymentModes, transactionDate, type Category, type Transaction } from "../lib/finance";
+import {
+  getCategories,
+  getLedger,
+  money,
+  paymentModes,
+  transactionDate,
+  treatments,
+  type Transaction,
+} from "../lib/finance";
 import { useResource } from "../lib/useResource";
-import { CategoryIcon, Notice, Pending } from "../components/UI";
-import AddTransaction from "../components/AddTransaction";
+import { CategoryIcon, Notice, Pending, Progress } from "../components/UI";
+import AddTransaction, { PaymentDialog } from "../components/AddTransaction";
+import { EntryAmount } from "../components/Sharing";
 import SplitModal from "../components/SplitModal";
 import "./Transactions.css";
-
-const initialFilters = { search: "", category: "", paymentMode: "", type: "", startDate: "", endDate: "" };
-const pageSize = 25;
 
 interface Results {
   transactions: Transaction[];
   total: number;
   totalPages: number;
 }
-
-async function getCategories() {
-  return (await api.get<Category[]>("/categories")).data;
-}
-
-function Entry({ item, categories, onSplit, refresh }: {
-  item: Transaction; categories: Category[]; onSplit: () => void; refresh: () => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-
-  async function categorize(value: string) {
-    setSaving(true);
-    setError("");
-    try {
-      await api.patch("/transactions/" + item.id, { categoryId: value || null });
-      refresh();
-    } catch (err) {
-      setError(errorMessage(err, "Couldn't change the category. Try again."));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const credit = item.type === "CREDIT";
-  return (
-    <>
-      <tr className="entry">
-        <td className="entry-name">
-          <div className="flex items-center gap-3">
-            <CategoryIcon name={item.isSplit ? "split" : item.category?.icon} />
-            <span>{item.description}</span>
-          </div>
-        </td>
-        <td className="entry-date muted">{transactionDate(item.date)}</td>
-        <td className="entry-category">
-          {item.isSplit ? (
-            <button className="text-button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
-              {item.splits.length} categories <ChevronDown size={14} className={expanded ? "rotate-180" : ""} />
-            </button>
-          ) : (
-            <select value={item.category?.id ?? ""} disabled={saving} onChange={event => categorize(event.target.value)}
-              aria-label={"Category for " + item.description}>
-              <option value="">Uncategorized</option>
-              {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-          )}
-        </td>
-        <td className="entry-method muted">{paymentModes[item.paymentMode as keyof typeof paymentModes] ?? item.paymentMode}</td>
-        <td className={"entry-amount amount" + (credit ? " income" : "")}>{credit ? "+" : "−"}{money(item.amount)}</td>
-        <td className="entry-tools">
-          <button className="icon-button" onClick={onSplit} aria-label={(item.isSplit ? "Edit split for " : "Split ") + item.description}
-            title={item.isSplit ? "Edit split" : "Split transaction"}><Scissors size={16} /></button>
-        </td>
-      </tr>
-      {error && <tr><td colSpan={6}><Notice>{error}</Notice></td></tr>}
-      {expanded && item.isSplit && (
-        <tr><td colSpan={6} className="allocations">
-          {item.splits.map(split => (
-            <div key={split.id}><span>{split.category.name}</span><span className="amount">{money(split.amount)}</span></div>
-          ))}
-        </td></tr>
-      )}
-    </>
-  );
-}
+const limit = 25;
 
 export default function Transactions() {
-  const [page, setPage] = useState(1);
-  const [filters, setFilters] = useState(initialFilters);
-  const [open, setOpen] = useState(false);
-  const [split, setSplit] = useState<Transaction | null>(null);
+  const [params, setParams] = useSearchParams();
+  const [show, setShow] = useState(false);
+  const [editing, edit] = useState<Transaction | null>(null);
+  const [repayment, match] = useState(false);
+  const [split, divide] = useState<Transaction | null>(null);
+  const [expanded, expand] = useState("");
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
+  const [basis, setBasis] = useState("personal");
+  const page = Number(params.get("page") || 1);
+  const filters = Array.from(params.keys()).filter((k) => !["page", "search"].includes(k));
   const categories = useResource(getCategories);
-  const options = categories.data;
-  const count = Object.values(filters).filter(Boolean).length;
-  const filterCount = count - Number(Boolean(filters.search));
-
-  function change(field: keyof typeof filters, value: string) {
-    setFilters({ ...filters, [field]: value });
-    setPage(1);
+  const ledger = useResource(getLedger);
+  const query = params.toString();
+  const load = useCallback(
+    async () => (await api.get<Results>("/transactions?" + query + "&limit=" + limit)).data,
+    [query],
+  );
+  const state = useResource(load, { keepOnRefresh: true });
+  const data = state.data;
+  function change(key: string, value: string) {
+    const next = new URLSearchParams(params);
+    next.delete("page");
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
   }
-
-  function clear() {
-    setFilters(initialFilters);
-    setPage(1);
-  }
-
-  const params = useCallback(() => {
-    const values = Object.fromEntries(Object.entries(filters).filter(([, value]) => value));
-    if (values.endDate) values.endDate += "T23:59:59.999Z";
-    return values;
-  }, [filters]);
-
-  const load = useCallback(async () => {
-    return (await api.get<Results>("/transactions", { params: { ...params(), page, limit: pageSize } })).data;
-  }, [page, params]);
-  const results = useResource(load, { keepOnRefresh: true });
-  const { data } = results;
-
-  function refreshEntries() {
-    if (page > 1 && data?.transactions.length === 1 && filters.category) moveTo(page - 1);
-    else results.refresh();
-  }
-
-  async function exportCSV() {
-    setExporting(true);
+  function refresh() {
+    state.refresh();
+    ledger.refresh();
+    edit(null);
+    divide(null);
     setError("");
+    if (data?.transactions.length === 1 && page > 1) change("page", String(page - 1));
+  }
+  async function perform(item: Transaction, remove = false) {
+    if (
+      remove &&
+      !window.confirm("Delete " + item.description + "? This removes its balance and spending effects.")
+    )
+      return;
     try {
-      const res = await api.get<Blob>("/transactions/export", { params: params(), responseType: "blob" });
-      const url = URL.createObjectURL(res.data);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = "transactions_" + new Date().toISOString().slice(0, 10) + ".csv";
-      anchor.click();
-      URL.revokeObjectURL(url);
+      if (remove) await api.delete("/transactions/" + item.id);
+      else await api.patch("/transactions/" + item.id, { revision: item.revision, undo: true });
+      refresh();
+    } catch (e) {
+      setError(errorMessage(e, "Could not update this payment."));
+    }
+  }
+  async function download() {
+    setExporting(true);
+    try {
+      const res = await api.get<Blob>("/transactions/export?" + query + "&basis=" + basis, {
+        responseType: "blob",
+      });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(res.data);
+      a.download = basis === "personal" ? "spending.csv" : "transactions.csv";
+      a.click();
+      URL.revokeObjectURL(a.href);
     } catch {
-      setError("Couldn't export these transactions. Try again.");
+      setError("Export failed. Try again.");
     } finally {
       setExporting(false);
     }
   }
-
-  function moveTo(next: number) {
-    setPage(next);
-    window.scrollTo(0, 0);
-  }
-
+  const field = (key: string) => ({
+    value: params.get(key) ?? "",
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => change(key, e.target.value),
+  });
   return (
     <>
       <div className="page-heading">
-        <h1>Transactions</h1>
+        <h1>Activity</h1>
         <div className="actions">
-          <button className="button" disabled={exporting || !data?.total} onClick={exportCSV}>
-            <Download size={16} />{exporting ? "Exporting…" : "Export CSV"}
-          </button>
-          <AddTransaction onAdded={() => { clear(); results.refresh(); }} />
+          <Link className="button" to="/upload">
+            <Upload size={16} />
+            Import
+          </Link>
+          <AddTransaction
+            onAdded={() => {
+              refresh();
+              setParams({});
+            }}
+          />
         </div>
       </div>
-
       <section className="ledger">
         <div className="search-tools">
           <div className="input-wrap">
             <Search size={17} />
-            <input type="search" value={filters.search} aria-label="Search by description" placeholder="Search"
-              onChange={event => change("search", event.target.value)} />
+            <input
+              type="search"
+              placeholder="Merchant, person or reference"
+              aria-label="Search activity"
+              {...field("search")}
+            />
           </div>
-          <button className="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-            <SlidersHorizontal size={16} />Filters{filterCount ? " (" + filterCount + ")" : ""}
+          <button className="button" aria-expanded={show} onClick={() => setShow(!show)}>
+            <SlidersHorizontal size={16} />
+            Filters{filters.length ? " (" + filters.length + ")" : ""}
           </button>
-          {count > 0 && <button className="text-button" onClick={clear}>Clear all</button>}
+          {(filters.length > 0 || params.get("search")) && (
+            <button className="text-button" onClick={() => setParams({})}>
+              Clear all
+            </button>
+          )}
         </div>
-        {open && (
+        {show && (
           <div className="filter-fields">
-            <label className="field">From
-              <input type="date" max={filters.endDate} value={filters.startDate} onChange={event => change("startDate", event.target.value)} />
+            <label className="field">
+              From
+              <input type="date" {...field("startDate")} />
             </label>
-            <label className="field">To
-              <input type="date" min={filters.startDate} value={filters.endDate} onChange={event => change("endDate", event.target.value)} />
+            <label className="field">
+              To
+              <input type="date" {...field("endDate")} />
             </label>
-            <label className="field">Category
-              <select value={filters.category} onChange={event => change("category", event.target.value)}>
+            <label className="field">
+              Account
+              <select {...field("accountId")}>
+                <option value="">All accounts</option>
+                {ledger.data?.accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Treatment
+              <select {...field("kind")}>
+                <option value="">All treatments</option>
+                {Object.entries(treatments).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Category
+              <select {...field("category")}>
                 <option value="">All categories</option>
-                {categories.data?.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                {categories.data?.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
               </select>
             </label>
-            <label className="field">Payment method
-              <select value={filters.paymentMode} onChange={event => change("paymentMode", event.target.value)}>
+            <label className="field">
+              Method
+              <select {...field("paymentMode")}>
                 <option value="">All methods</option>
-                {Object.entries(paymentModes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                {Object.entries(paymentModes).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
               </select>
             </label>
-            <label className="field">Type
-              <select value={filters.type} onChange={event => change("type", event.target.value)}>
-                <option value="">All types</option>
-                <option value="DEBIT">Expense</option>
-                <option value="CREDIT">Income</option>
+            <label className="field">
+              Direction
+              <select {...field("type")}>
+                <option value="">Both</option>
+                <option value="DEBIT">Paid</option>
+                <option value="CREDIT">Received</option>
+              </select>
+            </label>
+            <label className="field">
+              View
+              <select {...field("scope")}>
+                <option value="">All entries</option>
+                <option value="spending">Personal spending</option>
+                <option value="bank">Bank movements</option>
+                <option value="unassigned">No account</option>
               </select>
             </label>
           </div>
         )}
         {error && <Notice>{error}</Notice>}
-        {!options ? <Pending {...categories} /> : !data ? <Pending {...results} /> : !data.transactions.length ? (
+        {!data ? (
+          <Pending {...state} />
+        ) : !data.transactions.length ? (
           <div className="empty">
-            <ReceiptText size={32} />
-            <h2>{count ? "No matching transactions" : "No transactions yet"}</h2>
-            {count ? <button className="text-button" onClick={clear}>Clear filters</button> : (
-              <>
-                <p>Add a transaction manually or import a statement from HDFC Bank or SBI.</p>
-                <Link className="button" to="/upload"><Upload size={16} />Import statement</Link>
-              </>
+            <h2>{query ? "No matches" : "No activity yet"}</h2>
+            {query ? (
+              <button className="button" onClick={() => setParams({})}>
+                Clear filters
+              </button>
+            ) : (
+              <Link to="/upload" className="button">
+                Import statement
+              </Link>
             )}
           </div>
         ) : (
           <>
-            <table>
-              <thead>
-                <tr>
-                  <th>Description</th><th>Date</th><th>Category</th><th>Method</th>
-                  <th className="text-right">Amount</th><th><span className="sr-only">Actions</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.transactions.map(t => (
-                  <Entry key={t.id} item={t} categories={options} onSplit={() => setSplit(t)} refresh={refreshEntries} />
-                ))}
-              </tbody>
-            </table>
+            <div className="activity-heading">
+              <span>Payment</span>
+              <span>Account</span>
+              <span>Treatment</span>
+              <span>My share or movement</span>
+            </div>
+            {data.transactions.map((t) => {
+              const open = expanded === t.id || (params.get("id") === t.id && expanded !== "closed");
+              const matched = t.categories.filter((c) => c.category?.id === params.get("category"));
+              const remaining = t.claims.reduce((n, c) => n + c.remaining, 0);
+              const bills = ledger.data?.claims.filter((c) => c.billId === t.id) ?? [];
+              const suggested =
+                ["INCOME", "EXPENSE", "REVIEW"].includes(t.kind) && !t.claims.length && !t.isSplit
+                  ? (ledger.data?.claims.filter(
+                      (c) =>
+                        c.receivable === (t.type === "CREDIT") && c.remaining === t.amount && c.date <= t.date,
+                    ) ?? [])
+                  : [];
+              return (
+                <article className="activity-item" key={t.id}>
+                  <button
+                    className="entry-line"
+                    onClick={() => expand(open ? "closed" : t.id)}
+                    aria-expanded={open}
+                  >
+                    <span className="merchant">
+                      <CategoryIcon name={t.claims.length ? "split" : t.category?.icon} />
+                      <span>
+                        {t.description}
+                        <small>
+                          {transactionDate(t.date)}
+                          {t.isSplit
+                            ? " · " + t.splits.length + " categories"
+                            : t.category
+                              ? " · " + t.category.name
+                              : ""}
+                        </small>
+                      </span>
+                    </span>
+                    <span>
+                      {t.kind === "FRIEND" ? t.claims[0]?.person : (t.account?.name ?? "Unassigned")}
+                      <small>{t.kind !== "FRIEND" && [t.app, t.paymentMode].filter(Boolean).join(" · ")}</small>
+                    </span>
+                    <span className={"kind " + t.kind}>
+                      {t.claims.length && t.kind === "EXPENSE" ? "Shared bill" : treatments[t.kind]}
+                      {t.claims.length > 0 && (
+                        <small>
+                          {remaining > 0
+                            ? money(remaining) + (t.kind === "EXPENSE" ? " to collect" : " to pay")
+                            : "Settled"}
+                        </small>
+                      )}
+                    </span>
+                    <span className="entry-end">
+                      {matched.length ? (
+                        <span className="amount">{money(matched[0].amount)}</span>
+                      ) : (
+                        <EntryAmount item={t} />
+                      )}
+                      <ChevronDown size={15} />
+                    </span>
+                  </button>
+                  {open && (
+                    <div className="entry-info">
+                      <div className="detail-grid">
+                        <div>
+                          <small>
+                            {t.kind === "FRIEND"
+                              ? "Covered for you"
+                              : t.type === "CREDIT"
+                                ? "Amount received"
+                                : "Amount paid"}
+                          </small>
+                          <b className="amount">{money(t.amount)}</b>
+                        </div>
+                        <div>
+                          <small>Personal spending</small>
+                          <b className="amount">{money(t.personalAmount)}</b>
+                        </div>
+                        <div>
+                          <small>Source</small>
+                          {[t.source, t.reference, t.externalBill].filter(Boolean).join(" · ")}
+                        </div>
+                      </div>
+                      {t.counter && (
+                        <p>
+                          {t.type === "CREDIT" ? "From" : "To"} {t.counter.name}
+                        </p>
+                      )}
+                      {t.linked && (
+                        <Link className="text-button" to={"/transactions?id=" + t.linked.id}>
+                          Linked to {t.linked.description}
+                        </Link>
+                      )}
+                      {t.related.map((r) => (
+                        <Link
+                          key={r.id}
+                          className="text-button"
+                          onClick={() => expand(r.id)}
+                          to={"/transactions?id=" + r.id}
+                        >
+                          {treatments[r.kind]} · {r.description}
+                        </Link>
+                      ))}
+                      {t.splits.map((s) => (
+                        <p key={s.id}>
+                          {s.category.name} · {money(s.amount)}
+                        </p>
+                      ))}
+                      {bills.length > 0 && (
+                        <div className="bill-receipts">
+                          <div className="section-heading">
+                            <h3>{t.kind === "EXPENSE" ? "Repayments" : "Amounts to pay"}</h3>
+                            <span className="amount">{money(remaining)} open</span>
+                          </div>
+                          <Progress value={100 - (100 * remaining) / bills.reduce((n, c) => n + c.amount, 0)} />
+                          {bills.map((c) => (
+                            <div key={c.id} className="schedule-row">
+                              <span>
+                                <b>{c.person}</b>
+                                <small>
+                                  {money(c.amount - c.remaining)} of {money(c.amount)} settled
+                                </small>
+                              </span>
+                              {c.remaining > 0 ? (
+                                <AddTransaction
+                                  initial="SETTLEMENT"
+                                  claim={c}
+                                  label={"Record " + money(c.remaining)}
+                                  onAdded={refresh}
+                                />
+                              ) : (
+                                <strong className="received">✓ Settled</strong>
+                              )}
+                            </div>
+                          ))}
+                          <Link className="text-button" to="/people">
+                            View repayment history
+                          </Link>
+                        </div>
+                      )}
+                      {suggested.length > 0 && (
+                        <div className="review-line">
+                          {suggested.length === 1
+                            ? "Same amount as " + suggested[0].person + "’s share of " + suggested[0].bill + ". "
+                            : suggested.length + " open shares match this amount. "}
+                          <button
+                            className="text-button"
+                            onClick={() => {
+                              match(true);
+                              edit(t);
+                            }}
+                          >
+                            Check repayment
+                          </button>
+                        </div>
+                      )}
+                      {t.allocations.map((a) => (
+                        <p key={a.claimId}>
+                          {a.person} · {a.bill} · {money(a.amount)}
+                        </p>
+                      ))}
+                      {t.kind === "PENDING" && (
+                        <p>
+                          Excluded from totals. Check for another copy or confirm how this payment should count.
+                        </p>
+                      )}
+                      {t.kind === "REVIEW" && (
+                        <p>
+                          Included in account movement only. Choose its treatment to update spending and income.
+                        </p>
+                      )}
+                      <div className="actions">
+                        <button
+                          className="button primary"
+                          onClick={() => {
+                            match(false);
+                            edit(t);
+                          }}
+                        >
+                          {t.kind === "EXPENSE" ? "Edit or share" : "Edit payment"}
+                        </button>
+                        {(t.isSplit || t.personalAmount !== 0) && (
+                          <button className="button" onClick={() => divide(t)}>
+                            {t.isSplit ? "Edit categories" : "Divide by category"}
+                          </button>
+                        )}
+                        {t.previousKind && (
+                          <button className="button" onClick={() => perform(t)}>
+                            Undo match
+                          </button>
+                        )}
+                        <button className="text-button danger" onClick={() => perform(t, true)}>
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
             <footer className="pagination">
-              <span>{(page - 1) * pageSize + 1} to {Math.min(page * pageSize, data.total)} of {data.total}</span>
-              <div className="flex gap-2">
-                <button className="icon-button" disabled={page === 1} aria-label="Previous page" onClick={() => moveTo(page - 1)}><ChevronLeft size={17} /></button>
-                <button className="icon-button" disabled={page >= data.totalPages} aria-label="Next page" onClick={() => moveTo(page + 1)}><ChevronRight size={17} /></button>
+              <span>
+                {(page - 1) * limit + 1} to {Math.min(page * limit, data.total)} of {data.total}
+              </span>
+              <div className="actions">
+                <button
+                  className="icon-button"
+                  disabled={page <= 1}
+                  aria-label="Previous page"
+                  onClick={() => change("page", String(page - 1))}
+                >
+                  <ChevronLeft size={16} />
+                </button>
+                <button
+                  className="icon-button"
+                  disabled={page >= data.totalPages}
+                  aria-label="Next page"
+                  onClick={() => change("page", String(page + 1))}
+                >
+                  <ChevronRight size={16} />
+                </button>
               </div>
             </footer>
+            <div className="actions export-actions">
+              <select aria-label="CSV format" value={basis} onChange={(e) => setBasis(e.target.value)}>
+                <option value="personal">Personal spending</option>
+                <option value="statement">All movements</option>
+              </select>
+              <button className="button" disabled={exporting} onClick={download}>
+                <Download size={15} />
+                Export CSV
+              </button>
+            </div>
           </>
         )}
       </section>
-      {split && categories.data && <SplitModal transaction={split} categories={categories.data} onClose={() => setSplit(null)}
-        onSaved={() => { setSplit(null); refreshEntries(); }} />}
+      {editing && (
+        <PaymentDialog
+          item={editing}
+          initial={repayment ? "SETTLEMENT" : undefined}
+          onClose={() => edit(null)}
+          onAdded={refresh}
+        />
+      )}
+      {split && categories.data && (
+        <SplitModal
+          transaction={split}
+          categories={categories.data}
+          onClose={() => divide(null)}
+          onSaved={refresh}
+        />
+      )}
     </>
   );
 }

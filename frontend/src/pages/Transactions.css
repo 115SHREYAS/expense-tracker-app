@@ -7,33 +7,6 @@
   gap: 14px;
   padding-bottom: 22px;
 }
-.ledger table { table-layout: fixed; text-align: left; width: 100%; }
-.ledger th, .ledger td { border-block-start: 1px solid var(--line); padding: 13px 10px; }
-.ledger th { color: var(--muted); font-size: 13px; font-weight: 500; }
-.ledger th:first-child, .ledger td:first-child { padding-left: 0; }
-.ledger th:nth-child(2) { width: 15%; }
-.ledger th:nth-child(3) { width: 21%; }
-.ledger th:nth-child(4) { width: 11%; }
-.ledger th:nth-child(5) { width: 16%; }
-.ledger th:last-child { width: 55px; }
-.ledger .entry-tools { padding-right: 0; text-align: right; }
-.entry:hover { background: color-mix(in srgb, var(--soft) 40%, transparent); }
-.entry-name { font-weight: 550; overflow-wrap: anywhere; }
-.entry-category select {
-  background-color: transparent;
-  border-color: transparent;
-  width: auto;
-  max-width: calc(100% + 10px);
-  padding: 0 4px;
-  margin-left: -9px;
-  height: 35px;
-  font-size: 13px;
-}
-.entry-category select:hover, .entry-category select:focus { border-color: var(--field-line); background: var(--surface); }
-.entry-category option { background: var(--surface); }
-.entry-amount { text-align: right; font-size: 15px; overflow-wrap: anywhere; }
-.ledger td.allocations { background: var(--soft); padding: 10px 80px 10px 70px; }
-.allocations div { display: flex; align-items: center; justify-content: space-between; font-size: 13px; padding: 5px 0; }
 .pagination { display: flex; justify-content: space-between; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
 .pagination button { border: 1px solid var(--line); }
 .split-info { display: flex; justify-content: space-between; gap: 12px; padding: 14px; background: var(--soft); border-radius: 10px; overflow-wrap: anywhere; }
@@ -41,28 +14,6 @@
 .split-info .amount { flex-shrink: 0; }
 @media (max-width: 960px) {
   .filter-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-@media (max-width: 820px) {
-  .ledger table, .ledger tbody, .ledger td { display: block; }
-  .ledger thead { display: none; }
-  .ledger .entry {
-    display: grid;
-    align-items: center;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-areas: "name amount amount" "date method tools" "category method tools";
-    column-gap: 10px;
-    padding: 15px 0 9px;
-    border-top: 1px solid var(--line);
-  }
-  .ledger td, .ledger td:first-child { border: none; padding: 0; }
-  .entry-name { grid-area: name; }
-  .entry-amount { grid-area: amount; }
-  .entry-date { grid-area: date; font-size: 12px; }
-  .entry-method { grid-area: method; font-size: 12px; }
-  .entry-category { grid-area: category; min-height: 35px; display: flex; }
-  .entry-tools { grid-area: tools; }
-  .entry-date, .entry-category { margin-left: 47px; }
-  .ledger td.allocations { padding: 12px 22px; }
 }
 @media (max-width: 600px) {
   .search-tools, .pagination { padding-bottom: 15px; gap: 8px; }
@@ -72,14 +23,9 @@
   .filter-fields .field:nth-child(3) { grid-column: 1 / -1; }
   .filter-fields input[type=date] { font-size: 13px; padding-inline: 5px; }
   .filter-fields select { font-size: 14px; padding-inline: 6px; }
-  .entry-amount { max-width: 38vw; }
-  .entry-category select { font-size: 12px; padding: 0; margin-left: -5px; }
   .split-row { gap: 5px; grid-template-columns: minmax(0, 1fr) 31% 30px; }
   .split-row input[type=number], .split-row select { font-size: 14px; padding-inline: 6px; }
 }
 @media (max-width: 350px) {
-  .entry-category { margin-left: 4px; }
-  .entry-name .category-icon { display: none; }
-  .entry-date { margin-left: 0; margin-top: 4px; }
   .search-tools .button { padding-inline: 9px; }
 }

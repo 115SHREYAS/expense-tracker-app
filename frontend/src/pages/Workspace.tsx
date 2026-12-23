@@ -1,0 +1,470 @@
+import { useState, type FormEvent } from "react";
+import { Link, NavLink, useLocation } from "react-router-dom";
+import { CalendarDays, CreditCard, Landmark, Pencil, Plus, Upload, Users, Wallet, X } from "lucide-react";
+import api, { errorMessage } from "../lib/api";
+import {
+  accountTypes,
+  currentDay,
+  getLedger,
+  money,
+  transactionDate,
+  type Account,
+  type Bill,
+} from "../lib/finance";
+import { useResource } from "../lib/useResource";
+import { Dialog, Notice, Pending, Progress } from "../components/UI";
+import AddTransaction from "../components/AddTransaction";
+import Budgets from "./Budgets";
+import Goals from "./Goals";
+
+type Edit =
+  { kind: "accounts"; account?: Account } | { kind: "statements"; account: Account } | { kind: "schedules" };
+function Editor({ edit, close, saved }: { edit: Edit; close: () => void; saved: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const title =
+    edit.kind === "accounts"
+      ? edit.account
+        ? "Update account"
+        : "Add account"
+      : edit.kind === "statements"
+        ? "Record card statement"
+        : "Add recurring payment";
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    const data = Object.fromEntries(new FormData(e.currentTarget));
+    try {
+      if (edit.kind === "accounts" && edit.account) await api.put("/ledger/accounts/" + edit.account.id, data);
+      else
+        await api.post(
+          "/ledger/" + edit.kind,
+          Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v || null])),
+        );
+      saved();
+      close();
+    } catch (err) {
+      setError(errorMessage(err, "Could not save. Check the values."));
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog title={title} onClose={close} busy={busy}>
+      <form className="form-stack" onSubmit={submit}>
+        {edit.kind === "accounts" && (
+          <>
+            <label className="field">
+              Account name
+              <input
+                name="name"
+                required
+                defaultValue={edit.account?.name}
+                placeholder="HDFC savings or RuPay •• 4821"
+              />
+            </label>
+            {!edit.account && (
+              <label className="field">
+                Type
+                <select name="type">
+                  {Object.entries(accountTypes).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div className="form-pair">
+              <label className="field">
+                Opening balance (₹)
+                <input
+                  type="number"
+                  step=".01"
+                  name="opening"
+                  required={Boolean(edit.account)}
+                  defaultValue={edit.account?.opening ?? ""}
+                />
+              </label>
+              <label className="field">
+                At start of day
+                <input
+                  type="date"
+                  name="openedOn"
+                  required={Boolean(edit.account)}
+                  defaultValue={edit.account?.openedOn?.slice(0, 10)}
+                  max={currentDay()}
+                />
+              </label>
+            </div>
+            <p className="muted">
+              For cards and loans enter the amount owed as a positive number. Leave both fields empty on a new
+              account to track movement only.
+            </p>
+          </>
+        )}
+        {edit.kind === "statements" && (
+          <>
+            <input type="hidden" name="accountId" value={edit.account.id} />
+            <p>
+              {edit.account.name} · Enter figures from your issuer. Saving the same closing date replaces that
+              statement.
+            </p>
+            <div className="form-pair">
+              <label className="field">
+                Statement date
+                <input type="date" required name="closing" max={currentDay()} />
+              </label>
+              <label className="field">
+                Due date
+                <input type="date" required name="due" />
+              </label>
+              <label className="field">
+                Total due (₹)
+                <input type="number" step=".01" min="0" name="total" required />
+              </label>
+              <label className="field">
+                Minimum due (₹)
+                <input type="number" step=".01" min="0" name="minimum" required />
+              </label>
+            </div>
+          </>
+        )}
+        {edit.kind === "schedules" && (
+          <>
+            <label className="field">
+              Name
+              <input name="name" required placeholder="Phone EMI, rent or streaming" />
+            </label>
+            <label className="field">
+              Monthly amount (₹)
+              <input type="number" step=".01" min=".01" name="amount" required />
+            </label>
+            <div className="form-pair">
+              <label className="field">
+                First due date
+                <input type="date" required name="start" />
+              </label>
+              <label className="field">
+                Number of months
+                <input type="number" step="1" min="1" max="600" name="months" placeholder="Ongoing" />
+              </label>
+            </div>
+            <p className="muted">This is a forecast. Link the actual entry in Activity when it posts.</p>
+          </>
+        )}
+        {error && <Notice>{error}</Notice>}
+        <button className="button primary" disabled={busy}>
+          {busy ? "Saving…" : "Save"}
+        </button>
+      </form>
+    </Dialog>
+  );
+}
+
+export function Accounts() {
+  const state = useResource(getLedger);
+  const [edit, set] = useState<Edit | null>(null);
+  const data = state.data;
+  return (
+    <>
+      <div className="page-heading">
+        <h1>Accounts</h1>
+        <div className="actions">
+          {data && data.accounts.length >= 2 && (
+            <AddTransaction initial="TRANSFER" label="Transfer or pay card" onAdded={state.refresh} />
+          )}
+          <Link className="button" to="/upload">
+            <Upload size={16} />
+            Import
+          </Link>
+          <button className="button primary" onClick={() => set({ kind: "accounts" })}>
+            <Plus size={16} />
+            Add account
+          </button>
+        </div>
+      </div>
+      {!data ? (
+        <Pending {...state} />
+      ) : (
+        <>
+          {data.unassigned > 0 && (
+            <p className="review-line">
+              {data.unassigned} payments have no account. Assign them in Activity to include them in balances.{" "}
+              <Link className="text-button" to="/transactions?scope=unassigned">
+                Review
+              </Link>
+            </p>
+          )}
+          {!data.accounts.length ? (
+            <div className="empty">
+              <Wallet size={32} />
+              <h2>Start with your main account</h2>
+              <p>Add a bank account, card, cash or wallet. You can enter a starting balance later.</p>
+            </div>
+          ) : (
+            <>
+              <div className="account-grid">
+                {data.accounts.map((a) => {
+                  const card = a.type === "CARD",
+                    s = a.statements[0];
+                  const Icon = card ? CreditCard : a.type === "BANK" ? Landmark : Wallet;
+                  return (
+                    <section key={a.id} className={"account-sheet panel" + (card ? " credit-sheet" : "")}>
+                      <div className="section-heading">
+                        <div className="merchant">
+                          <Icon size={21} />
+                          <h2>{a.name}</h2>
+                        </div>
+                        <button
+                          className="icon-button"
+                          aria-label={"Edit " + a.name}
+                          onClick={() => set({ kind: "accounts", account: a })}
+                        >
+                          <Pencil size={15} />
+                        </button>
+                      </div>
+                      <div className="account-balance">
+                        <span>
+                          {a.balance === null
+                            ? "Net change"
+                            : card || a.type === "LOAN"
+                              ? "Estimated outstanding"
+                              : "Tracked balance"}
+                        </span>
+                        <strong className="numbers">{money(a.balance ?? a.change)}</strong>
+                      </div>
+                      {s ? (
+                        <>
+                          <div className="section-heading">
+                            <b className="numbers">{money(s.remaining)} left to pay</b>
+                            <span
+                              className={s.remaining && s.due.slice(0, 10) < currentDay() ? "danger" : "muted"}
+                            >
+                              Due {transactionDate(s.due)}
+                            </span>
+                          </div>
+                          <Progress value={s.total ? (s.paid / s.total) * 100 : 100} />
+                          <dl className="figures">
+                            {[
+                              ["Billed", s.total],
+                              ["Minimum", s.minimum],
+                              ["Paid", s.paid],
+                              ["Unbilled", s.unbilled],
+                            ].map(([k, v]) => (
+                              <div key={k}>
+                                <dt>{k}</dt>
+                                <dd className="numbers">{money(Number(v))}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                          <details>
+                            <summary>Statements ({a.statements.length})</summary>
+                            {a.statements.map((r) => (
+                              <p key={r.id}>
+                                {transactionDate(r.closing)} · {money(r.total)} billed · {money(r.paid)} paid this
+                                cycle
+                              </p>
+                            ))}
+                          </details>
+                        </>
+                      ) : (
+                        <p className="muted">
+                          {a.openedOn ? "From " + transactionDate(a.openedOn) : "Opening balance unknown"}
+                          {card ? " · Add your latest statement for due dates." : ""}
+                        </p>
+                      )}
+                      <div className="actions">
+                        <Link className="text-button" to={"/transactions?accountId=" + a.id}>
+                          View activity
+                        </Link>
+                        {card && (
+                          <button className="button" onClick={() => set({ kind: "statements", account: a })}>
+                            Add statement
+                          </button>
+                        )}
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </>
+      )}
+      {edit && <Editor edit={edit} close={() => set(null)} saved={state.refresh} />}
+    </>
+  );
+}
+
+function Person({ bill: b, refresh }: { bill: Bill; refresh: () => void }) {
+  return (
+    <li className="person-row">
+      <div className="person-initial">{b.person[0]}</div>
+      <div>
+        <h3>{b.person}</h3>
+        <Link className="text-button" to={"/transactions?id=" + b.billId}>
+          {b.bill}
+        </Link>
+        <small>
+          {transactionDate(b.date)}
+          {b.externalBill ? " · " + b.externalBill : ""}
+        </small>
+        {b.receipts.map((r) => (
+          <Link key={r.id} className="text-button receipt" to={"/transactions?id=" + r.id}>
+            {money(r.amount)} settled
+          </Link>
+        ))}
+      </div>
+      <div className="person-value">
+        <strong className="amount">{money(b.remaining)}</strong>
+        <small>of {money(b.amount)}</small>
+      </div>
+      {b.remaining > 0 && (
+        <AddTransaction
+          initial="SETTLEMENT"
+          claim={b}
+          label={b.receivable ? "Record receipt" : "Record payment"}
+          onAdded={refresh}
+        />
+      )}
+    </li>
+  );
+}
+export function People() {
+  const state = useResource(getLedger);
+  const [history, setHistory] = useState(false);
+  const data = state.data;
+  return (
+    <>
+      <div className="page-heading">
+        <h1>People</h1>
+        <div className="actions">
+          <Link className="button" to="/transactions">
+            Share a payment
+          </Link>
+          <AddTransaction initial="FRIEND" label="Someone paid for me" onAdded={state.refresh} />
+        </div>
+      </div>
+      {!data ? (
+        <Pending {...state} />
+      ) : (
+        <>
+          <div className="actions mb-5">
+            {data.claims.filter((c) => c.remaining > 0).length > 1 && (
+              <AddTransaction initial="SETTLEMENT" label="Settle several bills" onAdded={state.refresh} />
+            )}
+            <label className="check">
+              <input type="checkbox" checked={history} onChange={(e) => setHistory(e.target.checked)} />
+              Show settled
+            </label>
+          </div>
+          <div className="people-columns">
+            {[true, false].map((incoming) => {
+              const bills = data.claims.filter((c) => c.receivable === incoming && (history || c.remaining > 0));
+              return (
+                <section key={String(incoming)}>
+                  <div className="account-balance">
+                    <h2>{incoming ? "Owed to you" : "You owe"}</h2>
+                    <strong className={"numbers" + (incoming ? " received" : "")}>
+                      {money(incoming ? data.toCollect : data.toPay)}
+                    </strong>
+                  </div>
+                  {bills.length ? (
+                    <ul>
+                      {bills.map((b) => (
+                        <Person key={b.id} bill={b} refresh={state.refresh} />
+                      ))}
+                    </ul>
+                  ) : (
+                    <div className="quiet">
+                      <Users size={20} />
+                      <p>
+                        {incoming
+                          ? "Share a purchase in Activity to track repayments."
+                          : "You have no outstanding payments to friends."}
+                      </p>
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+          <p className="muted mt-6">
+            Already imported a repayment? Open it in{" "}
+            <Link className="text-button" to="/transactions">
+              Activity
+            </Link>{" "}
+            and choose Repayment to match it without adding another entry.
+          </p>
+        </>
+      )}
+    </>
+  );
+}
+
+function Recurring() {
+  const state = useResource(getLedger);
+  const [add, set] = useState(false);
+  const [error, setError] = useState("");
+  async function remove(id: string) {
+    if (!confirm("Stop this forecast? Recorded payments will stay in Activity.")) return;
+    try {
+      await api.delete("/ledger/schedules/" + id);
+      state.refresh();
+    } catch {
+      setError("Unable to stop this forecast.");
+    }
+  }
+  return (
+    <>
+      <div className="page-heading">
+        <h1>Recurring payments</h1>
+        <button className="button primary" onClick={() => set(true)}>
+          <Plus size={16} />
+          Add payment
+        </button>
+      </div>
+      {error && <Notice>{error}</Notice>}
+      {!state.data ? (
+        <Pending {...state} />
+      ) : !state.data.schedules.length ? (
+        <div className="empty">
+          <CalendarDays size={32} />
+          <h2>Plan ahead</h2>
+          <p>Add a monthly subscription, EMI or rent payment.</p>
+        </div>
+      ) : (
+        state.data.schedules.map((s) => (
+          <div className="schedule-row" key={s.id}>
+            <div>
+              <h3>{s.name}</h3>
+              <small>
+                {s.next ? "Due " + transactionDate(s.next) : "Complete"} ·{" "}
+                {s.months ? s.months + " months" : "Monthly"}
+              </small>
+            </div>
+            <span className="amount ml-auto">{money(s.amount)}</span>
+            <button className="icon-button" aria-label={"Stop " + s.name} onClick={() => remove(s.id)}>
+              <X size={16} />
+            </button>
+          </div>
+        ))
+      )}
+      {add && <Editor edit={{ kind: "schedules" }} close={() => set(false)} saved={state.refresh} />}
+    </>
+  );
+}
+export function Plan() {
+  const { pathname } = useLocation();
+  return (
+    <>
+      <nav aria-label="Plan" className="plan-nav">
+        <NavLink to="/budgets">Budgets</NavLink>
+        <NavLink to="/goals">Savings goals</NavLink>
+        <NavLink to="/schedules">Recurring</NavLink>
+      </nav>
+      {pathname === "/goals" ? <Goals /> : pathname === "/schedules" ? <Recurring /> : <Budgets />}
+    </>
+  );
+}

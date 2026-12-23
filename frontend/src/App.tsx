@@ -6,7 +6,8 @@ import Layout from "./components/Layout";
 import Login from "./pages/Login";
 import Transactions from "./pages/Transactions";
 import UploadPage from "./pages/UploadPage";
-import Budgets from "./pages/Budgets";
+import {Accounts, People, Plan} from "./pages/Workspace";
+import "./pages/Workspace.css";
 import { Pending } from "./components/UI";
 
 const Dashboard = lazy(() => import("./pages/Dashboard"));
@@ -33,7 +34,11 @@ export default function App() {
             <Route path="/" element={<Suspense fallback={<Pending />}><Dashboard /></Suspense>} />
             <Route path="/transactions" element={<Transactions />} />
             <Route path="/upload" element={<UploadPage />} />
-            <Route path="/budgets" element={<Budgets />} />
+            <Route path="/accounts" element={<Accounts />} />
+            <Route path="/people" element={<People />} />
+            <Route path="/budgets" element={<Plan />} />
+            <Route path="/goals" element={<Plan />} />
+            <Route path="/schedules" element={<Plan />} />
           </Route>
         </Routes>
       </AuthProvider>

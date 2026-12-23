@@ -101,7 +101,7 @@ export class SbiParser implements BankParser {
 
     const hash = this.generateHash(date, description, refNo, amount, type);
 
-    return { date, description, amount, type, balance: balance || undefined, hash };
+    return { date, description, amount, type, balance: balanceStr ? balance : undefined, reference:refNo, hash };
   }
 
   private cleanDescription(raw: string): string {
@@ -121,14 +121,16 @@ export class SbiParser implements BankParser {
       if (year < 100) year += 2000;
 
       if (isNaN(day) || isNaN(month) || isNaN(year)) return null;
-      const date = new Date(year, month, day);
-      if (isNaN(date.getTime())) return null;
+      const date = new Date(Date.UTC(year,month,day));
+      if (!Number.isFinite(date.getTime()) || date.getUTCDate()!==day || date.getUTCMonth()!==month) return null;
       return date;
     }
 
     // Handle Date objects from xlsx-populate (come as JS Date already)
+    if (/^\d{5}$/.test(str)) return new Date(Date.UTC(1899,11,30)+Number(str)*86400000);
     if (str && !isNaN(new Date(str).getTime())) {
-      return new Date(str);
+      const d=new Date(str);
+      return new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()));
     }
 
     return null;
@@ -142,7 +144,7 @@ export class SbiParser implements BankParser {
   }
 
   private generateHash(date: Date, description: string, refNo: string, amount: number, type: string): string {
-    const dateStr = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    const dateStr = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
     const normalizedDesc = description.toLowerCase().replace(/\s+/g, " ").trim();
     const normalizedRef = refNo.toLowerCase().trim();
     const raw = `${dateStr}|${normalizedDesc}|${normalizedRef}|${amount.toFixed(2)}|${type}`;
