@@ -1,6 +1,14 @@
 import { useCallback, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Download, Upload, Search, SlidersHorizontal, ChevronLeft, ChevronRight, ChevronDown } from "lucide-react";
+import {
+  Download,
+  Upload,
+  Search,
+  SlidersHorizontal,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+} from "lucide-react";
 import api, { errorMessage } from "../lib/api";
 import {
   getCategories,
@@ -78,11 +86,22 @@ export default function Transactions() {
   async function download() {
     setExporting(true);
     try {
-      const res = await api.get<Blob>("/transactions/export?" + query + "&basis=" + basis, {
-        responseType: "blob",
-      });
+      const exportParams = new URLSearchParams(query);
+      exportParams.delete("offset");
+      exportParams.delete("version");
+      exportParams.set("basis", basis);
+      const files: Blob[] = [];
+      for (;;) {
+        const res = await api.get<Blob>("/transactions/export?" + exportParams, { responseType: "blob" });
+        if (!res.headers["content-type"]?.includes("text/csv")) throw new Error("Session expired");
+        files.push(res.data);
+        const next = res.headers["x-next-offset"];
+        if (!next) break;
+        exportParams.set("offset", next);
+        exportParams.set("version", res.headers["x-ledger-version"]);
+      }
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(res.data);
+      a.href = URL.createObjectURL(new Blob(files, { type: "text/csv" }));
       a.download = basis === "personal" ? "spending.csv" : "transactions.csv";
       a.click();
       URL.revokeObjectURL(a.href);
@@ -369,7 +388,11 @@ export default function Transactions() {
                       {suggested.length > 0 && (
                         <div className="review-line">
                           {suggested.length === 1
-                            ? "Same amount as " + suggested[0].person + "’s share of " + suggested[0].bill + ". "
+                            ? "Same amount as " +
+                              suggested[0].person +
+                              "’s share of " +
+                              suggested[0].bill +
+                              ". "
                             : suggested.length + " open shares match this amount. "}
                           <button
                             className="text-button"

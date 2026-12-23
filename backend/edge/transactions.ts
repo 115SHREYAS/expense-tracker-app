@@ -137,15 +137,21 @@ transactions.get("/export", async (req, res) => {
   const l: Ledger = res.locals.ledger,
     personal = req.query.basis === "personal";
   const f = filter(req.query);
+
+  // Keep requests bounded even for an export spanning several years.
+  const offset = z.coerce.number().int().nonnegative().default(0).parse(req.query.offset);
+  const size = 75;
+  const before = await l.one<{ version: number }>("SELECT version FROM users WHERE id=?", l.user);
+  if (offset && String(before!.version) !== req.query.version)
+    throw new Invalid("Activity changed. Restart the export.", 409);
+  const rows = await entries(l, f, size + 1, offset);
+  const after = await l.one<{ version: number }>("SELECT version FROM users WHERE id=?", l.user);
+  if (before!.version !== after!.version) throw new Invalid("Activity changed. Restart the export.", 409);
+  const csv = exportCsv(rows.slice(0, size), personal, req.query.category);
   res.attachment(personal ? "spending.csv" : "transactions.csv").type("text/csv");
-  for (let offset = 0; ; offset += 100) {
-    const rows = await entries(l, f, 100, offset);
-    const csv = exportCsv(rows, personal, req.query.category);
-    if (!offset) res.write(csv);
-    else if (csv.includes("\r\n")) res.write(csv.slice(csv.indexOf("\r\n")));
-    if (rows.length < 100) break;
-  }
-  res.end();
+  res.set("X-Ledger-Version", String(before!.version));
+  if (rows.length > size) res.set("X-Next-Offset", String(offset + size));
+  res.send(!offset ? csv : csv.includes("\r\n") ? csv.slice(csv.indexOf("\r\n")) : "");
 });
 transactions.post("/", async (req, res) => {
   const l: Ledger = res.locals.ledger,

@@ -72,3 +72,20 @@ test("concurrent attempts to pay the last 10 paise commit only once", async () =
   const list = await api.get("/api/transactions?search=Test").set(auth("other")).expect(200);
   assert.equal(list.body.total, 2);
 });
+
+test("CSV continuation has one header and stops when another payment changes the ledger", async () => {
+  const db = local.db;
+  await db
+    .prepare(
+      "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<76) INSERT INTO transactions(id,userId,date,description,amount,type,paymentMode,source,hash,kind) SELECT 'csv-'||n,'old','2025-01-01','CSV-',100,'DEBIT','CARD','MANUAL','csv-'||n,'EXPENSE' FROM seq",
+    )
+    .run();
+  const start = "/api/transactions/export?search=CSV-";
+  const first = await api.get(start).set(auth("old")).expect(200);
+  const url =
+    start + "&offset=" + first.headers["x-next-offset"] + "&version=" + first.headers["x-ledger-version"];
+  const last = await api.get(url).set(auth("old")).expect(200);
+  assert.equal((first.text + last.text).split("\r\n").length, 77);
+  await db.prepare("UPDATE users SET version=version+1 WHERE id='old'").run();
+  await api.get(url).set(auth("old")).expect(409);
+});
