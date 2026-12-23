@@ -17,7 +17,11 @@
     "prisma:migrate:prod": "cross-env NODE_ENV=prod prisma migrate deploy",
     "prisma:seed": "cross-env NODE_ENV=des tsx prisma/seed.ts",
     "edge:check": "tsc -p edge/tsconfig.json",
-    "edge:test": "tsx --test edge/tests/*.test.ts"
+    "edge:test": "tsx --test edge/tests/*.test.ts",
+    "edge:bundle": "wrangler deploy --dry-run --outdir .wrangler/bundle",
+    "edge:build": "npm --prefix ../frontend run build:cloudflare && npm run edge:check && npm run edge:bundle",
+    "edge:init": "wrangler d1 migrations apply DB --local && wrangler d1 execute DB --local --file edge/seed.sql",
+    "edge:smoke": "npm run edge:bundle && node --test edge/worker.smoke.mjs"
   },
   "keywords": [],
   "author": "",
@@ -54,7 +58,7 @@
     "@types/pg": "^8.16.0",
     "@types/supertest": "^7.2.1",
     "cross-env": "^10.1.0",
-    "miniflare": "^4.20260730.0",
+    "miniflare": "4.20260730.0",
     "nodemon": "^3.1.11",
     "pglite-prisma-adapter": "^0.7.2",
     "prettier": "^3.10.3",
@@ -62,6 +66,6 @@
     "ts-node": "^10.9.2",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
-    "wrangler": "^4.177.0"
+    "wrangler": "4.116.0"
   }
 }
