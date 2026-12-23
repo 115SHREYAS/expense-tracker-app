@@ -2,18 +2,30 @@
 
 A web-based tracker for personal spending, bank and card activity, shared bills, repayments, budgets and savings goals. See the [ledger guide](docs/ledger.md) for upgrades, imports and examples.
 
-## Tech Stack
+## Cloudflare hosting
 
-- **Frontend**: React, TypeScript, Tailwind CSS, Recharts, Vite
-- **Backend**: Node.js, Express, TypeScript
-- **Database**: PostgreSQL with Prisma ORM
-- **Auth**: JWT-based authentication with bcrypt
+One Cloudflare Worker serves React and the existing Express API with D1 storage and Cloudflare Access email sign-in. The [setup and recovery guide](docs/cloudflare-setup.md) covers the free plans, private hostname, data migration, backups and rollback.
+
+For a separate local demo, run these commands from the repository root with Node 24.
+
+```sh
+npm ci --prefix frontend
+cd backend
+npm ci
+npm run prisma:generate
+npm run cloud:demo
+```
+
+Visit [the local demo](http://127.0.0.1:8787). Run `npm run cloud:test` in the backend for the Cloudflare suite.
 
 ## Project Structure
 
 ```
 expense-tracker/
 ├── backend/
+│   ├── edge/                   # Express, D1 and Cloudflare Access
+│   ├── migrations/             # D1 schema and import staging
+│   ├── cloud/                  # Conversion, deployment and backups
 │   ├── prisma/
 │   │   ├── schema.prisma      # Database schema
 │   │   └── seed.ts            # Default categories & rules
@@ -33,7 +45,7 @@ expense-tracker/
 └── README.md
 ```
 
-## Local Setup
+## Local PostgreSQL setup
 
 ### Prerequisites
 
@@ -66,26 +78,6 @@ npm run dev
 
 The frontend runs on `http://localhost:5173` and proxies API requests to the backend.
 
-## Deployment
-
-### Database (Neon.tech)
-
-1. Create a free PostgreSQL database at neon.tech
-2. Set `DATABASE_URL` in the backend hosting environment. For local files, Prisma and the API use `.env.<NODE_ENV>` and default to `.env.des`.
-
-### Backend (Render/Railway/Fly.io)
-
-1. Set `NODE_ENV=prod`, `DATABASE_URL`, `JWT_SECRET`, `FRONTEND_URL` and `PORT`.
-2. Build with `npm ci --include=dev && npx prisma generate && npm run build`.
-3. Confirm the target and backup, then run `npx prisma migrate deploy` before starting the updated service.
-4. Start with `npm start`.
-
-### Frontend (Vercel)
-
-1. Set `VITE_API_URL` to your backend URL (e.g., `https://your-backend.onrender.com/api`)
-2. Build command: `npm run build`
-3. Output directory: `dist`
-
 ## Features
 
 - **Statement upload** supports HDFC and SBI spreadsheets plus the card and Google Pay CSV template.
@@ -98,10 +90,6 @@ The frontend runs on `http://localhost:5173` and proxies API requests to the bac
 - **Plan** combines category budgets, recurring forecasts and savings goals.
 - **Filters**: Filter by date range, category, payment mode, and type
 
-## Extensibility
+## Statement formats
 
-Bank-specific parsing logic is isolated in `backend/src/parsers/`. To add a new bank:
-
-1. Create a new parser implementing the `BankParser` interface in `parsers/`
-2. Add a new upload route in `routes/upload.ts`
-3. Add the bank to the `TransactionSource` enum in the Prisma schema
+The Cloudflare build reads spreadsheets in [a browser worker](frontend/src/lib/statement.worker.ts). The [D1 import routes](backend/edge/imports.ts) validate and reconcile normalized payments. The original PostgreSQL server uses [server-side parsers](backend/src/parsers/) for local development.
