@@ -55,8 +55,7 @@ function temporary(run, filename = "ledger.sql") {
     rmdirSync(folder);
   }
 }
-function settings() {
-  const cfg = read(file);
+function settings(cfg = read(file)) {
   const initialData = z.enum(["fresh", "migration"]).optional().parse(cfg.initialData);
   const signup = z.enum(["email-otp", "private"]).default("private").parse(cfg.signup);
   const owners = z
@@ -78,6 +77,23 @@ function settings() {
       "Fresh ledgers cannot be linked to historical IDs",
     );
   return { ...cfg, owners, initialData, signup };
+}
+function buildSettings() {
+  assert.equal(process.env.WORKERS_CI_BRANCH, "main", "Production builds must come from main");
+  assert(/^[a-f0-9]{40}$/.test(process.env.WORKERS_CI_COMMIT_SHA ?? ""), "Missing build commit");
+  assert(
+    !process.env.LEDGER_RESEND_KEY_FILE && !process.env.RESEND_API_KEY && !process.env.OTP_SECRET,
+    "Keep email credentials in the Worker and out of build variables",
+  );
+  // A clean checkout has no private state. Only bind the existing database
+  // selected for this Worker. Never provision or seed a database in CI.
+  const cfg = settings({
+    ...read("cloud/config.example.json"),
+    databaseId: process.env.D1_DATABASE_ID,
+  });
+  assert.equal(cfg.signup, "email-otp", "Automatic deployment requires the public email login configuration");
+  assert(z.uuid().safeParse(cfg.databaseId).success, "Set D1_DATABASE_ID in Workers Builds");
+  return cfg;
 }
 function checkSource(mode, kind) {
   if (mode === "fresh") assert.equal(kind, "--fresh", "Fresh setup cannot use historical records");
@@ -107,8 +123,9 @@ function target(cfg, deploy = false) {
   }
   write(live, base);
 }
-function deployWorker() {
+function deployWorker(commit) {
   const args = ["deploy", "--config", live];
+  if (commit) return wrangler([...args, "--message", "main " + commit]);
   const keyFile = process.env.LEDGER_RESEND_KEY_FILE;
   const supplied = keyFile ? readFileSync(keyFile, "utf8") : process.env.RESEND_API_KEY;
   if (supplied === undefined) return wrangler(args);
@@ -267,9 +284,12 @@ async function main() {
       console.log("Verified database restore", restored.counts);
       break;
     }
+    case "release":
     case "deploy": {
-      const cfg = settings();
+      const automated = action === "release";
+      const cfg = automated ? buildSettings() : settings();
       target(cfg, true);
+      if (automated) wrangler(["d1", "migrations", "apply", "DB", "--remote", "--config", live]);
       // New public accounts are created in D1 after verification. Never require
       // their email addresses in deployment configuration or fetch them here.
       const publicSignup = cfg.signup === "email-otp";
@@ -299,12 +319,12 @@ async function main() {
           cfg.owners.map((u) => u.email.toLowerCase()).sort(),
           "Review D1 owners before deploying",
         );
-      deployWorker();
+      deployWorker(automated ? process.env.WORKERS_CI_COMMIT_SHA : undefined);
       break;
     }
     default:
       throw new Error(
-        "Use configure, owners, prepare, report, provision, install, backup, restore-test or deploy",
+        "Use configure, owners, prepare, report, provision, install, backup, restore-test, deploy or release",
       );
   }
 }

@@ -187,3 +187,76 @@ test("deploy protects historical users and keeps mail credentials out of config 
     assert.deepEqual(readdirSync(dir), ["config.json"]);
   }
 });
+
+test("Workers Builds deploys only main to the bound database and reuses both Worker secrets", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "ledger-build-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  cpSync("wrangler.json", join(cwd, "wrangler.json"));
+  mkdirSync(join(cwd, "cloud"));
+  cpSync("cloud/config.example.json", join(cwd, "cloud", "config.example.json"));
+  const mock = join(cwd, "node_modules", "wrangler", "bin");
+  mkdirSync(mock, { recursive: true });
+  writeFileSync(
+    join(mock, "wrangler.js"),
+    `
+    const assert = require("node:assert/strict");
+    const fs = require("node:fs");
+    const args = process.argv.slice(2);
+    const cfg = JSON.parse(fs.readFileSync("wrangler.live.json"));
+    assert.equal(cfg.d1_databases[0].database_id, process.env.D1_DATABASE_ID);
+    assert.deepEqual(cfg.secrets.required, ["RESEND_API_KEY","OTP_SECRET"]);
+    assert.deepEqual(cfg.routes,[{pattern:"expenses.shreyasbuilds.dev",custom_domain:true}]);
+    assert.equal(args[args.indexOf("--config")+1], "wrangler.live.json");
+    if (args[0] === "deploy") {
+      assert(!args.includes("--secrets-file"));
+      assert.equal(args.at(-1), "main " + process.env.WORKERS_CI_COMMIT_SHA);
+      console.log("deployed");
+    } else {
+      assert.equal(args[0], "d1");
+      assert(args.includes("--remote"));
+      if (args[1] === "migrations") {
+        assert.deepEqual(args.slice(2,4), ["apply","DB"]);
+        if (process.env.FAIL_MIGRATION) process.exit(1);
+        console.log("migrated");
+      } else {
+        assert.equal(args[1], "execute");
+        assert(args.at(-1).startsWith("SELECT COUNT(*) n FROM users"));
+        console.log(JSON.stringify([{results:[{n:Number(process.env.LEGACY || 0)}]}]));
+      }
+    }
+  `,
+  );
+  const run = (overrides = {}) =>
+    spawnSync(process.execPath, [resolve("cloud/ops.mjs"), "release"], {
+      cwd,
+      encoding: "utf8",
+      windowsHide: true,
+      env: {
+        WORKERS_CI_COMMIT_SHA: "a".repeat(40),
+        WORKERS_CI_BRANCH: "main",
+        D1_DATABASE_ID: "12121212-1234-4123-8123-123456789abc",
+        ...overrides,
+      },
+    });
+  for (const overrides of [
+    { WORKERS_CI_BRANCH: "preview" },
+    { WORKERS_CI_COMMIT_SHA: "" },
+    { D1_DATABASE_ID: "" },
+    { D1_DATABASE_ID: "00000000-0000-0000-0000-000000000000" },
+    { RESEND_API_KEY: "re_fixture" },
+    { OTP_SECRET: "fixture" },
+  ]) {
+    const failed = run(overrides);
+    assert.notEqual(failed.status, 0);
+    assert.doesNotMatch(failed.stdout, /migrated|deployed/);
+  }
+  for (const overrides of [{ FAIL_MIGRATION: "1" }, { LEGACY: "1" }]) {
+    const failed = run(overrides);
+    assert.notEqual(failed.status, 0);
+    assert.doesNotMatch(failed.stdout, /deployed/);
+  }
+  const success = run();
+  assert.equal(success.status, 0, success.stderr);
+  assert.match(success.stdout, /migrated\s+deployed/);
+  assert.deepEqual(readdirSync(join(cwd, ".private")), []);
+});

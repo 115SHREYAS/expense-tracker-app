@@ -24,6 +24,8 @@
     "edge:smoke": "npm run edge:bundle && node --test edge/worker.smoke.mjs",
     "cloud": "node cloud/ops.mjs",
     "cloud:deploy": "npm run edge:build && node --test edge/worker.smoke.mjs && node cloud/ops.mjs deploy",
+    "cloud:build": "npm ci --prefix ../frontend --no-audit --no-fund && npm run prisma:generate && npm run cloud:test",
+    "cloud:release": "node cloud/ops.mjs release",
     "cloud:test": "npm run edge:build && npm --prefix ../frontend run test:statements && node --test edge/worker.smoke.mjs cloud/migration.test.mjs && npm run edge:test",
     "demo:init": "wrangler d1 migrations apply DEMO_DB --local --config wrangler.demo.json && wrangler d1 execute DEMO_DB --local --config wrangler.demo.json --file edge/seed.sql && wrangler d1 execute DEMO_DB --local --config wrangler.demo.json --file edge/demo.sql",
     "demo:serve": "wrangler dev --config wrangler.demo.json --local --ip 127.0.0.1 --port 8787 --show-interactive-dev-session=false",
