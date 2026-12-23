@@ -1,27 +1,19 @@
+import { create, patch, unchanged } from "../services/actions";
+import { exportCsv } from "../services/csv";
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { authenticate, type AuthRequest } from "../middleware/auth";
 import { categorize, inferPaymentMode, learn, rulesFor } from "../services/categorization";
 import { accountAllowed, classify, divide, entry, guard, splitSchema, treatment } from "../services/classify";
-import {
-  amount,
-  categoryAllowed,
-  dateKey,
-  day,
-  entryWhere,
-  include,
-  Invalid,
-  label,
-  optionalId,
-  view,
-  write,
-} from "../services/ledger";
+import { categoryAllowed, entryWhere, include, Invalid, label, view, write } from "../services/ledger";
 import prisma from "../utils/prisma";
 
 const router = Router();
 router.use(authenticate);
-const orderBy = [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }] satisfies Array<Record<string, "desc">>;
+const orderBy = [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }] satisfies Array<
+  Record<string, "desc">
+>;
 
 router.get("/", async (req: AuthRequest, res) => {
   const where = entryWhere(req.userId!, req.query);
@@ -38,55 +30,17 @@ router.get("/", async (req: AuthRequest, res) => {
   res.json({ transactions: rows.map(view), total, page, totalPages: Math.ceil(total / limit) });
 });
 
-function csv(value: string) {
-  return '"' + value.replace(/^[=+@\-\t\r]/, "'$&").replace(/"/g, '""') + '"';
-}
 router.get("/export", async (req: AuthRequest, res) => {
   const personal = req.query.basis === "personal";
-  const rows = await prisma.transaction.findMany({ where: entryWhere(req.userId!, req.query), include, orderBy });
-  const header = personal
-    ? "Date,Description,Category,Personal amount,Event ID"
-    : "Date,Description,Amount,Type,Payment Mode,Category,Source,Account,Treatment,Reference,Personal amount";
-  const body = rows.flatMap((row) => {
-    const t = view(row);
-    const start = [dateKey(t.date), csv(t.description)];
-    if (personal)
-      return t.categories
-        .filter((c) => !req.query.category || c.category?.id === req.query.category)
-        .map((c) => [...start, csv(c.category?.name ?? "Uncategorized"), c.amount.toFixed(2), t.id].join(","));
-    return [
-      [
-        ...start,
-        t.amount.toFixed(2),
-        t.type,
-        t.paymentMode,
-        csv(t.isSplit ? t.splits.map((s) => s.category.name).join("; ") : (t.category?.name ?? "Uncategorized")),
-        t.source,
-        csv(t.account?.name ?? ""),
-        t.kind,
-        csv(t.reference ?? ""),
-        t.personalAmount.toFixed(2),
-      ].join(","),
-    ];
+  const rows = await prisma.transaction.findMany({
+    where: entryWhere(req.userId!, req.query),
+    include,
+    orderBy,
   });
   res
     .attachment(personal ? "spending.csv" : "transactions.csv")
     .type("text/csv")
-    .send([header, ...body].join("\r\n"));
-});
-
-const create = z.object({
-  date: day,
-  description: z.string().trim().min(1).max(500),
-  amount,
-  type: z.enum(["DEBIT", "CREDIT"]),
-  paymentMode: z.enum(["UPI", "CASH", "CARD", "BANK"]).optional(),
-  accountId: optionalId,
-  categoryId: optionalId,
-  app: optionalId,
-  reference: optionalId,
-  requestId: label.optional(),
-  action: treatment.optional(),
+    .send(exportCsv(rows, personal, req.query.category));
 });
 
 router.post("/", async (req: AuthRequest, res) => {
@@ -131,15 +85,6 @@ router.post("/", async (req: AuthRequest, res) => {
   res.status(201).json(view(t));
 });
 
-const patch = z.object({
-  categoryId: z.string().nullable().optional(),
-  learn: z.boolean().optional(),
-  accountId: z.string().nullable().optional(),
-  revision: z.number().int().positive().optional(),
-  action: treatment.optional(),
-  undo: z.boolean().optional(),
-  scheduleId: z.string().nullable().optional(),
-});
 router.patch("/:id", async (req: AuthRequest, res) => {
   const userId = req.userId!;
   const input = patch.parse(req.body);
@@ -171,27 +116,7 @@ router.patch("/:id", async (req: AuthRequest, res) => {
       return classify(db, row, treatment.parse({ kind: row.previousKind }), row.accountId, true);
     }
     if (input.action) {
-      const original = row.kind === "EXPENSE" || row.kind === "REFUND" || row.kind === "FRIEND";
-      const sameShares =
-        "claims" in input.action &&
-        input.action.claims.length === row.claims.length &&
-        new Set(input.action.claims.map((c) => c.person)).size === row.claims.length &&
-        input.action.claims.every((c) =>
-          row.claims.some((r) => r.person === c.person && Number(r.amount) === c.amount),
-        );
-      const sameFriend = input.action.kind === "FRIEND" && row.claims[0]?.person === input.action.person;
-      const sameLink = input.action.kind !== "REFUND" || input.action.linkedId === row.linkedId;
-      const sameReference = !("externalBill" in input.action) || row.externalBill === input.action.externalBill;
-      // A category correction must not replace claim IDs or detach existing receipts.
-      if (
-        original &&
-        row.kind === input.action.kind &&
-        (sameShares || sameFriend) &&
-        sameLink &&
-        sameReference &&
-        (input.accountId === undefined || input.accountId === row.accountId)
-      )
-        return row;
+      if (unchanged(row, input, input.action)) return row;
       return classify(db, row, input.action, input.accountId);
     }
     if (input.accountId !== undefined) {

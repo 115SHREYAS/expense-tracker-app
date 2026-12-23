@@ -8,19 +8,7 @@ export function rulesFor(userId: string, db: Db = prisma) {
     orderBy: { confidence: "desc" },
   });
 }
-export function categorize(description: string, rules: Awaited<ReturnType<typeof rulesFor>>) {
-  const upper = description.toUpperCase();
-  return rules.find((r) => upper.includes(r.keyword.toUpperCase()));
-}
-
-export function inferPaymentMode(description: string) {
-  const upper = description.toUpperCase();
-  if (/UPI|@/.test(upper)) return "UPI";
-  if (/POS|CARD|ECOM/.test(upper)) return "CARD";
-  if (/ATM|CASH WDL|CASH WITHDRAWAL/.test(upper)) return "CASH";
-  return "BANK";
-}
-
+export { categorize, inferPaymentMode } from "./merchant";
 export async function learn(db: Db, scope: string, description: string, categoryId: string) {
   // Only learn explicit merchant corrections. Never derive a rule from a UPI handle or reference.
   const keyword = description.trim().toUpperCase();
