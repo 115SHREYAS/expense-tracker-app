@@ -4,7 +4,7 @@ A web-based tracker for personal spending, bank and card activity, shared bills,
 
 ## Cloudflare hosting
 
-One Cloudflare Worker serves React and the existing Express API with D1 storage and Cloudflare Access email sign-in. The [setup and recovery guide](docs/cloudflare-setup.md) covers the free plans, private hostname, data migration, backups and rollback.
+One Cloudflare Worker serves React and the existing Express API with D1 storage. Anyone can verify their email with a Cloudflare Access one-time PIN and get a separate, private ledger. The [setup and recovery guide](docs/cloudflare-setup.md) covers public signup, free plan limits, the custom hostname, backups and rollback.
 
 For a separate local demo, run these commands from the repository root with Node 24.
 
