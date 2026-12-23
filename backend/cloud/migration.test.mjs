@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { DatabaseSync } from "node:sqlite";
@@ -67,4 +70,42 @@ test("fresh D1 setup creates only explicitly approved users", () => {
   const result = convert({}, [{ email: "owner@test.invalid" }, { email: "other@test.invalid" }]);
   assert.equal(result.counts.users, 2);
   assert.equal(result.counts.payments, 0);
+});
+
+test("fresh configuration skips source databases and refuses historical packages", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "ledger-fresh-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const dir = join(cwd, ".private");
+  mkdirSync(dir);
+  cpSync("migrations", join(cwd, "migrations"), { recursive: true });
+  mkdirSync(join(cwd, "edge"));
+  cpSync("edge/seed.sql", join(cwd, "edge", "seed.sql"));
+  const owners = [{ email: "approved@test.invalid" }];
+  const cfg = JSON.parse(readFileSync("cloud/config.example.json", "utf8"));
+  assert.equal(cfg.initialData, "fresh");
+  writeFileSync(join(dir, "config.json"), JSON.stringify({ ...cfg, owners }));
+  const keyFile = join(dir, "fixture.key");
+  const run = (...args) =>
+    spawnSync(process.execPath, [resolve("cloud/ops.mjs"), ...args], {
+      cwd,
+      encoding: "utf8",
+      windowsHide: true,
+      env: { LEDGER_KEY_FILE: keyFile },
+    });
+  for (const source of ["--postgres", "--pglite-copy"]) {
+    assert.match(run("owners", source).stderr, /Fresh setup cannot use historical records/);
+    assert.match(run("prepare", source).stderr, /Fresh setup cannot use historical records/);
+  }
+  const prepared = run("prepare");
+  assert.equal(prepared.status, 0, prepared.stderr);
+  const key = readFileSync(keyFile);
+  const path = join(dir, "migration.enc");
+  const plan = JSON.parse(open(readFileSync(path), key));
+  assert.equal(plan.source, "--fresh");
+  assert.deepEqual(plan.counts, { users: 1, payments: 0 });
+  assert.equal(run("report").status, 0);
+  for (const source of [undefined, "--postgres", "--pglite-copy"]) {
+    writeFileSync(path, seal(JSON.stringify({ ...plan, source }), key));
+    assert.match(run("report").stderr, /Fresh setup cannot use historical records/);
+  }
 });

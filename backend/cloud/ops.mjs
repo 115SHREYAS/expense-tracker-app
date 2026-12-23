@@ -55,6 +55,7 @@ function temporary(run) {
 }
 function settings() {
   const cfg = read(file);
+  const initialData = z.enum(["fresh", "migration"]).optional().parse(cfg.initialData);
   const owners = z
     .array(z.strictObject({ email: z.email(), legacyId: z.string().min(1).optional() }))
     .min(1)
@@ -64,7 +65,16 @@ function settings() {
     "Replace the example email with an approved address",
   );
   assert.equal(new Set(owners.map((o) => o.email.toLowerCase())).size, owners.length, "Duplicate owner email");
-  return { ...cfg, owners };
+  if (initialData === "fresh")
+    assert(
+      owners.every((owner) => !owner.legacyId),
+      "Fresh ledgers cannot be linked to historical IDs",
+    );
+  return { ...cfg, owners, initialData };
+}
+function checkSource(mode, kind) {
+  if (mode === "fresh") assert.equal(kind, "--fresh", "Fresh setup cannot use historical records");
+  if (mode === "migration") assert(["--postgres", "--pglite-copy"].includes(kind), "Choose a migration source");
 }
 function target(cfg, deploy = false) {
   const base = read("wrangler.json");
@@ -129,6 +139,7 @@ function backup(local = false) {
 }
 function prepared(cfg) {
   const plan = JSON.parse(open(readFileSync(archive), key()));
+  checkSource(cfg.initialData, plan.source);
   assert.deepEqual(plan.owners, cfg.owners, "Owners changed. Prepare a new conversion");
   return plan;
 }
@@ -139,17 +150,20 @@ async function main() {
       console.log("Edit " + file + " locally. Keep credentials out of this file.");
       break;
     case "owners": {
+      checkSource(read(file).initialData, arg);
       assert(["--postgres", "--pglite-copy"].includes(arg), "Choose a source database");
       const data = await source(arg);
       console.table(data.users.map(({ id, email }) => ({ legacyId: id, previousEmail: email })));
       break;
     }
     case "prepare": {
-      const { owners } = settings();
-      const result = convert(await source(arg), owners);
+      const { owners, initialData } = settings();
+      const kind = arg ?? (initialData === "fresh" ? "--fresh" : undefined);
+      checkSource(initialData, kind);
       if (existsSync(archive))
         throw new Error("Move the previous migration.enc to a secure location before preparing another copy");
-      const data = JSON.stringify({ ...result, owners });
+      const result = convert(await source(kind), owners);
+      const data = JSON.stringify({ ...result, owners, source: kind });
       writeFileSync(archive, seal(data, key(true)), { flag: "wx", mode: 0o600 });
       assert.equal(open(readFileSync(archive), key()), data);
       console.log("Verified conversion and encrypted package", result.counts);

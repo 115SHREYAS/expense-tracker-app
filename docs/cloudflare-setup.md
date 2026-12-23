@@ -47,21 +47,27 @@ npx wrangler login
 npx wrangler whoami
 ```
 
-Edit the ignored `.private/config.json` using the [example](../backend/cloud/config.example.json). Enter the hostname without a scheme, the team domain without a scheme, and the application audience tag. Keep `databaseId` empty for a new database. Each owner must be on the Access policy. Use a new hostname so the old service remains reachable for rollback.
+Edit the ignored `.private/config.json` using the [example](../backend/cloud/config.example.json). Keep `hostname` set to `expenses.shreyasbuilds.dev`, `initialData` set to `fresh`, and `databaseId` empty for the first provisioning. Enter the team domain without a scheme and the application audience tag. List only the approved email addresses in `owners`. Each address must also be on the Access policy.
 
 - For a new person, enter just `email`.
 - For historical records, add `legacyId` with the verified ID of the ledger they own. The old registration flow accepted unverified email addresses. Review identity and ownership independently. Every source user must be mapped exactly once.
 - Never put passwords, database URLs, PINs, API tokens or the encryption key in this file or in chat.
 
-## Prepare a data copy
+## Start with empty ledgers
 
-Choose **one** source. All preparation runs locally. For a live migration, back up the source separately, rehearse on an offline copy, then pause old writes before the final snapshot. Keep the original available for rollback. The conversion package has no password hashes.
-
-**Empty database** with only the approved people
+Run these commands after entering the approved emails. Fresh mode skips the old databases and rejects historical packages, including packages with no source label. The encrypted setup package is saved under `.private/migration.enc`. Keep the encryption key as described below.
 
 ```sh
 npm run cloud -- prepare --fresh
+npm run cloud -- report
 ```
+
+Confirm that each owner has zero payments and no accounts, budgets, goals or outstanding shares, then continue to [deployment](#deploy-and-verify). The installer adds the default categories and merchant rules. Leave old hosting and databases intact during verification.
+
+<details>
+<summary>Optional historical migration for a separate deployment</summary>
+
+Only for a separate migration, change `initialData` to `migration`. Choose one source, back it up separately and rehearse on an offline copy. Pause old writes before the final snapshot. Keep the original available for rollback. The conversion package has no password hashes.
 
 **PostgreSQL** with `LEDGER_SOURCE_URL` supplied privately to the current process. Use a read-only connection with verified TLS for hosted databases. The owners command prints historical IDs and email addresses on your device. Review them and edit the mappings before the prepare command.
 
@@ -84,6 +90,8 @@ npm run cloud -- report
 ```
 
 Check counts, signed account movements, spending, outstanding shares, budgets and goals against the source. Report amounts are in paise. If both sources contain real history, reconcile them before installation. The importer handles a single consistent snapshot.
+
+</details>
 
 ## Deploy and verify
 

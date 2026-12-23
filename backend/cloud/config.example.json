@@ -1,5 +1,6 @@
 {
   "hostname": "expenses.shreyasbuilds.dev",
+  "initialData": "fresh",
   "team": "your-team.cloudflareaccess.com",
   "audience": "replace-with-application-audience-tag",
   "databaseId": "",
