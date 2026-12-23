@@ -1,4 +1,5 @@
-import { useState, useEffect, type ReactNode } from "react";
+import axios from "axios";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import api, { cloudflare, errorMessage } from "../lib/api";
 import { AuthContext, type User } from "./useAuth";
 
@@ -11,7 +12,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if ((!cloudflare && !token) || user) return;
     let active = true;
-    const session = cloudflare ? api.post("/auth/session", {}) : api.get("/auth/me");
+    const session = api.get("/auth/me");
     session
       .then((res) => {
         if (!res.data?.user?.id) throw new Error("Sign in required");
@@ -20,7 +21,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch((err: unknown) => {
         if (!active) return;
         if (cloudflare) {
-          setSessionError(errorMessage(err, "Sign in again with the code sent to your email address."));
+          if (!axios.isAxiosError(err) || err.response?.status !== 401)
+            setSessionError(errorMessage(err, "Could not reach your ledger. Check your connection."));
           return;
         }
         localStorage.removeItem("token");
@@ -35,7 +37,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [token, user]);
 
   async function authenticate(path: string, email: string, password: string) {
-    if (cloudflare) throw new Error("Sign in through Cloudflare Access");
+    if (cloudflare) throw new Error("Use an email code to sign in");
     const res = await api.post<{ token: string; user: User }>(path, { email, password });
     localStorage.setItem("token", res.data.token);
     setToken(res.data.token);
@@ -45,17 +47,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = (email: string, password: string) => authenticate("/auth/login", email, password);
   const register = (email: string, password: string) => authenticate("/auth/register", email, password);
 
-  function logout() {
+  const tabs = useRef<BroadcastChannel | null>(null);
+  // The cookie is shared by same-origin tabs. Clear any previous user's view
+  // when sign-in or sign-out completes in another tab.
+  useEffect(() => {
+    if (!cloudflare || !("BroadcastChannel" in window)) return;
+    const channel = new BroadcastChannel("expense-session");
+    tabs.current = channel;
+    channel.onmessage = () => window.location.reload();
+    return () => {
+      tabs.current = null;
+      channel.close();
+    };
+  }, []);
+  async function verifyCode(email: string, challengeId: string, code: string) {
+    const { data } = await api.post<{ user: User }>("/auth/verify", { email, challengeId, code });
+    if (!data.user?.id) throw new Error("Could not verify code");
+    setSessionError("");
+    setUser(data.user);
+    tabs.current?.postMessage("changed");
+  }
+  async function logout() {
     if (cloudflare) {
-      window.location.replace("/cdn-cgi/access/logout");
-      return;
-    }
-    localStorage.removeItem("token");
+      await api.post("/auth/logout", {});
+      tabs.current?.postMessage("changed");
+    } else localStorage.removeItem("token");
     setToken(null);
     setUser(null);
   }
-
-  if (cloudflare && !user && !loading)
+  if (cloudflare && sessionError && !user && !loading)
     return (
       <main className="panel max-w-md mx-auto mt-16 p-6">
         <h1>Couldn’t open your ledger</h1>
@@ -66,14 +86,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           <button className="button primary" onClick={() => window.location.reload()}>
             Try again
           </button>
-          <button className="button" onClick={logout}>
-            Switch account
-          </button>
         </div>
       </main>
     );
   return (
-    <AuthContext.Provider value={{ user, token, login, register, logout, loading }}>
+    <AuthContext.Provider value={{ user, token, login, register, verifyCode, logout, loading }}>
       {children}
     </AuthContext.Provider>
   );

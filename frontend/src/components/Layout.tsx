@@ -15,6 +15,7 @@ const navigation = [
 
 function Account() {
   const { user, logout } = useAuth();
+  const [signOutFailed, setSignOutFailed] = useState(false);
   const [open, setOpen] = useState(false);
   const account = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -43,7 +44,8 @@ function Account() {
         <div className="account-menu">
           <p className="break-all">{user?.email}</p>
           <div className="appearance-row">Theme <ThemeSwitch /></div>
-          <button className="sign-out" onClick={logout}><LogOut size={16} />Sign out</button>
+          {signOutFailed && <p role="alert">Sign-out failed. Check your connection and try again.</p>}
+          <button className="sign-out" onClick={() => {setSignOutFailed(false); void logout().catch(() => setSignOutFailed(true));}}><LogOut size={16} />Sign out</button>
         </div>
       )}
     </div>

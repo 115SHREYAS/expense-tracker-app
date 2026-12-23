@@ -1,3 +1,4 @@
+import EmailLogin from "./pages/EmailLogin";
 import { cloudflare } from "./lib/api";
 import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
@@ -30,18 +31,7 @@ export default function App() {
     <BrowserRouter>
       <AuthProvider>
         <Routes>
-          <Route
-            path="/login"
-            element={
-              cloudflare ? (
-                <Navigate to="/" replace />
-              ) : (
-                <PublicRoute>
-                  <Login />
-                </PublicRoute>
-              )
-            }
-          />
+          <Route path="/login" element={<PublicRoute>{cloudflare ? <EmailLogin /> : <Login />}</PublicRoute>} />
           <Route
             element={
               <PrivateRoute>

@@ -74,3 +74,26 @@
   .auth-art { display: none; }
   .auth-content { padding-top: 16px; }
 }
+
+.auth .email-code {
+  letter-spacing: .32em;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.auth .code-options {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+  font-size: 14px;
+}
+.auth .code-options button:disabled { color: var(--muted); cursor: default; }
+.auth .demo-mail {
+  border: 1px dashed currentColor;
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.auth .demo-mail strong { letter-spacing: .15em; }

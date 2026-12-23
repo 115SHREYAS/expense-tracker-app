@@ -10,7 +10,8 @@ interface AuthContextType {
   token: string | null;
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string) => Promise<void>;
-  logout: () => void;
+  verifyCode: (email: string, challengeId: string, code: string) => Promise<void>;
+  logout: () => Promise<void>;
   loading: boolean;
 }
 

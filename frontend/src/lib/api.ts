@@ -18,6 +18,9 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
+    if (cloudflare && error.response?.status === 401 && !error.config?.url?.startsWith("/auth/")) {
+      window.location.replace("/login");
+    }
     if (!cloudflare && error.response?.status === 401 && error.config?.headers?.Authorization) {
       localStorage.removeItem("token");
       window.location.href = "/login";
