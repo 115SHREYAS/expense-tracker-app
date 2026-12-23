@@ -36,16 +36,18 @@ function key(create = false) {
   return bytes;
 }
 function wrangler(args, capture = false) {
+  const env = { ...process.env, WRANGLER_SEND_METRICS: "false", NO_COLOR: "1" };
+  for (const name of ["LEDGER_SOURCE_URL", "LEDGER_RESEND_KEY_FILE", "RESEND_API_KEY"]) delete env[name];
   return execFileSync(process.execPath, ["node_modules/wrangler/bin/wrangler.js", ...args], {
     stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
     encoding: "utf8",
     windowsHide: true,
-    env: { ...process.env, WRANGLER_SEND_METRICS: "false", NO_COLOR: "1" },
+    env,
   });
 }
-function temporary(run) {
-  const folder = mkdtempSync(join(dir, "sql-")),
-    path = join(folder, "ledger.sql");
+function temporary(run, filename = "ledger.sql") {
+  const folder = mkdtempSync(join(dir, "tmp-")),
+    path = join(folder, filename);
   try {
     return run(path);
   } finally {
@@ -91,17 +93,33 @@ function target(cfg, deploy = false) {
       /^(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$/.test(cfg.hostname) && !cfg.hostname.endsWith("example.com"),
       "Set the application hostname",
     );
-    assert(/^[a-z0-9-]+\.cloudflareaccess\.com$/.test(cfg.team), "Check the Access team domain");
-    assert(/^[a-f0-9]{64}$/i.test(cfg.audience), "Check the Access application audience tag");
+    const sender = z.email().safeParse(cfg.emailFrom);
+    assert(sender.success, "Set emailFrom to an address on the verified sending domain");
     base.vars = {
       APP_ORIGIN: "https://" + cfg.hostname,
-      ACCESS_TEAM: cfg.team,
-      ACCESS_AUD: cfg.audience,
+      EMAIL_FROM: sender.data,
       SIGNUP_MODE: cfg.signup,
     };
+    // Wrangler rejects deployments missing either binding. Existing secrets
+    // are inherited by name without fetching their values.
+    base.secrets = { required: ["RESEND_API_KEY", "OTP_SECRET"] };
     base.routes = [{ pattern: cfg.hostname, custom_domain: true }];
   }
   write(live, base);
+}
+function deployWorker() {
+  const args = ["deploy", "--config", live];
+  const keyFile = process.env.LEDGER_RESEND_KEY_FILE;
+  const supplied = keyFile ? readFileSync(keyFile, "utf8") : process.env.RESEND_API_KEY;
+  if (supplied === undefined) return wrangler(args);
+  const apiKey = supplied.trim();
+  assert(/^re_[A-Za-z0-9_-]{12,}$/.test(apiKey), "Use a Resend sending API key");
+  // Install both bindings atomically on first release. Supplying another
+  // key also rotates the code signing secret and invalidates pending codes.
+  temporary((path) => {
+    write(path, { RESEND_API_KEY: apiKey, OTP_SECRET: randomBytes(32).toString("hex") });
+    wrangler([...args, "--secrets-file", path]);
+  }, "secrets.json");
 }
 function remote(cmd, ...args) {
   return wrangler(["d1", cmd, "DB", "--config", live, "--remote", ...args]);
@@ -250,11 +268,6 @@ async function main() {
     case "deploy": {
       const cfg = settings();
       target(cfg, true);
-      assert.equal(
-        arg,
-        "--access-ready",
-        "Protect the hostname with Access before deploying. Then use --access-ready",
-      );
       // New public accounts are created in D1 after verification. Never require
       // their email addresses in deployment configuration or fetch them here.
       const publicSignup = cfg.signup === "email-otp";
@@ -270,7 +283,7 @@ async function main() {
             "--json",
             "--command",
             publicSignup
-              ? "SELECT COUNT(*) n FROM users WHERE accessSubject IS NULL"
+              ? "SELECT COUNT(*) n FROM users WHERE emailVerifiedAt IS NULL OR accessSubject IS NOT NULL"
               : "SELECT email FROM users",
           ],
           true,
@@ -284,7 +297,7 @@ async function main() {
           cfg.owners.map((u) => u.email.toLowerCase()).sort(),
           "Review D1 owners before deploying",
         );
-      wrangler(["deploy", "--config", live]);
+      deployWorker();
       break;
     }
     default:

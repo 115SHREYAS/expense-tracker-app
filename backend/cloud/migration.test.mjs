@@ -117,3 +117,73 @@ test("fresh configuration skips source databases and refuses historical packages
   writeFileSync(configPath, JSON.stringify({ ...cfg, initialData: "migration" }));
   assert.match(run("prepare", "--postgres").stderr, /requires a fresh database/);
 });
+
+test("deploy protects historical users and keeps mail credentials out of config and logs", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "ledger-deploy-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const dir = join(cwd, ".private");
+  mkdirSync(dir);
+  cpSync("wrangler.json", join(cwd, "wrangler.json"));
+  const cfg = JSON.parse(readFileSync("cloud/config.example.json", "utf8"));
+  cfg.databaseId = "12121212-1234-4123-8123-123456789abc";
+  writeFileSync(join(dir, "config.json"), JSON.stringify(cfg));
+  const mock = join(cwd, "node_modules", "wrangler", "bin");
+  mkdirSync(mock, { recursive: true });
+  writeFileSync(
+    join(mock, "wrangler.js"),
+    `
+    const assert = require("node:assert/strict");
+    const fs = require("node:fs");
+    const args = process.argv.slice(2);
+    assert(!process.env.LEDGER_RESEND_KEY_FILE && !process.env.RESEND_API_KEY);
+    const config = JSON.parse(fs.readFileSync("wrangler.live.json"));
+    assert.deepEqual(config.secrets.required, ["RESEND_API_KEY", "OTP_SECRET"]);
+    assert.deepEqual(config.vars, {
+      APP_ORIGIN:"https://expenses.shreyasbuilds.dev",
+      EMAIL_FROM:"login@auth.shreyasbuilds.dev",
+      SIGNUP_MODE:"email-otp"
+    });
+    if (args[0] === "d1") {
+      assert.equal(args.at(-1), "SELECT COUNT(*) n FROM users WHERE emailVerifiedAt IS NULL OR accessSubject IS NOT NULL");
+      console.log(JSON.stringify([{results:[{n:Number(process.env.LEGACY || 0)}]}]));
+    } else {
+      assert.equal(args[0], "deploy");
+      if (process.env.FIRST) {
+        assert.equal(args.at(-2), "--secrets-file");
+        const bindings = JSON.parse(fs.readFileSync(args.at(-1)));
+        assert.equal(bindings.RESEND_API_KEY, "re_test_only_for_mock");
+        assert.match(bindings.OTP_SECRET, /^[a-f0-9]{64}$/);
+      } else assert(!args.includes("--secrets-file"));
+      if (process.env.FAIL) process.exit(1);
+      console.log("Mock deployed");
+    }
+  `,
+  );
+  const run = (env) =>
+    spawnSync(process.execPath, [resolve("cloud/ops.mjs"), "deploy"], {
+      cwd,
+      encoding: "utf8",
+      windowsHide: true,
+      env,
+    });
+  const first = { FIRST: "1", RESEND_API_KEY: "re_test_only_for_mock" };
+  const blocked = run({ ...first, LEGACY: "1" });
+  assert.match(blocked.stderr, /Refusing to enable public signup/);
+  assert(!blocked.stdout.includes("Mock deployed"));
+  const failed = run({ ...first, FAIL: "1" });
+  assert.notEqual(failed.status, 0);
+  assert.deepEqual(readdirSync(dir), ["config.json"]);
+  const keyFile = join(cwd, "fixture");
+  writeFileSync(keyFile, first.RESEND_API_KEY + "\n");
+  for (const env of [first, { FIRST: "1", LEDGER_RESEND_KEY_FILE: keyFile }, {}]) {
+    const result = run(env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Mock deployed/);
+    assert(
+      !(result.stdout + result.stderr + readFileSync(join(cwd, "wrangler.live.json"), "utf8")).includes(
+        first.RESEND_API_KEY,
+      ),
+    );
+    assert.deepEqual(readdirSync(dir), ["config.json"]);
+  }
+});

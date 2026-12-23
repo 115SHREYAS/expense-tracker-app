@@ -2,8 +2,7 @@
   "hostname": "expenses.shreyasbuilds.dev",
   "initialData": "fresh",
   "signup": "email-otp",
-  "team": "your-team.cloudflareaccess.com",
-  "audience": "replace-with-application-audience-tag",
+  "emailFrom": "login@auth.shreyasbuilds.dev",
   "databaseId": "",
   "owners": []
 }
