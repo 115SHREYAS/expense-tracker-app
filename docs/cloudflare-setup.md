@@ -2,16 +2,16 @@
 
 Deployment guide for 2–3 users · 23 December 2026
 
-Use a single address such as `expenses.example.com`. One Cloudflare Worker serves the React build and handles `/api/*`. A D1 database stores the ledger. Cloudflare Access limits the site and API to approved people. The hosting target is ₹0 per month within the free quotas. Domain renewal stays with your registrar.
+The app will use `expenses.shreyasbuilds.dev`. One Cloudflare Worker serves the React build and handles `/api/*`. A new D1 database will start with approved users and default categories and rules. It will contain no financial history. Cloudflare Access limits the site and API to approved people. The hosting target is ₹0 per month within the free quotas. Domain renewal stays with your registrar.
 
 ## Prepare the domain and sign-in policy
 
 Use the same [Cloudflare account](https://dash.cloudflare.com/) throughout. The names below are suggestions.
 
-1. **Check the domain.** If the root domain already shows **Active** under **Domains**, skip the DNS migration. Otherwise select **Domains → Onboard a domain**, enter the root domain and select **Free**. Keep the domain at your current registrar.
+1. **Check the domain.** If `shreyasbuilds.dev` already shows **Active** under **Domains**, skip the DNS migration. Otherwise select **Domains → Onboard a domain**, enter `shreyasbuilds.dev` and select **Free**. Keep the domain at your current registrar.
    - Save a copy of the current DNS records. Compare the scan with the original, especially website, mail, verification and existing subdomain records. Preserve the current hosting destinations.
    - For a standard nameserver change, follow [Cloudflare's domain guide](https://developers.cloudflare.com/fundamentals/manage-domains/add-site/). If DNSSEC is enabled, disable it at the registrar before switching nameservers. Set the two assigned nameservers there, wait for **Active**, verify the site and email, then re-enable DNSSEC through Cloudflare and complete the registrar step.
-   - Choose an unused hostname such as `expenses.example.com`. Leave it unused until deployment. Cloudflare creates its DNS record and certificate when the [Worker custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) is attached. Keep existing records in place if the preferred name is taken.
+   - Leave `expenses.shreyasbuilds.dev` unused until deployment. Cloudflare creates its DNS record and certificate when the [Worker custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) is attached. If a record appears before launch, check its purpose before making any changes.
 2. **Enable Zero Trust Free.** Open **Zero Trust**, choose a team name if creating an organization and select **Free**. Note the team domain, for example `myteam.cloudflareaccess.com`. [Cloudflare's onboarding guide](https://developers.cloudflare.com/cloudflare-one/setup/) says payment details are required even on Free, with no charge for that plan. Enter them only in Cloudflare. If this is a concern, pause here. Local development can proceed independently.
 3. **Enable email sign-in.** In **Zero Trust → Integrations → Identity providers**, select **Add new identity provider → One-time PIN** if missing. Cloudflare sends the codes. [One-time PIN instructions](https://developers.cloudflare.com/cloudflare-one/integrations/identity-providers/one-time-pin/)
 4. **Save an allowlist.** Go to **Zero Trust → Access controls → Policies → Add a policy**. Name it `Expense Tracker Users`. Choose **Allow → Include → Emails** and enter only the exact approved addresses, including your own. Use the intended existing account addresses where possible. Keep the default session duration or choose a shorter one for shared devices. Save. Avoid **Everyone**, **Emails ending in** and **Bypass**. Users need no Cloudflare administrator access. [Policy creation](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/policy-management/) · [Rule types](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/)
@@ -35,7 +35,7 @@ The Cloudflare test command builds the React app and Worker, reads generated spr
 
 ## Set up a private hostname
 
-Continue from the policy above. Create a [self-hosted Access application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) for the entire new hostname before deployment. Select **Access controls → Applications → Add an application → Self-hosted**. Add the public hostname, leave the path blank, attach only the exact-email policy, and select One-time PIN. Confirm that no other Access application bypasses this hostname or the API.
+Once the domain is active, create a [self-hosted Access application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) for the entire hostname before deployment. Select **Access controls → Applications → Add an application → Self-hosted**. Set the subdomain to `expenses`, select `shreyasbuilds.dev`, leave the path blank, attach only the exact-email policy, and select One-time PIN. Confirm that no other Access application bypasses this hostname or the API.
 
 Copy the **Application Audience (AUD) Tag** from the application and the team domain from Zero Trust. Access protects the page and the API. The Worker additionally [verifies each signed assertion](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/), checks the approved ledger email in D1 and requires the app origin for writes. Password signup, password login and browser bearer tokens are disabled in the Cloudflare build.
 
