@@ -1,0 +1,218 @@
+import { Router } from "express";
+import { z } from "zod";
+import {
+  amount,
+  decimal,
+  day,
+  dateKey,
+  Invalid,
+  label,
+  paise,
+  rupees,
+  sum,
+  today,
+} from "../src/services/domain";
+import { Ledger } from "./db";
+export const accounts = Router();
+const uuid = () => crypto.randomUUID();
+
+accounts.get("/", async (_, res) => {
+  const l: Ledger = res.locals.ledger,
+    u = l.user,
+    date = today(),
+    now = day.parse(date);
+  const [list, statements, shares, schedules, goals, unassigned] = await Promise.all([
+    l.rows<{ id: string; type: string; opening: number | null; change: number }>(
+      `WITH changes AS (
+ SELECT m.accountId,SUM(m.value) delta FROM movements m JOIN accounts a ON m.accountId=a.id
+ WHERE m.userId=? AND m.date<=? AND (a.openedOn IS NULL OR m.date>=a.openedOn) GROUP BY m.accountId)
+ SELECT a.*,coalesce(c.delta,0)*CASE WHEN a.type IN ('CARD','LOAN') THEN -1 ELSE 1 END AS change
+ FROM accounts a LEFT JOIN changes c ON a.id=c.accountId WHERE a.userId=? ORDER BY name`,
+      u,
+      date,
+      u,
+    ),
+    l.rows<{ accountId: string; total: number; minimum: number; paid: number; unbilled: number }>(
+      `WITH periods AS (
+ SELECT s.*,lead(s.closing,1,?) OVER(PARTITION BY s.accountId ORDER BY s.closing) AS nextDate FROM card_statements s JOIN accounts a ON a.id=s.accountId WHERE a.userId=?)
+ SELECT p.id,p.accountId,p.closing,p.due,p.total,p.minimum,
+ SUM(CASE WHEN m.kind='TRANSFER' AND m.value>0 THEN m.value ELSE 0 END) paid,
+ -SUM(CASE WHEN m.kind!='TRANSFER' OR m.value<0 THEN m.value ELSE 0 END) unbilled
+ FROM periods p LEFT JOIN movements m ON m.accountId=p.accountId AND m.userId=? AND m.date>p.closing AND m.date<=p.nextDate AND m.date<=?
+ GROUP BY p.id ORDER BY p.closing DESC`,
+      date,
+      u,
+      u,
+      date,
+    ),
+    l.rows<{ amount: number; receipts: string; receivable: number }>(
+      `SELECT c.id,c.person,c.amount,t.id billId,t.description bill,t.date,t.externalBill,t.kind='EXPENSE' receivable,
+ (SELECT json_group_array(json_object('id',s.transactionId,'amount',s.amount/100.0)) FROM settlements s WHERE s.claimId=c.id) receipts
+ FROM claims c JOIN transactions t ON t.id=c.transactionId WHERE t.userId=? ORDER BY t.date,c.person`,
+      u,
+    ),
+    l.rows<{ start: string; months: number | null; amount: number; matched: string }>(
+      `SELECT s.*, (SELECT json_group_array(DISTINCT substr(t.date,1,7)) FROM transactions t WHERE t.scheduleId=s.id AND t.userId=s.userId AND t.kind NOT IN ('PENDING','MATCHED','REVIEW')) matched FROM schedules s WHERE userId=? ORDER BY start`,
+      u,
+    ),
+    l.rows("SELECT id,name FROM savings_goals WHERE userId=?", u),
+    l.one<{ n: number }>(
+      "SELECT COUNT(*) n FROM transactions WHERE userId=? AND accountId IS NULL AND kind NOT IN ('FRIEND','MATCHED')",
+      u,
+    ),
+  ]);
+  const balances = list.map((a) => {
+    const bills = statements
+      .filter((s) => s.accountId === a.id)
+      .map((s) => ({
+        ...s,
+        total: rupees(s.total),
+        minimum: rupees(s.minimum),
+        paid: rupees(s.paid),
+        unbilled: rupees(s.unbilled),
+        remaining: rupees(Math.max(0, s.total - s.paid)),
+        outstanding: rupees(s.total + s.unbilled - s.paid),
+      }));
+    return {
+      ...a,
+      statements: bills,
+      change: rupees(a.change),
+      opening: a.opening === null ? null : rupees(a.opening),
+      balance: bills[0]?.outstanding ?? (a.opening === null ? null : rupees(a.opening + a.change)),
+    };
+  });
+  const claims = shares.map((c) => {
+    const receipts: { id: string; amount: number }[] = JSON.parse(c.receipts);
+    return {
+      ...c,
+      amount: rupees(c.amount),
+      receivable: Boolean(c.receivable),
+      remaining: rupees(c.amount - sum(receipts, (r) => paise(r.amount))),
+      receipts,
+    };
+  });
+  const planned = schedules.map(({ matched: months, ...s }) => {
+    const matched = new Set<string>(JSON.parse(months));
+    const start = new Date(s.start);
+    const first = Math.max(
+      0,
+      (now.getUTCFullYear() - start.getUTCFullYear()) * 12 + now.getUTCMonth() - start.getUTCMonth(),
+    );
+    let next: Date | null = null;
+    for (let i = first; i < (s.months ?? first + matched.size + 1); i++) {
+      const y = start.getUTCFullYear(),
+        m = start.getUTCMonth() + i;
+      const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+      const due = new Date(Date.UTC(y, m, Math.min(last, start.getUTCDate())));
+      if (!matched.has(dateKey(due).slice(0, 7))) {
+        next = due;
+        break;
+      }
+    }
+    return { ...s, amount: rupees(s.amount), next };
+  });
+  const total = (collect: boolean) =>
+    rupees(sum(claims, (c) => (c.receivable === collect ? paise(c.remaining) : 0)));
+  res.json({
+    accounts: balances,
+    claims,
+    schedules: planned,
+    goals,
+    toCollect: total(true),
+    toPay: total(false),
+    unassigned: unassigned!.n,
+  });
+});
+
+const opening = { name: label, opening: decimal, openedOn: day };
+accounts.post("/accounts", async (req, res) => {
+  const l: Ledger = res.locals.ledger;
+  const d = z
+    .object({
+      name: label,
+      type: z.enum(["BANK", "CARD", "CASH", "WALLET", "INVESTMENT", "LOAN"]),
+      opening: decimal.nullish(),
+      openedOn: day.nullish(),
+    })
+    .parse(req.body);
+  if ((d.opening == null) !== (d.openedOn == null))
+    throw new Invalid("Enter both opening balance and date, or leave both blank");
+  if (d.openedOn && dateKey(d.openedOn) > today()) throw new Invalid("Opening date cannot be in the future");
+  const id = uuid();
+  await l
+    .sql(
+      "INSERT INTO accounts(id,userId,name,type,opening,openedOn) VALUES(?,?,?,?,?,?)",
+      id,
+      l.user,
+      d.name,
+      d.type,
+      d.opening == null ? null : paise(d.opening),
+      d.openedOn ? dateKey(d.openedOn) : null,
+    )
+    .run();
+  res.status(201).json({ ...d, id });
+});
+accounts.put("/accounts/:id", async (req, res) => {
+  const l: Ledger = res.locals.ledger,
+    id = label.parse(req.params.id);
+  const d = z.object(opening).parse(req.body);
+  if (dateKey(d.openedOn) > today()) throw new Invalid("Opening date cannot be in the future");
+  const row = await l.one(
+    "UPDATE accounts SET name=?,opening=?,openedOn=? WHERE id=? AND userId=? RETURNING id,name,type,opening/100.0 opening,openedOn",
+    d.name,
+    paise(d.opening),
+    dateKey(d.openedOn),
+    id,
+    l.user,
+  );
+  if (!row) throw new Invalid("Choose one of your accounts");
+  res.json(row);
+});
+accounts.post("/statements", async (req, res) => {
+  const l: Ledger = res.locals.ledger;
+  const d = z
+    .object({ accountId: label, closing: day, due: day, total: decimal, minimum: decimal })
+    .parse(req.body);
+  if (d.minimum < 0 || d.minimum > d.total || d.due < d.closing || dateKey(d.closing) > today())
+    throw new Invalid("Check statement dates, minimum and total due");
+  const row = await l.one(
+    `INSERT INTO card_statements(id,accountId,closing,due,total,minimum)
+ SELECT ?,id,?,?,?,? FROM accounts WHERE userId=? AND id=? AND type='CARD'
+ ON CONFLICT(accountId,closing) DO UPDATE SET due=excluded.due,total=excluded.total,minimum=excluded.minimum RETURNING id`,
+    uuid(),
+    dateKey(d.closing),
+    dateKey(d.due),
+    paise(d.total),
+    paise(d.minimum),
+    l.user,
+    d.accountId,
+  );
+  if (!row) throw new Invalid("Select your credit card");
+  res.json({ ...row, ...d });
+});
+accounts.post("/schedules", async (req, res) => {
+  const l: Ledger = res.locals.ledger,
+    id = uuid();
+  const d = z
+    .object({ name: label, amount, start: day, months: z.coerce.number().int().min(1).max(600).nullable() })
+    .parse(req.body);
+  await l
+    .sql(
+      "INSERT INTO schedules(id,userId,name,amount,start,months) VALUES(?,?,?,?,?,?)",
+      id,
+      l.user,
+      d.name,
+      paise(d.amount),
+      dateKey(d.start),
+      d.months,
+    )
+    .run();
+  res.status(201).json({ ...d, id });
+});
+accounts.delete("/schedules/:id", async (req, res) => {
+  const l: Ledger = res.locals.ledger;
+  await l.change(async (q) =>
+    q(l.sql("DELETE FROM schedules WHERE userId=? AND id=?", l.user, label.parse(req.params.id))),
+  );
+  res.sendStatus(204);
+});
