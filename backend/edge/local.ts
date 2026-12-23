@@ -6,7 +6,12 @@ import { createApp } from "./app";
 const origin = "http://127.0.0.1:8787";
 const db = (env as unknown as { DEMO_DB: D1Database }).DEMO_DB;
 if (!db) throw new Error("Use the dedicated local D1 configuration");
-const app = createApp({ db, origin, verify: async () => "demo@local.invalid", limit: async () => true });
+const app = createApp({
+  db,
+  origin,
+  verify: async () => ({ email: "demo@local.invalid", subject: "demo" }),
+  limit: async () => true,
+});
 app.listen(3001);
 const server = httpServerHandler({ port: 3001 });
 export default {

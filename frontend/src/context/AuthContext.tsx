@@ -1,23 +1,28 @@
 import { useState, useEffect, type ReactNode } from "react";
-import api, { cloudflare } from "../lib/api";
+import api, { cloudflare, errorMessage } from "../lib/api";
 import { AuthContext, type User } from "./useAuth";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState(() => (cloudflare ? null : localStorage.getItem("token")));
   const [loading, setLoading] = useState(cloudflare || Boolean(token));
+  const [sessionError, setSessionError] = useState("");
 
   useEffect(() => {
     if ((!cloudflare && !token) || user) return;
     let active = true;
-    api
-      .get("/auth/me")
+    const session = cloudflare ? api.post("/auth/session", {}) : api.get("/auth/me");
+    session
       .then((res) => {
+        if (!res.data?.user?.id) throw new Error("Sign in required");
         if (active) setUser(res.data.user);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!active) return;
-        if (cloudflare) return;
+        if (cloudflare) {
+          setSessionError(errorMessage(err, "Sign in again with the code sent to your email address."));
+          return;
+        }
         localStorage.removeItem("token");
         setToken(null);
       })
@@ -54,9 +59,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return (
       <main className="panel max-w-md mx-auto mt-16 p-6">
         <h1>Couldn’t open your ledger</h1>
-        <p className="muted my-4">
-          Sign in with an approved email. If you already did, check that the ledger owner has added that
-          address.
+        <p className="muted my-4" role="alert">
+          {sessionError}
         </p>
         <div className="actions">
           <button className="button primary" onClick={() => window.location.reload()}>

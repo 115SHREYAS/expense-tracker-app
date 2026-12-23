@@ -9,12 +9,14 @@ interface Bindings {
   ACCESS_TEAM: string;
   ACCESS_AUD: string;
   APP_ORIGIN: string;
+  SIGNUP_MODE?: string;
 }
 const config = env as unknown as Bindings;
 const app = createApp({
   db: config.DB,
   origin: config.APP_ORIGIN,
   verify: access(config.ACCESS_TEAM, config.ACCESS_AUD),
+  publicSignup: config.SIGNUP_MODE === "email-otp",
   limit: async (key) => (await config.API_LIMIT.limit({ key })).success,
 });
 app.listen(3001);

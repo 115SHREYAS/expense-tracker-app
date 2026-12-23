@@ -7,13 +7,39 @@ import { transactions } from "./transactions";
 import { accounts } from "./accounts";
 import { reports } from "./reports";
 import { goals } from "./goals";
+import type { Identity } from "./access";
 
 export interface Dependencies {
   db: D1Database;
   origin: string;
-  verify: (assertion: string) => Promise<string>;
+  verify: (assertion: string) => Promise<Identity>;
   limit: (user: string) => Promise<boolean>;
+  publicSignup?: boolean;
 }
+
+type User = { id: string; email: string; createdAt: string };
+
+async function findUser(deps: Dependencies, identity: Identity, startSession: boolean) {
+  const { email, subject } = identity;
+  const lookup = deps.db
+    .prepare(
+      "SELECT id,email,createdAt FROM users WHERE email=? AND " +
+        (deps.publicSignup ? "accessSubject=?" : "(accessSubject IS NULL OR accessSubject=?)"),
+    )
+    .bind(email, subject);
+  if (!startSession || !deps.publicSignup) return lookup.first<User>();
+
+  // Concurrent tabs may start the same session. Neither an email collision nor
+  // a reissued Access identity may overwrite the binding of a previous owner.
+  const [, result] = await deps.db.batch<User>([
+    deps.db
+      .prepare("INSERT INTO users(id,email,accessSubject) VALUES(?,?,?) ON CONFLICT DO NOTHING")
+      .bind(crypto.randomUUID(), email, subject),
+    lookup,
+  ]);
+  return result.results[0];
+}
+
 export function createApp(deps: Dependencies) {
   const app = express();
   app.disable("x-powered-by");
@@ -30,18 +56,25 @@ export function createApp(deps: Dependencies) {
       if (!deps.origin || req.get("origin") !== deps.origin) throw new Invalid("Origin not allowed", 403);
       if (req.method !== "DELETE" && !req.is("application/json")) throw new Invalid("Send JSON", 415);
     }
-    const email = await deps.verify(assertion);
-    if (!(await deps.limit(email))) throw new Invalid("Too many requests. Try again shortly.", 429);
-    const user = await deps.db
-      .prepare("SELECT id,email,createdAt FROM users WHERE email=?")
-      .bind(email)
-      .first<{ id: string; email: string }>();
-    if (!user) throw new Invalid("This email has no approved ledger", 403);
+    const identity = await deps.verify(assertion);
+    if (!(await deps.limit(identity.email))) throw new Invalid("Too many requests. Try again shortly.", 429);
+    res.locals.identity = identity;
+    next();
+  });
+  app.use(express.json({ limit: "128kb" }));
+  app.post("/api/auth/session", async (req, res) => {
+    z.strictObject({}).parse(req.body);
+    const user = await findUser(deps, res.locals.identity, true);
+    if (!user) throw new Invalid("Could not link this verified identity to a ledger", 403);
+    res.json({ user });
+  });
+  app.use(async (_, res, next) => {
+    const user = await findUser(deps, res.locals.identity, false);
+    if (!user) throw new Invalid("Sign in to open your ledger", 403);
     res.locals.user = user;
     res.locals.ledger = new Ledger(deps.db, user.id);
     next();
   });
-  app.use(express.json({ limit: "128kb" }));
   app.get("/api/auth/me", (_, res) => {
     res.json({ user: res.locals.user });
   });

@@ -13,7 +13,7 @@ const api = supertest(
       return local.db;
     },
     origin,
-    verify: async (s) => s + "@test",
+    verify: async (s) => ({ email: s + "@test", subject: s }),
     limit: async () => true,
   }),
 );
@@ -41,9 +41,11 @@ after(async () => {
   await local?.close();
 });
 scenarios(api, auth);
-test("API rejects missing identities, unapproved mail, other origins and public signups", async () => {
+test("private deployments reject unknown identities and password signup", async () => {
   await api.get("/api/auth/me").expect(401);
   await api.get("/api/auth/me").set(auth("nobody")).expect(403);
+  await api.post("/api/auth/session").set(auth("nobody")).send({}).expect(403);
+  await api.post("/api/auth/session").set(auth()).send({}).expect(200);
   await api.post("/api/transactions").set(auth()).set("Origin", "https://bad.example").send({}).expect(403);
   await api.post("/api/auth/register").set(auth()).send({}).expect(404);
   await api

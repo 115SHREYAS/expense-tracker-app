@@ -9,7 +9,14 @@ test("preview is private, atomic, retryable and reconciles bank and Google Pay r
     await db.prepare("INSERT INTO users(id,email) VALUES('me','a@test'),('other','b@test')").run();
     await db.prepare("INSERT INTO accounts(id,name,type,userId) VALUES('bank','Bank','BANK','me')").run();
     const origin = "https://expenses.example.com";
-    const api = supertest(createApp({ db, origin, verify: async (x) => x + "@test", limit: async () => true }));
+    const api = supertest(
+      createApp({
+        db,
+        origin,
+        verify: async (x) => ({ email: x + "@test", subject: x }),
+        limit: async () => true,
+      }),
+    );
     const auth = { origin, "Cf-Access-Jwt-Assertion": "a" };
     const post = (url: string, body: object = {}) =>
       api
