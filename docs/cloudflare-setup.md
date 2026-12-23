@@ -19,7 +19,21 @@ In Cloudflare, open **Workers & Pages → expense-tracker → Builds** to check 
 
 The build installs both lockfiles, generates Prisma types, builds React, checks and packages the Worker, and runs the Cloudflare tests. The release checks the branch and commit, applies pending migrations, verifies ledger ownership and publishes a version labeled with the commit SHA. It takes the hostname and sender from [the checked-in configuration](../backend/cloud/config.example.json). It does not create a database, import history or reseed data.
 
-Use a dedicated deployment token in Cloudflare Workers Builds. Limit it to the deployment account and zone. The GitHub repository and build variables need neither the Resend key nor the OTP secret. Wrangler inherits both from the existing Worker. Keep `.private`, `wrangler.live.json` and backups local.
+### Deployment token
+
+Use a dedicated API token under **Settings → Builds**. In the [Cloudflare token editor](https://dash.cloudflare.com/profile/api-tokens), restrict account resources to the account that owns `expense-tracker` and zone resources to `shreyasbuilds.dev`. Avoid the broad read-only template.
+
+| Scope | Permission | Purpose |
+| --- | --- | --- |
+| Account | Workers Editor (previously Workers Scripts Edit) | Upload the frontend and publish the existing Worker |
+| Account | D1 Edit | Apply migrations and check ledger ownership |
+| Account | Account Settings Read | Look up the deployment account |
+| Zone | Zone Read | Look up the app's zone |
+| Zone | Workers Routes Edit | Manage changes to the custom domain |
+
+If a build passes its tests and fails at `assets-upload-session`, check [Worker edit access](https://developers.cloudflare.com/workers/authorization/workers/) for the token selected in Builds. A successful D1 check only confirms database access. When replacing a token, verify a new push reaches **Deployments** before revoking the previous token.
+
+Keep the Resend key and OTP secret on the Worker. Wrangler inherits both during releases. Keep `.private`, `wrangler.live.json` and backups local.
 
 To roll back a bad release, first check database compatibility, then restore a working Worker version under **Deployments** and revert the offending commit on `main`. Rolling back a Worker leaves D1 changes in place. Review migrations separately before pushing, take a backup before a schema change and keep recovery keys outside the repository.
 
