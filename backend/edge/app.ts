@@ -1,3 +1,4 @@
+import { imports } from "./imports";
 import express from "express";
 import { z } from "zod";
 import { Invalid } from "../src/services/domain";
@@ -47,6 +48,7 @@ export function createApp(deps: Dependencies) {
   app.get("/api/health", (_, res) => {
     res.json({ status: "ok" });
   });
+  app.use("/api/imports", imports);
   app.use("/api/transactions", transactions);
   app.use("/api/ledger", accounts);
   app.use("/api", reports, goals);

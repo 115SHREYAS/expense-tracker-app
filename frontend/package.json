@@ -10,9 +10,12 @@
     "build:dev": "tsc -b && vite build --mode dev",
     "build:prod": "tsc -b && vite build --mode prod",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:cloudflare": "tsc -b && vite build --mode cloudflare",
+    "test:statements": "node --test tests/statement.test.mjs"
   },
   "dependencies": {
+    "@e965/xlsx": "^0.20.3",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
     "axios": "^1.13.5",
@@ -20,7 +23,8 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router-dom": "^7.13.0",
-    "recharts": "^3.7.0"
+    "recharts": "^3.7.0",
+    "xlsx-populate": "^1.21.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

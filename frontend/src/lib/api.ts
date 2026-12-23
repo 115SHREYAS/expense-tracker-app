@@ -1,7 +1,9 @@
 import axios from "axios";
 
+export const cloudflare=import.meta.env.MODE==="cloudflare";
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || "/api",
+  baseURL: cloudflare ? "/api" : import.meta.env.VITE_API_URL || "/api",
 });
 
 api.interceptors.request.use((config) => {

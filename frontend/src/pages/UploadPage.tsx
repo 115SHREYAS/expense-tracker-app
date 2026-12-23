@@ -1,9 +1,11 @@
+import { previewImport, type Result } from "../lib/imports";
+import { cloudflare } from "../lib/api";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Check, CircleCheck, FileSpreadsheet, Files, ListChecks, Tags, Upload, X } from "lucide-react";
 import api, { errorMessage } from "../lib/api";
 import { Notice } from "../components/UI";
-import { getLedger, money, treatments, type Kind } from "../lib/finance";
+import { getLedger, money, treatments } from "../lib/finance";
 import { useResource } from "../lib/useResource";
 import "./UploadPage.css";
 
@@ -14,20 +16,11 @@ const banks = {
   SBI: { label: "SBI", accept: ".xlsx", formats: "XLSX" },
 };
 type Bank = keyof typeof banks;
-interface Result {
-  total: number;
-  imported: number;
-  duplicates: number;
-  review: number;
-  possible: number;
-  batch: string;
-  sample: { description: string; kind: Kind; amount: number }[];
-}
-
 export default function UploadPage() {
   const [bank, setBank] = useState<Bank>("HDFC");
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [progress, setProgress] = useState("");
   const [uploading, setUploading] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState("");
@@ -67,14 +60,32 @@ export default function UploadPage() {
     setUploading(true);
     setError("");
     const form = new FormData(event.currentTarget);
+    setProgress("");
     form.set("file", file);
     form.set("preview", String(!preview));
     try {
+      if (cloudflare) {
+        if (!preview) {
+          setPreview(await previewImport(bank, file, form, setProgress));
+        } else {
+          setProgress("Saving payments…");
+          await api.post("/imports/" + preview.batch + "/commit", {});
+          setResult(preview);
+        }
+        return;
+      }
       const res = await api.post<Result>("/upload/" + bank.toLowerCase(), form);
       if (!preview) setPreview(res.data);
       else setResult(res.data);
     } catch (err) {
-      setError(errorMessage(err, "Couldn't import the statement. Check your file and try again."));
+      setError(
+        errorMessage(
+          err,
+          cloudflare && err instanceof Error
+            ? err.message
+            : "Couldn't import the statement. Check your file and try again.",
+        ),
+      );
     } finally {
       setUploading(false);
     }
@@ -105,8 +116,8 @@ export default function UploadPage() {
             </div>
           </dl>
           <p>
-            {result.review} need classification. {result.possible} possible matches are pending and excluded from
-            totals.
+            {result.review} need classification. {result.possible} possible matches are pending and excluded
+            from totals.
           </p>
           <div className="actions justify-center">
             <button className="button" onClick={() => reset(bank)}>
@@ -221,6 +232,7 @@ export default function UploadPage() {
                 File password (optional)
                 <input
                   name="password"
+                  onChange={() => setPreview(null)}
                   type="password"
                   disabled={uploading}
                   autoComplete="off"
@@ -247,13 +259,31 @@ export default function UploadPage() {
               </div>
             )}
             {error && <Notice>{error}</Notice>}
+            {cloudflare && preview && error && (
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  setPreview(null);
+                  setError("");
+                }}
+              >
+                Start a new preview
+              </button>
+            )}
             <button className="button primary" disabled={!file || uploading}>
               <Upload size={17} />
-              {uploading ? "Reading…" : preview ? "Confirm import" : "Preview import"}
+              {uploading ? progress || "Reading…" : preview ? "Confirm import" : "Preview import"}
             </button>
           </form>
           <aside>
             <h2>About statement imports</h2>
+            {cloudflare && (
+              <p>
+                Your file and password stay on this device. Preview sends only payment rows. Confirm within one
+                hour.
+              </p>
+            )}
             <div>
               <Files size={19} />
               <p>Choose the account that funded the payment. A credit card can also fund a UPI purchase.</p>
