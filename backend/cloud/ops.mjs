@@ -122,7 +122,9 @@ function deployWorker() {
   }, "secrets.json");
 }
 function remote(cmd, ...args) {
-  return wrangler(["d1", cmd, "DB", "--config", live, "--remote", ...args]);
+  // D1 export prints a signed link to the entire database. Keep it out
+  // of terminal history and deployment logs.
+  return wrangler(["d1", cmd, "DB", "--config", live, "--remote", ...args], cmd === "export");
 }
 async function source(kind) {
   if (kind === "--fresh") return {};
