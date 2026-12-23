@@ -56,10 +56,15 @@ function temporary(run) {
 function settings() {
   const cfg = read(file);
   const initialData = z.enum(["fresh", "migration"]).optional().parse(cfg.initialData);
+  const signup = z.enum(["email-otp", "private"]).default("private").parse(cfg.signup);
   const owners = z
     .array(z.strictObject({ email: z.email(), legacyId: z.string().min(1).optional() }))
-    .min(1)
+    .min(signup === "email-otp" ? 0 : 1)
     .parse(cfg.owners);
+  if (signup === "email-otp") {
+    assert.equal(initialData, "fresh", "Public signup requires a fresh database");
+    assert.equal(owners.length, 0, "Public signup creates ledgers after OTP verification. Leave owners empty");
+  }
   assert(
     !owners.some((o) => o.email.endsWith("@example.com")),
     "Replace the example email with an approved address",
@@ -70,7 +75,7 @@ function settings() {
       owners.every((owner) => !owner.legacyId),
       "Fresh ledgers cannot be linked to historical IDs",
     );
-  return { ...cfg, owners, initialData };
+  return { ...cfg, owners, initialData, signup };
 }
 function checkSource(mode, kind) {
   if (mode === "fresh") assert.equal(kind, "--fresh", "Fresh setup cannot use historical records");
@@ -88,7 +93,12 @@ function target(cfg, deploy = false) {
     );
     assert(/^[a-z0-9-]+\.cloudflareaccess\.com$/.test(cfg.team), "Check the Access team domain");
     assert(/^[a-f0-9]{64}$/i.test(cfg.audience), "Check the Access application audience tag");
-    base.vars = { APP_ORIGIN: "https://" + cfg.hostname, ACCESS_TEAM: cfg.team, ACCESS_AUD: cfg.audience };
+    base.vars = {
+      APP_ORIGIN: "https://" + cfg.hostname,
+      ACCESS_TEAM: cfg.team,
+      ACCESS_AUD: cfg.audience,
+      SIGNUP_MODE: cfg.signup,
+    };
     base.routes = [{ pattern: cfg.hostname, custom_domain: true }];
   }
   write(live, base);
@@ -245,6 +255,9 @@ async function main() {
         "--access-ready",
         "Protect the hostname with Access before deploying. Then use --access-ready",
       );
+      // New public accounts are created in D1 after verification. Never require
+      // their email addresses in deployment configuration or fetch them here.
+      const publicSignup = cfg.signup === "email-otp";
       const users = JSON.parse(
         wrangler(
           [
@@ -256,16 +269,21 @@ async function main() {
             "--remote",
             "--json",
             "--command",
-            "SELECT email FROM users",
+            publicSignup
+              ? "SELECT COUNT(*) n FROM users WHERE accessSubject IS NULL"
+              : "SELECT email FROM users",
           ],
           true,
         ),
       )[0].results;
-      assert.deepEqual(
-        users.map((u) => u.email.toLowerCase()).sort(),
-        cfg.owners.map((u) => u.email.toLowerCase()).sort(),
-        "Review D1 owners before deploying",
-      );
+      if (publicSignup) {
+        assert.equal(users[0].n, 0, "Refusing to enable public signup over pre-provisioned accounts");
+      } else
+        assert.deepEqual(
+          users.map((u) => u.email.toLowerCase()).sort(),
+          cfg.owners.map((u) => u.email.toLowerCase()).sort(),
+          "Review D1 owners before deploying",
+        );
       wrangler(["deploy", "--config", live]);
       break;
     }

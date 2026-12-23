@@ -80,10 +80,12 @@ test("fresh configuration skips source databases and refuses historical packages
   cpSync("migrations", join(cwd, "migrations"), { recursive: true });
   mkdirSync(join(cwd, "edge"));
   cpSync("edge/seed.sql", join(cwd, "edge", "seed.sql"));
-  const owners = [{ email: "approved@test.invalid" }];
   const cfg = JSON.parse(readFileSync("cloud/config.example.json", "utf8"));
   assert.equal(cfg.initialData, "fresh");
-  writeFileSync(join(dir, "config.json"), JSON.stringify({ ...cfg, owners }));
+  assert.equal(cfg.signup, "email-otp");
+  assert.deepEqual(cfg.owners, []);
+  const configPath = join(dir, "config.json");
+  writeFileSync(configPath, JSON.stringify(cfg));
   const keyFile = join(dir, "fixture.key");
   const run = (...args) =>
     spawnSync(process.execPath, [resolve("cloud/ops.mjs"), ...args], {
@@ -102,10 +104,16 @@ test("fresh configuration skips source databases and refuses historical packages
   const path = join(dir, "migration.enc");
   const plan = JSON.parse(open(readFileSync(path), key));
   assert.equal(plan.source, "--fresh");
-  assert.deepEqual(plan.counts, { users: 1, payments: 0 });
+  assert.deepEqual(plan.counts, { users: 0, payments: 0 });
+  assert.equal(plan.sql, "");
+  assert.deepEqual(plan.report, []);
   assert.equal(run("report").status, 0);
   for (const source of [undefined, "--postgres", "--pglite-copy"]) {
     writeFileSync(path, seal(JSON.stringify({ ...plan, source }), key));
     assert.match(run("report").stderr, /Fresh setup cannot use historical records/);
   }
+  writeFileSync(configPath, JSON.stringify({ ...cfg, owners: [{ email: "someone@test.invalid" }] }));
+  assert.match(run("prepare").stderr, /Leave owners empty/);
+  writeFileSync(configPath, JSON.stringify({ ...cfg, initialData: "migration" }));
+  assert.match(run("prepare", "--postgres").stderr, /requires a fresh database/);
 });

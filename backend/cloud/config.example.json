@@ -1,8 +1,9 @@
 {
   "hostname": "expenses.shreyasbuilds.dev",
   "initialData": "fresh",
+  "signup": "email-otp",
   "team": "your-team.cloudflareaccess.com",
   "audience": "replace-with-application-audience-tag",
   "databaseId": "",
-  "owners": [{ "email": "owner@example.com" }]
+  "owners": []
 }

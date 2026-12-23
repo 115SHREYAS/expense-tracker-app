@@ -164,7 +164,7 @@ export function convert(source, owners) {
         return record;
       });
     }
-    assert(owners.length > 0, "Choose the approved ledger owners");
+    assert(owners.length > 0 || Object.keys(source).length === 0, "Historical ledgers require owner mappings");
     for (const u of data.users) {
       const matches = owners.filter((o) => o.legacyId === u.id);
       assert(matches.length === 1, "Review every historical user ID in owners before conversion");
