@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import supertest from "supertest";
 import { database } from "./database";
 import { createApp } from "../app";
+import { fixtureUser } from "./fixture-user";
 test("preview is private, atomic, retryable and reconciles bank and Google Pay rows", async () => {
   const { db, close } = await database();
   try {
@@ -13,11 +14,11 @@ test("preview is private, atomic, retryable and reconciles bank and Google Pay r
       createApp({
         db,
         origin,
-        verify: async (x) => ({ email: x + "@test", subject: x }),
+        auth: fixtureUser,
         limit: async () => true,
       }),
     );
-    const auth = { origin, "Cf-Access-Jwt-Assertion": "a" };
+    const auth = { origin, "X-Test-User": "a" };
     const post = (url: string, body: object = {}) =>
       api
         .post("/api/imports" + url)
@@ -37,7 +38,7 @@ test("preview is private, atomic, retryable and reconciles bank and Google Pay r
     await send(first, 1, { ...row, reference: "two" }).expect(200);
     await api
       .post("/api/imports/" + first + "/commit")
-      .set({ ...auth, "Cf-Access-Jwt-Assertion": "b" })
+      .set({ ...auth, "X-Test-User": "b" })
       .send({})
       .expect(404);
     await commit(first).expect(200);

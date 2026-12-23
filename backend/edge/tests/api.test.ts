@@ -4,6 +4,7 @@ import supertest from "supertest";
 import { scenarios } from "../../tests/scenarios";
 import { database } from "./database";
 import { createApp } from "../app";
+import { fixtureUser } from "./fixture-user";
 
 let local: Awaited<ReturnType<typeof database>>;
 const origin = "https://expenses.example.com";
@@ -13,11 +14,11 @@ const api = supertest(
       return local.db;
     },
     origin,
-    verify: async (s) => ({ email: s + "@test", subject: s }),
+    auth: fixtureUser,
     limit: async () => true,
   }),
 );
-const auth = (id = "me") => ({ "Cf-Access-Jwt-Assertion": id, origin });
+const auth = (id = "me") => ({ "X-Test-User": id, origin });
 
 before(async () => {
   local = await database();
@@ -41,11 +42,9 @@ after(async () => {
   await local?.close();
 });
 scenarios(api, auth);
-test("private deployments reject unknown identities and password signup", async () => {
+test("ledger routes require a user and reject cross-origin edits", async () => {
   await api.get("/api/auth/me").expect(401);
   await api.get("/api/auth/me").set(auth("nobody")).expect(403);
-  await api.post("/api/auth/session").set(auth("nobody")).send({}).expect(403);
-  await api.post("/api/auth/session").set(auth()).send({}).expect(200);
   await api.post("/api/transactions").set(auth()).set("Origin", "https://bad.example").send({}).expect(403);
   await api.post("/api/auth/register").set(auth()).send({}).expect(404);
   await api

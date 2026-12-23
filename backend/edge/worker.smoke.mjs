@@ -1,14 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Miniflare, Response } from "miniflare";
-import { generateKeyPair, exportJWK, SignJWT } from "jose";
+import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 
-test("Wrangler bundle runs Express with validated Access identities and local D1", async () => {
-  const { publicKey, privateKey } = await generateKeyPair("RS256");
-  const key = { ...(await exportJWK(publicKey)), kid: "test", alg: "RS256" };
-  const team = "ledger-test.cloudflareaccess.com",
-    origin = "https://expenses.example.com";
+test("packaged Worker verifies Resend codes, separates ledgers and revokes cookie sessions", async () => {
+  const origin = "https://expenses.example.com",
+    from = "login@auth.example.com";
+  const inbox = new Map();
   const config = JSON.parse(readFileSync("wrangler.json", "utf8"));
   const mf = new Miniflare({
     modules: true,
@@ -16,11 +15,26 @@ test("Wrangler bundle runs Express with validated Access identities and local D1
     compatibilityDate: config.compatibility_date,
     compatibilityFlags: config.compatibility_flags,
     d1Databases: ["DB"],
-    bindings: { ACCESS_TEAM: team, ACCESS_AUD: "ledger", APP_ORIGIN: origin, SIGNUP_MODE: "email-otp" },
-    ratelimits: { API_LIMIT: { namespace_id: "7101", simple: { limit: 240, period: 60 } } },
+    bindings: {
+      APP_ORIGIN: origin,
+      SIGNUP_MODE: "email-otp",
+      EMAIL_FROM: from,
+      RESEND_API_KEY: "mock-api-key",
+      OTP_SECRET: randomBytes(32).toString("hex"),
+    },
+    ratelimits: Object.fromEntries(config.ratelimits.map(({ name, ...limit }) => [name, limit])),
     outboundService: async (req) => {
-      assert.equal(req.url, "https://" + team + "/cdn-cgi/access/certs");
-      return Response.json({ keys: [key] });
+      assert.equal(req.url, "https://api.resend.com/emails");
+      assert.equal(req.method, "POST");
+      assert.equal(req.headers.get("Authorization"), "Bearer mock-api-key");
+      const payload = await req.json();
+      assert.equal(payload.from, "Expense Tracker <" + from + ">");
+      const id = req.headers.get("idempotency-key").slice("login-".length);
+      const code = payload.text.match(/\b\d{6}\b/)[0];
+      assert.equal(payload.to.length, 1);
+      assert.ok(!payload.subject.includes(code));
+      inbox.set(id, { code, to: payload.to[0] });
+      return Response.json({ id: "mock" });
     },
   });
   try {
@@ -36,89 +50,84 @@ test("Wrangler bundle runs Express with validated Access identities and local D1
           .map((s) => db.prepare(s)),
       );
     }
-    const token = ({
-      aud = "ledger",
-      email = "test@example.com",
-      exp = "5m",
-      iss = "https://" + team,
-      sub = "subject",
-      claims = {},
-    } = {}) =>
-      new SignJWT({ email, type: "app", ...claims })
-        .setProtectedHeader({ alg: "RS256", kid: "test" })
-        .setIssuer(iss)
-        .setSubject(sub)
-        .setAudience(aud)
-        .setIssuedAt()
-        .setExpirationTime(exp)
-        .sign(privateKey);
-    const get = (value) =>
-      mf.dispatchFetch(origin + "/api/auth/me", { headers: value ? { "Cf-Access-Jwt-Assertion": value } : {} });
-    const start = (value, body = {}, from = origin) =>
-      mf.dispatchFetch(origin + "/api/auth/session", {
-        method: "POST",
-        headers: { "Cf-Access-Jwt-Assertion": value, origin: from, "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+    const api = (path, body, cookie = "", site = origin) =>
+      mf.dispatchFetch(origin + "/api/" + path, {
+        method: body ? "POST" : "GET",
+        headers: {
+          origin: site,
+          cookie,
+          "Content-Type": "application/json",
+          "Cf-Access-Jwt-Assertion": "ignored",
+        },
+        body: body ? JSON.stringify(body) : undefined,
       });
-    assert.equal((await get()).status, 401);
-    assert.equal((await get(await token({ aud: "elsewhere" }))).status, 401);
-    assert.equal((await get(await token({ exp: "-5m" }))).status, 401);
-    assert.equal((await get(await token({ iss: "https://wrong.invalid" }))).status, 401);
-    const first = await token();
-    assert.equal((await get(first)).status, 403);
-    assert.equal((await start("invalid")).status, 401);
-    assert.equal((await start(await token({ email: "bad-address" }))).status, 401);
-    assert.equal((await start(await token({ claims: { email_verified: false } }))).status, 401);
-    assert.equal((await start(first, { email: "other@example.com" })).status, 400);
-    assert.equal((await start(first, {}, "https://bad.invalid")).status, 403);
-    const count = async () => db.prepare("SELECT count(*) n FROM users").first("n");
+    const count = () => db.prepare("SELECT count(*) n FROM users").first("n");
+    assert.equal((await api("auth/me")).status, 401);
+    assert.equal((await api("ledger")).status, 401);
+    assert.equal((await api("auth/request", { email: "invalid" })).status, 400);
+    const first = "test@example.com";
+    assert.equal((await api("auth/request", { email: first }, "", "https://another.invalid")).status, 403);
+    assert.equal(inbox.size, 0);
+    async function request(email) {
+      const r = await api("auth/request", { email });
+      const text = await r.text();
+      assert.equal(r.status, 200, text);
+      const response = JSON.parse(text);
+      assert.deepEqual(Object.keys(response).sort(), ["challengeId", "expiresIn", "resendAfter"]);
+      const { challengeId } = response;
+      const message = inbox.get(challengeId);
+      assert.equal(message.to, email.toLowerCase());
+      return { email, challengeId, code: message.code };
+    }
+    async function signIn(challenge) {
+      const r = await api("auth/verify", challenge);
+      const text = await r.text();
+      assert.equal(r.status, 200, text);
+      const raw = r.headers.get("set-cookie");
+      assert.match(raw, /^__Host-expense_session=[0-9a-f]{64};/);
+      for (const field of ["HttpOnly", "Secure", "Path=/", "SameSite=Strict"]) assert.ok(raw.includes(field));
+      assert.ok(!raw.includes("Domain="));
+      assert.equal(r.headers.get("cache-control"), "private, no-store");
+      const result = JSON.parse(text);
+      assert.deepEqual(Object.keys(result), ["user"]);
+      return { user: result.user, cookie: raw.split(";")[0] };
+    }
+    const challenge = await request(first.toUpperCase());
     assert.equal(await count(), 0);
-    const logins = await Promise.all([start(first), start(first)]);
-    const sessions = await Promise.all(
-      logins.map(async (r) => {
-        assert.equal(r.status, 200);
-        return (await r.json()).user;
-      }),
+    assert.equal((await api("auth/request", { email: first })).status, 429);
+    assert.equal((await api("auth/verify", { ...challenge, email: "x@example.com" })).status, 401);
+    const { user, cookie } = await signIn(challenge);
+    assert.equal(user.email, first);
+    assert.equal((await api("auth/verify", challenge)).status, 401);
+    assert.equal((await api("auth/demo-mail", { challengeId: challenge.challengeId })).status, 401);
+    assert.equal((await (await api("auth/me", null, cookie)).json()).user.id, user.id);
+    const r = await api(
+      "transactions",
+      {
+        description: "Tea",
+        amount: 30,
+        date: "2026-01-10",
+        type: "DEBIT",
+        action: { kind: "EXPENSE", claims: [{ person: "Friend", amount: 15 }] },
+      },
+      cookie,
     );
-    assert.equal(sessions[0].id, sessions[1].id);
-    assert.equal(sessions[0].email, "test@example.com");
-    assert.equal(await count(), 1);
-    const repeated = await start(await token({ email: "TEST@example.com" }));
-    assert.equal((await repeated.json()).user.id, sessions[0].id);
-    assert.equal((await start(await token({ email: "changed@example.com" }))).status, 403);
-    assert.equal((await start(await token({ sub: "new-subject" }))).status, 403);
-    await db.prepare("INSERT INTO users(id,email) VALUES('legacy','legacy@example.com')").run();
-    assert.equal((await start(await token({ email: "legacy@example.com", sub: "legacy-sub" }))).status, 403);
-    const res = await get(await token());
-    assert.equal(res.status, 200);
-    assert.equal((await res.json()).user.id, sessions[0].id);
-    const headers = { "Cf-Access-Jwt-Assertion": await token(), origin, "Content-Type": "application/json" };
-    const post = (path, data) =>
-      mf.dispatchFetch(origin + "/api/" + path, { method: "POST", headers, body: JSON.stringify(data) });
-    const r = await post("transactions", {
-      description: "Tea",
-      amount: 30,
-      date: "2026-01-10",
-      type: "DEBIT",
-      action: { kind: "EXPENSE", claims: [{ person: "Friend", amount: 15 }] },
-    });
-    const saved = await r.text();
-    assert.equal(r.status, 201, saved);
-    assert.equal(JSON.parse(saved).personalAmount, 15);
-    const dashboard = await mf.dispatchFetch(origin + "/api/analytics/overview", { headers });
-    assert.equal((await dashboard.json()).summary.totalExpense, 15);
-    const second = await token({ email: "other+ledger@example.com", sub: "other" });
-    const another = await start(second);
-    assert.equal(another.status, 200);
-    assert.notEqual((await another.json()).user.id, sessions[0].id);
-    const otherHeaders = { "Cf-Access-Jwt-Assertion": second };
-    const empty = await mf.dispatchFetch(origin + "/api/analytics/overview", { headers: otherHeaders });
-    assert.equal((await empty.json()).summary.transactionCount, 0);
-    const otherLookup = await mf.dispatchFetch(origin + "/api/transactions?id=" + JSON.parse(saved).id, {
-      headers: otherHeaders,
-    });
-    assert.equal((await otherLookup.json()).total, 0);
-    assert.equal(await count(), 3);
+    assert.equal(r.status, 201);
+    const saved = await r.json();
+    assert.equal(saved.personalAmount, 15);
+    const second = await signIn(await request("other+ledger@example.com"));
+    assert.notEqual(user.id, second.user.id);
+    assert.equal((await (await api("transactions?id=" + saved.id, null, second.cookie)).json()).total, 0);
+    assert.equal((await api("auth/logout", {}, cookie, "https://another.invalid")).status, 403);
+    assert.equal((await api("auth/logout", {}, cookie)).status, 204);
+    assert.equal((await api("ledger", null, cookie)).status, 401);
+    await db.prepare("UPDATE email_codes SET issuedAt=issuedAt-61").run();
+    const returning = await signIn(await request(first));
+    assert.equal(returning.user.id, user.id);
+    assert.notEqual(returning.cookie, cookie);
+    const summary = await api("analytics/summary", null, returning.cookie);
+    assert.equal((await summary.json()).totalExpense, 15);
+    assert.equal(await count(), 2);
   } finally {
     await mf.dispose();
   }
