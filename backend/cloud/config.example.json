@@ -1,0 +1,7 @@
+{
+  "hostname": "expenses.example.com",
+  "team": "your-team.cloudflareaccess.com",
+  "audience": "replace-with-application-audience-tag",
+  "databaseId": "",
+  "owners": [{ "email": "owner@example.com" }]
+}

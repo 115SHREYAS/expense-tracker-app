@@ -1,0 +1,274 @@
+import {
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  mkdtempSync,
+  unlinkSync,
+  rmdirSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import assert from "node:assert/strict";
+import { z } from "zod";
+import { convert, snapshot } from "./migrate.mjs";
+import { open, seal, rehearse } from "./archive.mjs";
+
+const [action, arg] = process.argv.slice(2);
+const dir = ".private",
+  live = "wrangler.live.json",
+  file = join(dir, "config.json"),
+  archive = join(dir, "migration.enc");
+mkdirSync(dir, { recursive: true, mode: 0o700 });
+const read = (p) => JSON.parse(readFileSync(p, "utf8"));
+const write = (p, data) => writeFileSync(p, JSON.stringify(data, null, 2) + "\n", { mode: 0o600 });
+const keyPath = process.env.LEDGER_KEY_FILE || join(homedir(), ".expense-tracker", "backup.key");
+function key(create = false) {
+  if (!existsSync(keyPath) && create) {
+    mkdirSync(resolve(keyPath, ".."), { recursive: true, mode: 0o700 });
+    writeFileSync(keyPath, randomBytes(32), { flag: "wx", mode: 0o600 });
+    console.log("A new encryption key was created at " + keyPath + ". Store a separate secure copy.");
+  }
+  const bytes = readFileSync(keyPath);
+  assert.equal(bytes.length, 32, "Choose the original 32-byte backup key");
+  return bytes;
+}
+function wrangler(args, capture = false) {
+  return execFileSync(process.execPath, ["node_modules/wrangler/bin/wrangler.js", ...args], {
+    stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
+    encoding: "utf8",
+    windowsHide: true,
+    env: { ...process.env, WRANGLER_SEND_METRICS: "false", NO_COLOR: "1" },
+  });
+}
+function temporary(run) {
+  const folder = mkdtempSync(join(dir, "sql-")),
+    path = join(folder, "ledger.sql");
+  try {
+    return run(path);
+  } finally {
+    if (existsSync(path)) unlinkSync(path);
+    rmdirSync(folder);
+  }
+}
+function settings() {
+  const cfg = read(file);
+  const owners = z
+    .array(z.strictObject({ email: z.email(), legacyId: z.string().min(1).optional() }))
+    .min(1)
+    .parse(cfg.owners);
+  assert(
+    !owners.some((o) => o.email.endsWith("@example.com")),
+    "Replace the example email with an approved address",
+  );
+  assert.equal(new Set(owners.map((o) => o.email.toLowerCase())).size, owners.length, "Duplicate owner email");
+  return { ...cfg, owners };
+}
+function target(cfg, deploy = false) {
+  const base = read("wrangler.json");
+  const id = z.uuid().parse(cfg.databaseId);
+  assert(id !== base.d1_databases[0].database_id, "Set a real D1 database ID");
+  base.d1_databases[0].database_id = id;
+  if (deploy) {
+    assert(
+      /^(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,}$/.test(cfg.hostname) && !cfg.hostname.endsWith("example.com"),
+      "Set the application hostname",
+    );
+    assert(/^[a-z0-9-]+\.cloudflareaccess\.com$/.test(cfg.team), "Check the Access team domain");
+    assert(/^[a-f0-9]{64}$/i.test(cfg.audience), "Check the Access application audience tag");
+    base.vars = { APP_ORIGIN: "https://" + cfg.hostname, ACCESS_TEAM: cfg.team, ACCESS_AUD: cfg.audience };
+    base.routes = [{ pattern: cfg.hostname, custom_domain: true }];
+  }
+  write(live, base);
+}
+function remote(cmd, ...args) {
+  return wrangler(["d1", cmd, "DB", "--config", live, "--remote", ...args]);
+}
+async function source(kind) {
+  if (kind === "--fresh") return {};
+  if (kind === "--postgres") {
+    assert(process.env.LEDGER_SOURCE_URL, "Set LEDGER_SOURCE_URL privately for the source database");
+    const { Client } = await import("pg");
+    const pg = new Client({ connectionString: process.env.LEDGER_SOURCE_URL, connectionTimeoutMillis: 10000 });
+    await pg.connect();
+    try {
+      return await snapshot(pg);
+    } finally {
+      await pg.end();
+    }
+  }
+  if (kind === "--pglite-copy") {
+    const path = process.env.LEDGER_PGLITE_COPY;
+    assert(
+      path && existsSync(join(path, "PG_VERSION")),
+      "Set LEDGER_PGLITE_COPY to an offline copy of the data directory",
+    );
+    const { PGlite } = await import("@electric-sql/pglite");
+    const pg = new PGlite(path);
+    try {
+      return await snapshot(pg);
+    } finally {
+      await pg.close();
+    }
+  }
+  throw new Error("Specify --fresh, --postgres or --pglite-copy");
+}
+function backup(local = false) {
+  return temporary((path) => {
+    if (local) wrangler(["d1", "export", "DB", "--local", "--output", path]);
+    else remote("export", "--output", path);
+    const sql = readFileSync(path);
+    const dest = join(dir, (local ? "local-" : "d1-") + Date.now() + ".enc");
+    writeFileSync(dest, seal(sql, key(true)), { flag: "wx", mode: 0o600 });
+    const result = rehearse(open(readFileSync(dest), key()));
+    console.log("Encrypted backup restored in memory and checked", dest, result.counts);
+    return result;
+  });
+}
+function prepared(cfg) {
+  const plan = JSON.parse(open(readFileSync(archive), key()));
+  assert.deepEqual(plan.owners, cfg.owners, "Owners changed. Prepare a new conversion");
+  return plan;
+}
+async function main() {
+  switch (action) {
+    case "configure":
+      writeFileSync(file, readFileSync("cloud/config.example.json"), { flag: "wx", mode: 0o600 });
+      console.log("Edit " + file + " locally. Keep credentials out of this file.");
+      break;
+    case "owners": {
+      assert(["--postgres", "--pglite-copy"].includes(arg), "Choose a source database");
+      const data = await source(arg);
+      console.table(data.users.map(({ id, email }) => ({ legacyId: id, previousEmail: email })));
+      break;
+    }
+    case "prepare": {
+      const { owners } = settings();
+      const result = convert(await source(arg), owners);
+      if (existsSync(archive))
+        throw new Error("Move the previous migration.enc to a secure location before preparing another copy");
+      const data = JSON.stringify({ ...result, owners });
+      writeFileSync(archive, seal(data, key(true)), { flag: "wx", mode: 0o600 });
+      assert.equal(open(readFileSync(archive), key()), data);
+      console.log("Verified conversion and encrypted package", result.counts);
+      break;
+    }
+    case "report": {
+      const cfg = settings();
+      console.log(JSON.stringify(prepared(cfg).report, null, 2));
+      break;
+    }
+    case "provision": {
+      const cfg = settings();
+      if (!cfg.databaseId) {
+        const output = wrangler(
+          ["d1", "create", "expense-tracker-db", "--location", "apac", "--no-update-config"],
+          true,
+        );
+        const uuid = output.match(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i)?.[0];
+        if (!uuid)
+          throw new Error(
+            "Find expense-tracker-db in the dashboard and copy its ID to databaseId before continuing",
+          );
+        cfg.databaseId = uuid;
+        write(file, cfg);
+      }
+      target(cfg);
+      wrangler(["d1", "migrations", "apply", "DB", "--remote", "--config", live]);
+      break;
+    }
+    case "install": {
+      const cfg = settings(),
+        plan = prepared(cfg);
+      target(cfg);
+      const count = JSON.parse(
+        wrangler(
+          [
+            "d1",
+            "execute",
+            "DB",
+            "--config",
+            live,
+            "--remote",
+            "--json",
+            "--command",
+            "SELECT COUNT(*) n FROM users",
+          ],
+          true,
+        ),
+      )[0].results[0].n;
+      assert.equal(count, 0, "Refusing to load into a nonempty database");
+      temporary((path) => {
+        writeFileSync(path, plan.sql + "\n" + readFileSync("edge/seed.sql", "utf8"), { mode: 0o600 });
+        remote("execute", "--file", path, "--yes");
+      });
+      const result = backup();
+      assert.deepEqual(
+        JSON.parse(JSON.stringify(result.report)),
+        plan.report,
+        "D1 totals differ from the verified local copy",
+      );
+      console.log("D1 matched the conversion report for every ledger.");
+      break;
+    }
+    case "backup":
+      assert(!arg || arg === "--local", "Use --local for a development backup or omit it for D1");
+      if (arg !== "--local") target(settings());
+      backup(arg === "--local");
+      break;
+    case "restore-test": {
+      const restored = rehearse(open(readFileSync(arg), key()));
+      console.log("Verified database restore", restored.counts);
+      break;
+    }
+    case "deploy": {
+      const cfg = settings();
+      target(cfg, true);
+      assert.equal(
+        arg,
+        "--access-ready",
+        "Protect the hostname with Access before deploying. Then use --access-ready",
+      );
+      const users = JSON.parse(
+        wrangler(
+          [
+            "d1",
+            "execute",
+            "DB",
+            "--config",
+            live,
+            "--remote",
+            "--json",
+            "--command",
+            "SELECT email FROM users",
+          ],
+          true,
+        ),
+      )[0].results;
+      assert.deepEqual(
+        users.map((u) => u.email.toLowerCase()).sort(),
+        cfg.owners.map((u) => u.email.toLowerCase()).sort(),
+        "Review D1 owners before deploying",
+      );
+      wrangler(["deploy", "--config", live]);
+      break;
+    }
+    default:
+      throw new Error(
+        "Use configure, owners, prepare, report, provision, install, backup, restore-test or deploy",
+      );
+  }
+}
+main().catch((err) => {
+  // Database errors may contain private rows. Keep them out of shell logs.
+  console.error(
+    err instanceof assert.AssertionError
+      ? err.message
+      : err.code
+        ? "Operation stopped (" + err.code + "). Check the configuration and previous step."
+        : err.message,
+  );
+  process.exitCode = 1;
+});

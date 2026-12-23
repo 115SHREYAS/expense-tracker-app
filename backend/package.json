@@ -21,7 +21,10 @@
     "edge:bundle": "wrangler deploy --dry-run --outdir .wrangler/bundle",
     "edge:build": "npm --prefix ../frontend run build:cloudflare && npm run edge:check && npm run edge:bundle",
     "edge:init": "wrangler d1 migrations apply DB --local && wrangler d1 execute DB --local --file edge/seed.sql",
-    "edge:smoke": "npm run edge:bundle && node --test edge/worker.smoke.mjs"
+    "edge:smoke": "npm run edge:bundle && node --test edge/worker.smoke.mjs",
+    "cloud": "node cloud/ops.mjs",
+    "cloud:deploy": "npm run edge:build && node --test edge/worker.smoke.mjs && node cloud/ops.mjs deploy",
+    "cloud:test": "npm run edge:build && npm --prefix ../frontend run test:statements && node --test edge/worker.smoke.mjs cloud/migration.test.mjs && npm run edge:test"
   },
   "keywords": [],
   "author": "",
