@@ -7,10 +7,16 @@ import { database } from "./database";
 test("a pre-upgrade Worker cannot start an OTP session for an upgraded user", async (t) => {
   const { db, close } = await database();
   t.after(close);
-  await db.prepare("INSERT INTO users(id,email,emailVerifiedAt) VALUES('old','old@example.com',unixepoch())").run();
-  const session = db.prepare("INSERT INTO login_sessions(digest,userId,expiresAt) VALUES(?,'old',unixepoch()+60)");
+  await db
+    .prepare("INSERT INTO users(id,email,emailVerifiedAt) VALUES('old','old@example.com',unixepoch())")
+    .run();
+  const session = db.prepare(
+    "INSERT INTO login_sessions(digest,userId,expiresAt) VALUES(?,'old',unixepoch()+60)",
+  );
   await session.bind("previous").run();
-  await db.prepare("INSERT INTO user_credentials(userId,username,passwordHash) VALUES('old','owner','fixture')").run();
+  await db
+    .prepare("INSERT INTO user_credentials(userId,username,passwordHash) VALUES('old','owner','fixture')")
+    .run();
   await assert.rejects(session.bind("stale").run(), /stale_login/);
 });
 

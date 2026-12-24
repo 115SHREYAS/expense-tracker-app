@@ -28,7 +28,7 @@
     "cloud:release": "node cloud/ops.mjs release",
     "cloud:test": "npm run edge:build && npm --prefix ../frontend run test:statements && node --test edge/worker.smoke.mjs cloud/migration.test.mjs && npm run edge:test",
     "demo:init": "wrangler d1 migrations apply DEMO_DB --local --config wrangler.demo.json && wrangler d1 execute DEMO_DB --local --config wrangler.demo.json --file edge/seed.sql && wrangler d1 execute DEMO_DB --local --config wrangler.demo.json --file edge/demo.sql",
-    "demo:serve": "wrangler dev --config wrangler.demo.json --local --ip 127.0.0.1 --port 8787 --show-interactive-dev-session=false",
+    "demo:serve": "cross-env CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false wrangler dev --config wrangler.demo.json --local --ip 127.0.0.1 --port 8787 --show-interactive-dev-session=false",
     "cloud:demo": "npm --prefix ../frontend run build:cloudflare && npm run demo:init && npm run demo:serve"
   },
   "keywords": [],
@@ -39,6 +39,7 @@
     "@noble/hashes": "1.8.2",
     "@prisma/adapter-pg": "^7.3.0",
     "@prisma/client": "^7.3.0",
+    "@zxcvbn-ts/language-common": "4.2.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "crypto-js": "^4.2.0",

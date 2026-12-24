@@ -204,6 +204,8 @@ test("Workers Builds deploys only main to the bound database and reuses both Wor
     const args = process.argv.slice(2);
     const cfg = JSON.parse(fs.readFileSync("wrangler.live.json"));
     assert.equal(cfg.d1_databases[0].database_id, process.env.D1_DATABASE_ID);
+    assert.deepEqual(cfg.durable_objects.bindings,[{name:"PASSWORDS",class_name:"PasswordHasher"}]);
+    assert(cfg.migrations.some(m=>m.new_sqlite_classes.includes("PasswordHasher")));
     assert.deepEqual(cfg.secrets.required, ["RESEND_API_KEY","OTP_SECRET"]);
     assert.deepEqual(cfg.routes,[{pattern:"expenses.shreyasbuilds.dev",custom_domain:true}]);
     assert.equal(args[args.indexOf("--config")+1], "wrangler.live.json");

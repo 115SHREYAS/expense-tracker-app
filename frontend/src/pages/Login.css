@@ -97,3 +97,11 @@
   color: var(--muted);
 }
 .auth .demo-mail strong { letter-spacing: .15em; }
+.auth-fields { display: grid; min-width: 0; gap: inherit; }
+.auth .password-label { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.auth .password-label button { font-size: 13px; }
+.auth .password-wrap input { padding-right: 48px; }
+.auth .field small { color: var(--muted); font-size: 13px; font-weight: 450; }
+.auth .setup-link { margin-top: 10px; }
+.auth-content h1:focus { outline: none; }
+.auth .auth-switch .text-button { white-space: normal; }

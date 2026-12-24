@@ -1,6 +1,6 @@
 # Cloudflare setup for the expense tracker
 
-One Cloudflare Worker serves React and the Express API at `expenses.shreyasbuilds.dev`. D1 starts with zero users and zero financial records. The installer adds shared categories and merchant rules. Resend delivers sign-in codes from `login@auth.shreyasbuilds.dev`. The target for 2–3 users is ₹0 per month within the free quotas, plus the existing domain renewal at Name.com. Skip Cloudflare Zero Trust and Access enrollment.
+One Cloudflare Worker serves React and the Express API at `expenses.shreyasbuilds.dev`. A fresh installation adds shared categories and merchant rules. Resend delivers verification codes and password reset confirmations from `login@auth.shreyasbuilds.dev`. The target for 2–3 users is ₹0 per month within the free quotas, plus the existing domain renewal at Name.com. Skip Cloudflare Zero Trust and Access enrollment.
 
 ## Deploy changes from GitHub
 
@@ -35,7 +35,12 @@ If a build passes its tests and fails at `assets-upload-session`, check [Worker 
 
 Keep the Resend key and OTP secret on the Worker. Wrangler inherits both during releases. Keep `.private`, `wrangler.live.json` and backups local.
 
-To roll back a bad release, first check database compatibility, then restore a working Worker version under **Deployments** and revert the offending commit on `main`. Rolling back a Worker leaves D1 changes in place. Review migrations separately before pushing, take a backup before a schema change and keep recovery keys outside the repository.
+### Upgrade an existing email-code deployment
+
+1. Test the upgrade with synthetic accounts on an isolated Workers Free deployment using a separate D1 database and controlled inboxes. Verify setup, normal login, reset and logout. Check CPU errors, Durable Object latency, Resend delivery and isolation between accounts. Stop if full-cost hashing fails. The local emulator cannot certify production CPU limits.
+2. Release the additive D1 migration and the SQLite-backed `PasswordHasher` binding first, with the original sign-in still active. Verify that Workers Builds succeeded and that existing sessions and ledgers still work. Keep the existing database, domain, `OTP_SECRET` and `RESEND_API_KEY`. No password key or external authentication provider is required.
+3. Release the password API and React screens together. Keep `signup: "email-otp"` in the public configuration. This setting enables email-verified registration. Old login codes expire at cutover. Ask users with an older tab open to refresh and choose **Set up your password**. Verify one existing account before onboarding others.
+4. Record the working password-capable version. [Cloudflare restricts rollbacks across Durable Object class changes](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/). After the first account upgrades, use a compatible password-capable version or ship a fix forward. The earlier OTP-only build cannot sign upgraded users in. Keep the D1 tables and binding in place. Never delete credentials to recover access.
 
 ## Set up email delivery
 
@@ -46,7 +51,12 @@ To roll back a bad release, first check database compatibility, then restore a w
 
 ### How sign-in works
 
-Anyone can enter an email address. The Worker creates a ledger only after verifying the six-digit code. Later sign-ins reopen that user's ledger. A code expires after 10 minutes, five wrong guesses, successful use or delivery of a replacement. D1 stores keyed hashes for pending addresses, network identifiers and codes. Each browser session lasts 24 hours and uses an HTTP-only, Secure, SameSite=Strict cookie. Signing out revokes that session in D1.
+- **Create account** verifies a new email, then saves a username and password. The account is created only at the last step. Usernames accept 3–24 ASCII letters, digits or underscores and are unique regardless of case. If a name is taken, try another during the same verification window.
+- **Set up your password** is for existing users. Use the original email to verify ownership. Setup adds credentials to the same D1 user ID, replaces earlier sessions and opens the original ledger. Existing sessions can start this process from the banner.
+- **Sign in** accepts your email or username plus password. A private [SQLite-backed Durable Object](https://developers.cloudflare.com/durable-objects/platform/pricing/) handles Argon2id hashing and comparison. D1 stores the encoded hash, cost parameters and a unique salt. Passwords accept 15–128 Unicode characters, including spaces. Common passwords are checked locally against the zxcvbn password dictionary.
+- **Forgot password?** uses the registered email. After verification the app offers setup for accounts without credentials or reset for accounts with credentials. Reset keeps the username, revokes all sessions, sends a confirmation and requires a fresh sign-in.
+
+Verification requests return the same message regardless of account eligibility. Signup, setup and reset codes have separate purposes. A code expires after 10 minutes, five wrong guesses, successful use or delivery of a replacement. Verification gives a separate single-use cookie for 10 minutes. It cannot open the ledger. D1 stores keyed hashes for pending addresses, network identifiers and codes. Each login session lasts 24 hours and uses an HttpOnly, Secure, SameSite=Strict cookie. Signing out revokes that session in D1.
 
 The app sends Resend the recipient, code and email content. Financial records stay out of emails. The production Worker has no test inbox. Public signup is for a fresh database. Deployment refuses pre-existing unverified users and accounts bound to older Access identities.
 
@@ -63,7 +73,7 @@ npm run cloud:test
 npm run cloud:demo
 ```
 
-Open [the local demo](http://127.0.0.1:8787) and enter `demo@local.invalid`. Use the test code that appears on the page. Try another synthetic address for an empty ledger. The [local Worker](../backend/edge/local.ts) accepts only this loopback origin and keeps its one-use inbox in memory. The demo database stays in local Wrangler state. Use synthetic data here. Stop it with Ctrl+C. The regular Node and Vite servers can run alongside it with their existing password login.
+Open [the local demo](http://127.0.0.1:8787) and select **Set up your password** for `demo@local.invalid`. Use the test code that appears on the page. Try **Create account** with another synthetic address for an empty ledger. Use disposable credentials. The [local Worker](../backend/edge/local.ts) accepts only this loopback origin and keeps its one-use inbox in memory. The demo database stays in local Wrangler state. Stop it with Ctrl+C. The regular Node and Vite servers can run alongside it with their existing password login.
 
 The Cloudflare suite builds the app, tests spreadsheet imports, runs the packaged Worker against a simulated Resend API and exercises the ledger and login against local D1. It checks deployment configuration, conversion from two historical schemas and encrypted recovery. Use `npm test` in the backend for PostgreSQL scenarios.
 
@@ -149,7 +159,8 @@ After an actual database recovery, keep the app offline while you verify the res
 
 ## Free-tier operating limits
 
-- [Resend Free](https://resend.com/features/email-api) allows up to 100 emails a day and 3,000 a month. The app permits 90 send attempts in a rolling 24 hours, five per email and twelve per IP per hour, with at least one minute between requests to the same email. Delivery failures count. Sign-in endpoints also have a per-location limit of 20 requests per minute per IP. Public signup means strangers can exhaust the shared quota. Monitor Resend usage, especially if other apps share this account.
+- [Resend Free](https://resend.com/docs/knowledge-base/account-quotas-and-limits) allows up to 100 emails a day and 3,000 a month. In a rolling 24 hours the app limits signup to 60 sends, stops sending codes at 80 total attempts and permits reset confirmations up to 90 total. Failed deliveries count. Codes are limited to five per email and twelve per IP per hour, at least one minute apart per email. Monitor Resend usage, especially if other apps share the account.
+- Authentication endpoints have a per-location limit of 20 requests per minute per IP. Failed password attempts share one 15-minute window across email and username, allowing five per account and IP pair and twenty per account overall. Recovery remains available while password attempts are throttled.
 - [Workers Free](https://developers.cloudflare.com/workers/platform/limits/) allows 100,000 requests per day with 10 ms of CPU per HTTP request. This app has a [per-location rate limit](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) of 240 authenticated API requests per minute per user. Measure actual CPU use on the live deployment.
 - [D1 Free](https://developers.cloudflare.com/d1/platform/pricing/) allows 5 million rows read and 100,000 rows written per day. Index updates count. Each free database is limited to 500 MB. Quota exhaustion can interrupt service.
 - Files and workbook passwords stay on the device in Cloudflare mode. Preview sends up to 50 normalized payments per request, with a limit of 5,000 rows and 10 MB per statement. Only a confirmed batch enters the ledger. Previews expire after an hour and the next preview removes expired staging data. If the ledger changes, make a new preview. Repeating a confirmed batch is safe. Google Pay and card data use the CSV template. Shared bills can reference external records, with no automatic Splitwise or Google Pay account connection.

@@ -6,7 +6,7 @@ A web-based tracker for personal spending, bank and card activity, shared bills,
 
 [Workers Builds](docs/cloudflare-setup.md#deploy-changes-from-github) runs the Cloudflare test suite and deploys pushes to `main` to [expenses.shreyasbuilds.dev](https://expenses.shreyasbuilds.dev). Changes on other branches stay out of production.
 
-One Cloudflare Worker serves React and the existing Express API with D1 storage. Anyone can create a private ledger by entering a six-digit code sent through Resend. The Worker verifies codes and manages sessions. No Cloudflare Zero Trust subscription is needed. The [setup and recovery guide](docs/cloudflare-setup.md) covers the sender domain, free plan limits, deployment, backups and rollback.
+One Cloudflare Worker serves React and the Express API with D1 storage. Verify your email with a six-digit code, then choose a username and password to create a private ledger. Sign in with your email or username and password. If you used email codes before, select **Set up your password** with your existing email to keep the same ledger. **Forgot password?** sends a fresh recovery code. The [setup and recovery guide](docs/cloudflare-setup.md) covers the sender domain, free plan limits, deployment, backups and rollback.
 
 For a separate local demo, run these commands from the repository root with Node 24.
 
@@ -18,7 +18,7 @@ npm run prisma:generate
 npm run cloud:demo
 ```
 
-Visit [the local demo](http://127.0.0.1:8787) and enter `demo@local.invalid`. The local page displays the test code without sending email. Use synthetic data here. Run `npm run cloud:test` in the backend for the Cloudflare suite.
+Visit [the local demo](http://127.0.0.1:8787) and select **Set up your password** for `demo@local.invalid`, or **Create account** with a new synthetic email. The local page displays a test code without sending email. Use a disposable test password. Run `npm run cloud:test` in the backend for the Cloudflare suite.
 
 ## Project Structure
 

@@ -4,10 +4,15 @@ import { authRouter } from "./auth";
 import { httpServerHandler } from "cloudflare:node";
 import { env } from "cloudflare:workers";
 import { createApp } from "./app";
-export { PasswordHasher } from "./password-object";
+import { PasswordHasher, passwordService } from "./password-object";
+import { randomBytes } from "node:crypto";
+export { PasswordHasher };
 
 const origin = "http://127.0.0.1:8787";
-const db = (env as unknown as { DEMO_DB: D1Database }).DEMO_DB;
+const { DEMO_DB: db, PASSWORDS } = env as unknown as {
+  DEMO_DB: D1Database;
+  PASSWORDS: DurableObjectNamespace<PasswordHasher>;
+};
 if (!db) throw new Error("Use the dedicated local D1 configuration");
 // One-shot test inbox available only to a client holding the local challenge.
 const mail = new Map<string, { code: string; expires: number }>();
@@ -22,19 +27,26 @@ auth.post("/auth/demo-mail", (req, res) => {
   }
   res.json({ code: message.code });
 });
-auth.use(
-  authRouter({
+// workerd only permits randomness during a request. Keep this local key
+// in the same isolate as the one-shot test inbox.
+let routes: Router | undefined;
+auth.use((req, res, next) => {
+  routes ??= authRouter({
     db,
     localDemo: true,
     publicSignup: true,
-    secret: "loopback-only-email-code-fixture-unusable-on-live",
+    secret: randomBytes(32).toString("hex"),
+    passwords: passwordService(PASSWORDS),
     limit: async () => true,
-    deliver: async (_email, code, id) => {
+    deliver: async (_email, message, id) => {
+      if (message.kind === "notice") return;
+      const { code } = message;
       for (const [key, message] of mail) if (message.expires < Date.now()) mail.delete(key);
       mail.set(id, { code, expires: Date.now() + 60_000 });
     },
-  }),
-);
+  });
+  return routes(req, res, next);
+});
 const app = createApp({ db, origin, auth, limit: async () => true });
 app.listen(3001);
 const server = httpServerHandler({ port: 3001 });

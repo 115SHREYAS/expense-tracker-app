@@ -3,14 +3,15 @@ import { createContext, useContext } from "react";
 export interface User {
   id: string;
   email: string;
+  username?: string | null;
 }
 
 interface AuthContextType {
   user: User | null;
   token: string | null;
-  login: (email: string, password: string) => Promise<void>;
+  login: (identifier: string, password: string) => Promise<void>;
   register: (email: string, password: string) => Promise<void>;
-  verifyCode: (email: string, challengeId: string, code: string) => Promise<void>;
+  updateSession: (user: User | null) => void;
   logout: () => Promise<void>;
   loading: boolean;
 }

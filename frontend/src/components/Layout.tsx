@@ -43,6 +43,7 @@ function Account() {
       {open && (
         <div className="account-menu">
           <p className="break-all">{user?.email}</p>
+          {user?.username && <p>@{user.username}</p>}
           <div className="appearance-row">Theme <ThemeSwitch /></div>
           {signOutFailed && <p role="alert">Sign-out failed. Check your connection and try again.</p>}
           <button className="sign-out" onClick={() => {setSignOutFailed(false); void logout().catch(() => setSignOutFailed(true));}}><LogOut size={16} />Sign out</button>
@@ -53,6 +54,7 @@ function Account() {
 }
 
 export default function Layout() {
+  const { user } = useAuth();
   const { pathname } = useLocation();
   const [hidden,setHidden]=useState(false);
   const active=pathname==="/goals"||pathname==="/schedules"?"/budgets":pathname==="/upload"?"/transactions":pathname;
@@ -74,7 +76,15 @@ export default function Layout() {
           <div className="actions justify-self-end"><button className="icon-button" aria-label={hidden?"Show amounts":"Hide amounts"} onClick={()=>setHidden(!hidden)}>{hidden?<EyeOff size={17}/>:<Eye size={17}/>}</button><Account /></div>
         </div>
       </header>
-      <main className={"wrap page"+(hidden?" private":"")}><Outlet /></main>
+      <main className={"wrap page"+(hidden?" private":"")}>
+        {user?.username === null && (
+          <div className="panel actions mb-5 p-4">
+            <span>Next time, sign in with your email or username and a password.</span>
+            <Link className="text-button" to="/setup-password">Set up your password</Link>
+          </div>
+        )}
+        <Outlet />
+      </main>
     </>
   );
 }

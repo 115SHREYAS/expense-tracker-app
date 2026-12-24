@@ -1,13 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Miniflare, Response } from "miniflare";
+import { setTimeout as delay } from "node:timers/promises";
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 
-test("packaged Worker verifies Resend codes, separates ledgers and revokes cookie sessions", async () => {
+test("packaged Worker uses private password RPC, scoped email codes, isolated ledgers and revocable cookies", async () => {
   const origin = "https://expenses.example.com",
     from = "login@auth.example.com";
   const inbox = new Map();
+  let notices = 0;
   const config = JSON.parse(readFileSync("wrangler.json", "utf8"));
   const mf = new Miniflare({
     modules: true,
@@ -30,11 +32,18 @@ test("packaged Worker verifies Resend codes, separates ledgers and revokes cooki
       assert.equal(req.headers.get("Authorization"), "Bearer mock-api-key");
       const payload = await req.json();
       assert.equal(payload.from, "Expense Tracker <" + from + ">");
-      const id = req.headers.get("idempotency-key").slice("login-".length);
-      const code = payload.text.match(/\b\d{6}\b/)[0];
+      const key = req.headers.get("idempotency-key");
+      const id = key.slice(key.indexOf("-") + 1);
       assert.equal(payload.to.length, 1);
-      assert.ok(!payload.subject.includes(code));
-      inbox.set(id, { code, to: payload.to[0] });
+      assert.ok(!/\b\d{6}\b/.test(payload.subject));
+      if (key.startsWith("notice-")) {
+        assert.match(payload.subject, /password was changed/);
+        assert.doesNotMatch(payload.text, /\b\d{6}\b/);
+        notices++;
+      } else {
+        const code = payload.text.match(/\b\d{6}\b/)[0];
+        inbox.set(id, { code, to: payload.to[0], subject: payload.subject });
+      }
       return Response.json({ id: "mock" });
     },
   });
@@ -65,41 +74,77 @@ test("packaged Worker verifies Resend codes, separates ledgers and revokes cooki
     const count = () => db.prepare("SELECT count(*) n FROM users").first("n");
     assert.equal((await api("auth/me")).status, 401);
     assert.equal((await api("ledger")).status, 401);
-    assert.equal((await api("auth/request", { email: "invalid" })).status, 400);
     const first = "test@example.com";
-    assert.equal((await api("auth/request", { email: first }, "", "https://another.invalid")).status, 403);
+    const password = randomBytes(18).toString("hex");
+    assert.equal((await api("auth/request", { email: first })).status, 401);
+    assert.equal((await api("auth/verify", {})).status, 401);
+    assert.equal((await api("auth/signup/request", { email: "invalid" })).status, 400);
+    assert.equal(
+      (await api("auth/signup/request", { email: first }, "", "https://another.invalid")).status,
+      403,
+    );
     assert.equal(inbox.size, 0);
-    async function request(email) {
-      const r = await api("auth/request", { email });
-      const text = await r.text();
-      assert.equal(r.status, 200, text);
-      const response = JSON.parse(text);
+    async function request(email, flow = "signup") {
+      const r = await api("auth/" + flow + "/request", { email });
+      assert.equal(r.status, 200);
+      const response = await r.json();
       assert.deepEqual(Object.keys(response).sort(), ["challengeId", "expiresIn", "resendAfter"]);
       const { challengeId } = response;
+      // Mail delivery runs in waitUntil, after the generic response.
+      for (let i = 0; i < 100; i++) {
+        if (
+          await db
+            .prepare("SELECT delivered FROM email_codes WHERE id=?")
+            .bind(challengeId)
+            .first("delivered")
+        )
+          break;
+        await delay(40);
+      }
       const message = inbox.get(challengeId);
+      assert.ok(message, "expected simulated delivery");
       assert.equal(message.to, email.toLowerCase());
+      assert.match(message.subject, flow === "signup" ? /Verify/ : /Reset/);
       return { email, challengeId, code: message.code };
     }
-    async function signIn(challenge) {
-      const r = await api("auth/verify", challenge);
-      const text = await r.text();
-      assert.equal(r.status, 200, text);
-      const raw = r.headers.get("set-cookie");
-      assert.match(raw, /^__Host-expense_session=[0-9a-f]{64};/);
+    function cookieFor(r, name) {
+      const raw = r.headers.getSetCookie().find((c) => c.startsWith("__Host-expense_" + name + "="));
+      assert.ok(raw);
+      assert.match(raw, /=[0-9a-f]{64};/);
       for (const field of ["HttpOnly", "Secure", "Path=/", "SameSite=Strict"]) assert.ok(raw.includes(field));
       assert.ok(!raw.includes("Domain="));
       assert.equal(r.headers.get("cache-control"), "private, no-store");
-      const result = JSON.parse(text);
+      return raw.split(";")[0];
+    }
+    async function verify(challenge, flow = "signup") {
+      const r = await api("auth/" + flow + "/verify", challenge);
+      assert.equal(r.status, 200);
+      assert.deepEqual(await r.json(), { purpose: flow === "signup" ? "signup" : "reset" });
+      assert.equal(r.headers.getSetCookie().length, 1);
+      const grant = cookieFor(r, "verification");
+      assert.equal((await api("ledger", null, grant)).status, 401);
+      return grant;
+    }
+    async function signedIn(r) {
+      const result = await r.json();
+      assert.equal(r.status, 200, JSON.stringify(result));
       assert.deepEqual(Object.keys(result), ["user"]);
-      return { user: result.user, cookie: raw.split(";")[0] };
+      assert.deepEqual(Object.keys(result.user).sort(), ["createdAt", "email", "id", "username"]);
+      return { user: result.user, cookie: cookieFor(r, "session") };
+    }
+    async function signup(challenge, username) {
+      const grant = await verify(challenge);
+      const { email, challengeId } = challenge;
+      const data = { email, challengeId, username, password };
+      assert.equal((await api("auth/signup/complete", data)).status, 401);
+      return signedIn(await api("auth/signup/complete", data, grant));
     }
     const challenge = await request(first.toUpperCase());
     assert.equal(await count(), 0);
-    assert.equal((await api("auth/request", { email: first })).status, 429);
-    assert.equal((await api("auth/verify", { ...challenge, email: "x@example.com" })).status, 401);
-    const { user, cookie } = await signIn(challenge);
+    assert.equal((await api("auth/signup/verify", { ...challenge, email: "x@example.com" })).status, 401);
+    const { user, cookie } = await signup(challenge, "first_user");
     assert.equal(user.email, first);
-    assert.equal((await api("auth/verify", challenge)).status, 401);
+    assert.equal((await api("auth/signup/verify", challenge)).status, 401);
     assert.equal((await api("auth/demo-mail", { challengeId: challenge.challengeId })).status, 401);
     assert.equal((await (await api("auth/me", null, cookie)).json()).user.id, user.id);
     const r = await api(
@@ -116,19 +161,41 @@ test("packaged Worker verifies Resend codes, separates ledgers and revokes cooki
     assert.equal(r.status, 201);
     const saved = await r.json();
     assert.equal(saved.personalAmount, 15);
-    const second = await signIn(await request("other+ledger@example.com"));
+    const second = await signup(await request("other+ledger@example.com"), "second_user");
     assert.notEqual(user.id, second.user.id);
     assert.equal((await (await api("transactions?id=" + saved.id, null, second.cookie)).json()).total, 0);
     assert.equal((await api("auth/logout", {}, cookie, "https://another.invalid")).status, 403);
     assert.equal((await api("auth/logout", {}, cookie)).status, 204);
     assert.equal((await api("ledger", null, cookie)).status, 401);
-    await db.prepare("UPDATE email_codes SET issuedAt=issuedAt-61").run();
-    const returning = await signIn(await request(first));
+    const returning = await signedIn(await api("auth/login", { identifier: "FIRST_user", password }));
     assert.equal(returning.user.id, user.id);
     assert.notEqual(returning.cookie, cookie);
     const summary = await api("analytics/summary", null, returning.cookie);
     assert.equal((await summary.json()).totalExpense, 15);
+    assert.equal(inbox.size, 2);
+    await db.prepare("UPDATE email_codes SET issuedAt=issuedAt-61").run();
+    const recovery = await request(first, "recovery");
+    const grant = await verify(recovery, "recovery");
+    const changed = randomBytes(18).toString("hex");
+    const body = { email: first, challengeId: recovery.challengeId, password: changed };
+    const response = await api("auth/reset/complete", body, grant);
+    assert.equal(response.status, 204);
+    assert.equal((await api("auth/me", null, returning.cookie)).status, 401);
+    assert.equal((await api("auth/me", null, second.cookie)).status, 200);
+    const incorrect = await api("auth/login", { identifier: first, password });
+    const unknown = await api("auth/login", { identifier: "missing@example.com", password });
+    assert.equal(incorrect.status, 401);
+    assert.equal(unknown.status, 401);
+    assert.deepEqual(await incorrect.json(), await unknown.json());
+    const reset = await signedIn(await api("auth/login", { identifier: first, password: changed }));
+    assert.equal(reset.user.id, user.id);
+    assert.equal(inbox.size, 3);
+    for (let i = 0; i < 100 && !notices; i++) await delay(40);
+    assert.equal(notices, 1);
     assert.equal(await count(), 2);
+    const ignored = await api("auth/recovery/request", { email: "unknown@example.com" });
+    assert.equal(ignored.status, 200);
+    assert.deepEqual(Object.keys(await ignored.json()).sort(), ["challengeId", "expiresIn", "resendAfter"]);
   } finally {
     await mf.dispose();
   }

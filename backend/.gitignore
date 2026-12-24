@@ -3,9 +3,10 @@ dist
 
 # Environment files — only .env.example is tracked
 .env
-.env.des
-.env.dev
-.env.prod
+.env.*
+!.env.example
+*.key
+*.pem
 
 /src/generated/prisma
 

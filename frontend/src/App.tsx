@@ -26,12 +26,20 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
   return user ? <Navigate to="/" replace /> : <>{children}</>;
 }
 
+function SetupPassword() {
+  const { user, loading } = useAuth();
+  if (loading) return <Pending />;
+  if (!user) return <Navigate to="/login" replace />;
+  return user.username === null ? <EmailLogin /> : <Navigate to="/" replace />;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<PublicRoute>{cloudflare ? <EmailLogin /> : <Login />}</PublicRoute>} />
+          {cloudflare && <Route path="/setup-password" element={<SetupPassword />} />}
           <Route
             element={
               <PrivateRoute>

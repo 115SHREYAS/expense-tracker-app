@@ -1,12 +1,14 @@
 import { httpServerHandler } from "cloudflare:node";
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import { createApp } from "./app";
 import { authRouter } from "./auth";
 import { resend } from "./resend";
-export { PasswordHasher } from "./password-object";
+import { PasswordHasher, passwordService } from "./password-object";
+export { PasswordHasher };
 
 interface Bindings {
   DB: D1Database;
+  PASSWORDS: DurableObjectNamespace<PasswordHasher>;
   API_LIMIT: RateLimit;
   AUTH_LIMIT: RateLimit;
   RESEND_API_KEY: string;
@@ -22,6 +24,8 @@ const app = createApp({
   auth: authRouter({
     db: config.DB,
     secret: config.OTP_SECRET,
+    defer: waitUntil,
+    passwords: passwordService(config.PASSWORDS),
     publicSignup: config.SIGNUP_MODE === "email-otp",
     deliver: resend(config.RESEND_API_KEY, config.EMAIL_FROM),
     limit: async (key) => (await config.AUTH_LIMIT.limit({ key })).success,

@@ -36,16 +36,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [token, user]);
 
-  async function authenticate(path: string, email: string, password: string) {
-    if (cloudflare) throw new Error("Use an email code to sign in");
+  async function authenticateLocal(path: string, email: string, password: string) {
+    if (cloudflare) throw new Error("Verify your email to create an account.");
     const res = await api.post<{ token: string; user: User }>(path, { email, password });
     localStorage.setItem("token", res.data.token);
     setToken(res.data.token);
     setUser(res.data.user);
   }
 
-  const login = (email: string, password: string) => authenticate("/auth/login", email, password);
-  const register = (email: string, password: string) => authenticate("/auth/register", email, password);
+  async function login(identifier: string, password: string) {
+    if (!cloudflare) return authenticateLocal("/auth/login", identifier, password);
+    const { data } = await api.post<{ user: User }>("/auth/login", { identifier, password });
+    if (!data.user?.id) throw new Error("Could not sign in");
+    updateSession(data.user);
+  }
+  const register = (email: string, password: string) => authenticateLocal("/auth/register", email, password);
 
   const tabs = useRef<BroadcastChannel | null>(null);
   // The cookie is shared by same-origin tabs. Clear any previous user's view
@@ -60,11 +65,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       channel.close();
     };
   }, []);
-  async function verifyCode(email: string, challengeId: string, code: string) {
-    const { data } = await api.post<{ user: User }>("/auth/verify", { email, challengeId, code });
-    if (!data.user?.id) throw new Error("Could not verify code");
+  function updateSession(user: User | null) {
     setSessionError("");
-    setUser(data.user);
+    setUser(user);
     tabs.current?.postMessage("changed");
   }
   async function logout() {
@@ -90,7 +93,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       </main>
     );
   return (
-    <AuthContext.Provider value={{ user, token, login, register, verifyCode, logout, loading }}>
+    <AuthContext.Provider value={{ user, token, login, register, updateSession, logout, loading }}>
       {children}
     </AuthContext.Provider>
   );

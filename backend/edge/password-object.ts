@@ -15,6 +15,7 @@ export class PasswordHasher extends DurableObject {
 export function passwordService(binding: DurableObjectNamespace<PasswordHasher>) {
   return {
     hash: (password: string) => binding.getByName("passwords").hash(password),
-    matches: (password: string, hash: string | null) => binding.getByName("passwords").matches(password, hash),
+    matches: (password: string, hash: string | null) =>
+      binding.getByName("passwords").matches(password, hash),
   };
 }
