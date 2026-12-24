@@ -269,11 +269,22 @@ test("provider failures leave the prior code valid and shared quotas reserve rec
   assert.equal(inbox.size, 2);
 });
 
+test("signup, setup and reset accept 8–128 Unicode characters inclusive", () => {
+  const challengeId = crypto.randomUUID();
+  const sample = "🌱" + "abcdefghijklmnopqrstuvwxyz".repeat(5);
+  for (const length of [7, 8, 14, 15, 128, 129]) {
+    const data = { email, challengeId, password: Array.from(sample).slice(0, length).join("") };
+    const accepted = length >= 8 && length <= 128;
+    assert.equal(enrollment.safeParse({ ...data, username }).success, accepted);
+    assert.equal(reset.safeParse(data).success, accepted);
+  }
+});
+
 test("credential validation keeps spaces, normalizes Unicode and rejects weak passwords and ambiguous aliases", () => {
   const data = { email, username, password, challengeId: crypto.randomUUID() };
   for (const name of ["ab", "with spaces", "@example", "a".repeat(25)])
     assert.equal(enrollment.safeParse({ ...data, username: name }).success, false);
-  for (const value of ["a".repeat(14), "a".repeat(129), "password12345678", " ".repeat(16)])
+  for (const value of ["a".repeat(8), "password", "password12345678", " ".repeat(16)])
     assert.equal(enrollment.safeParse({ ...data, password: value }).success, false);
   assert.equal(enrollment.parse({ ...data, password: " " + password + " " }).password, " " + password + " ");
   assert.equal(credentials.parse({ identifier: " USER@Example.com ", password: "e\u0301" }).password, "é");

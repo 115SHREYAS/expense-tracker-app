@@ -22,8 +22,8 @@ const password = z
   .normalize()
   .refine((value) => {
     const length = Array.from(value).length;
-    return length >= 15 && length <= 128 && !/[\uD800-\uDFFF]/u.test(value);
-  }, "Use 15–128 characters for your password.");
+    return length >= 8 && length <= 128 && !/[\uD800-\uDFFF]/u.test(value);
+  }, "Use 8–128 characters for your password.");
 export const credentials = z.strictObject({
   identifier: z.string().trim().toLowerCase().min(1).max(254),
   password: z.string().max(512).normalize(),

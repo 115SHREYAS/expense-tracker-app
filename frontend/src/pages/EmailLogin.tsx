@@ -341,7 +341,7 @@ export default function EmailLogin() {
                 )}
                 <div className="field">
                   <PasswordField name="password" label="New password" />
-                  <small>Use 15–128 characters. Try a unique passphrase.</small>
+                  <small>Use 8–128 characters. Try a unique passphrase.</small>
                 </div>
                 <PasswordField name="confirmation" label="Confirm password" />
               </>
