@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { createApp } from "./app";
 import { authRouter } from "./auth";
 import { resend } from "./resend";
+export { PasswordHasher } from "./password-object";
 
 interface Bindings {
   DB: D1Database;

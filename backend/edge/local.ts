@@ -4,6 +4,7 @@ import { authRouter } from "./auth";
 import { httpServerHandler } from "cloudflare:node";
 import { env } from "cloudflare:workers";
 import { createApp } from "./app";
+export { PasswordHasher } from "./password-object";
 
 const origin = "http://127.0.0.1:8787";
 const db = (env as unknown as { DEMO_DB: D1Database }).DEMO_DB;

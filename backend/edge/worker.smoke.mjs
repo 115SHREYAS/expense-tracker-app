@@ -15,6 +15,7 @@ test("packaged Worker verifies Resend codes, separates ledgers and revokes cooki
     compatibilityDate: config.compatibility_date,
     compatibilityFlags: config.compatibility_flags,
     d1Databases: ["DB"],
+    durableObjects: { PASSWORDS: { className: "PasswordHasher", useSQLite: true } },
     bindings: {
       APP_ORIGIN: origin,
       SIGNUP_MODE: "email-otp",
@@ -45,7 +46,7 @@ test("packaged Worker verifies Resend codes, separates ledgers and revokes cooki
       const sql = readFileSync("migrations/" + file, "utf8").replace(/^--.*$/gm, "");
       await db.batch(
         sql
-          .split(/;\s*(?=CREATE |INSERT |$)/)
+          .split(/;\s*(?=CREATE |INSERT |ALTER |$)/)
           .filter((s) => s.trim())
           .map((s) => db.prepare(s)),
       );

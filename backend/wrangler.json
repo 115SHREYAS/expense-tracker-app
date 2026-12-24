@@ -9,6 +9,10 @@
   "workers_dev": false,
   "preview_urls": false,
   "minify": true,
+  "durable_objects": {
+    "bindings": [{ "name": "PASSWORDS", "class_name": "PasswordHasher" }]
+  },
+  "migrations": [{ "tag": "passwords-v1", "new_sqlite_classes": ["PasswordHasher"] }],
   "assets": {
     "directory": "../frontend/dist",
     "not_found_handling": "single-page-application",
