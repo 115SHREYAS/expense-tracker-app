@@ -13,6 +13,7 @@
     .numbers,
     .entry-total,
     .sample b,
+    .statement-opening:not(:focus),
     .account-sheet dd,
     .split-info,
     .next-strip b,

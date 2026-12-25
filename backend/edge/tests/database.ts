@@ -18,7 +18,7 @@ export async function database() {
       "edge/seed.sql",
     ]) {
       const sql = readFileSync(file, "utf8").replace(/^--.*$/gm, "");
-      const statements = sql.split(/;\s*(?=CREATE |INSERT |ALTER |$)/).filter((s) => s.trim());
+      const statements = sql.split(/;\s*(?=CREATE |INSERT |ALTER |DROP |$)/).filter((s) => s.trim());
       await db.batch(statements.map((s) => db.prepare(s)));
     }
     return { db, close: () => mf.dispose() };

@@ -4,6 +4,70 @@ import supertest from "supertest";
 import { database } from "./database";
 import { createApp } from "../app";
 import { fixtureUser } from "./fixture-user";
+import { today } from "../../src/services/domain";
+
+test("bank setup stages chunks before creating an account and commits once", async () => {
+  const { db, close } = await database();
+  try {
+    await db.prepare("INSERT INTO users(id,email) VALUES('me','a@test'),('other','b@test')").run();
+    const origin = "https://expenses.example.com";
+    const api = supertest(createApp({ db, origin, auth: fixtureUser, limit: async () => true }));
+    const auth = { origin, "X-Test-User": "me" };
+    const post = (url: string, body: object, owner = "me") =>
+      api
+        .post("/api/imports" + url)
+        .set({ origin, "X-Test-User": owner })
+        .send(body);
+    const ledger = async () => (await api.get("/api/ledger").set(auth).expect(200)).body.accounts;
+    const start = (source: string) => post("", { source, newAccount: true, total: 2 });
+    await start("UPI").expect(400);
+    const { batch } = (await start("SBI").expect(200)).body;
+    const date = today().slice(0, 7) + "-01";
+    const rows = [
+      { date, description: "Bus", reference: "A", amount: 18, type: "DEBIT", balance: 982.08 },
+      { date, description: "Bakery", reference: "B", amount: 25, type: "DEBIT", balance: 1000.08 },
+    ];
+    const account = { name: "Savings", opening: "1025.08", openedOn: date };
+    const url = "/" + batch + "/commit";
+    const send = (offset: number) => post("/" + batch + "/rows", { offset, rows: [rows[offset]] });
+    await send(0).expect(200);
+    await send(0).expect(200);
+    await post(url, account).expect(409);
+    assert.equal((await send(1).expect(200)).body.imported, 1);
+    await post(url, account, "other").expect(404);
+    await post(url, { ...account, opening: "0.005" }).expect(400);
+    assert.equal((await ledger()).length, 0);
+    await post(url, account).expect(200);
+    await post(url, account).expect(200);
+    const accounts = await ledger();
+    assert.equal(accounts.length, 1);
+    assert.equal(accounts[0].balance, 982.08);
+    assert.equal(await db.prepare("SELECT count(*) n FROM transactions").first("n"), 2);
+    assert.equal(await db.prepare("SELECT count(*) n FROM import_chunks").first("n"), 0);
+    const repeat = (await post("", { source: "SBI", total: 2, accountId: accounts[0].id }).expect(200)).body;
+    assert.equal(
+      (await post("/" + repeat.batch + "/rows", { offset: 0, rows }).expect(200)).body.duplicates,
+      2,
+    );
+    const second = (await start("HDFC").expect(200)).body.batch;
+    await post("/" + second + "/rows", { offset: 0, rows: [rows[0], rows[0]] })
+      .expect(200)
+      .expect(({ body }) => assert.equal(body.possible, 1));
+    await post("/" + second + "/commit", account).expect(409);
+    assert.equal((await ledger()).length, 1);
+    await post("/" + second + "/commit", { ...account, name: "Other", opening: "50" }).expect(200);
+    assert.equal((await ledger()).find((a: { name: string }) => a.name === "Other").balance, 32);
+    const outside = (await start("SBI").expect(200)).body.batch;
+    await post("/" + outside + "/rows", {
+      offset: 0, rows: [{ ...rows[0], date: "2000-01-01" }, rows[1]],
+    }).expect(200);
+    await post("/" + outside + "/commit", { ...account, name: "Third" }).expect(400);
+    assert.equal((await ledger()).length, 2);
+  } finally {
+    await close();
+  }
+});
+
 test("preview is private, atomic, retryable and reconciles bank and Google Pay rows", async () => {
   const { db, close } = await database();
   try {
@@ -48,8 +112,11 @@ test("preview is private, atomic, retryable and reconciles bank and Google Pay r
     assert.equal((await send(dup).expect(200)).body.duplicates, 1);
     const gpay = await start("GPAY");
     assert.equal(
-      (await send(gpay, 0, { ...row, reference: "", description: "Different", date: "2026-08-30" }).expect(200))
-        .body.possible,
+      (
+        await send(gpay, 0, { ...row, reference: "", description: "Different", date: "2026-08-30" }).expect(
+          200,
+        )
+      ).body.possible,
       1,
     );
     await commit(gpay).expect(200);

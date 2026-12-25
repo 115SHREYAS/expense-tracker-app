@@ -1,5 +1,21 @@
-import api from "./api";
-import type { Kind } from "./finance";
+import api, { cloudflare } from "./api";
+import { currentDay, type Kind } from "./finance";
+
+export const bankFormats = {
+  HDFC: { label: "HDFC Bank", accept: ".xls,.xlsx", formats: "XLS or XLSX" },
+  SBI: { label: "SBI", accept: ".xlsx", formats: "XLSX" },
+};
+export type BankSource = keyof typeof bankFormats;
+
+interface Parsed {
+  rows: unknown[];
+}
+interface Statement extends Parsed {
+  first: string;
+  openedOn: string;
+  opening: string | null;
+  omitted: number;
+}
 
 export interface Result {
   total: number;
@@ -20,8 +36,10 @@ export interface Result {
   }[];
 }
 
-function parse(source: string, file: File, password: string) {
-  return new Promise<unknown[]>((resolve, reject) => {
+function parse(source: BankSource, file: File, password: string, through: string): Promise<Statement>;
+function parse(source: string, file: File, password: string): Promise<Parsed>;
+function parse(source: string, file: File, password: string, through?: string) {
+  return new Promise<Parsed | Statement>((resolve, reject) => {
     const worker = new Worker(new URL("./statement.worker.ts", import.meta.url), { type: "module" });
     const timer = setTimeout(() => {
       worker.terminate();
@@ -38,9 +56,9 @@ function parse(source: string, file: File, password: string) {
     worker.onmessage = ({ data }) => {
       stop();
       if (data.error) reject(new Error(data.error));
-      else resolve(data.rows);
+      else resolve(data);
     };
-    worker.postMessage({ source, file, password });
+    worker.postMessage({ source, file, password, through });
   });
 }
 
@@ -50,11 +68,37 @@ export async function previewImport(
   form: FormData,
   progress: (text: string) => void,
 ) {
-  const rows = await parse(source, file, String(form.get("password") ?? ""));
+  const { rows } = await parse(source, file, String(form.get("password") ?? ""));
+  return stage(source, rows, { accountId: form.get("accountId") }, progress);
+}
+
+export async function readAccountStatement(source: BankSource, file: File, password: string) {
+  const config = bankFormats[source];
+  if (!config.accept.split(",").some((ext) => file.name.toLowerCase().endsWith(ext)))
+    throw new Error("Choose an " + config.formats + " file for " + config.label + ".");
+  if (file.size > 10 * 1024 * 1024) throw new Error("Choose a statement up to 10 MB.");
+  return parse(source, file, password, currentDay());
+}
+
+export async function previewAccount(source: BankSource, rows: unknown[], progress: (text: string) => void) {
+  if (cloudflare) return stage(source, rows, { newAccount: true }, progress);
+  return (await api.post<Result>("/upload/account/preview", { source, rows })).data;
+}
+
+export function commitAccount(batch: string, account: { name: string; opening: string; openedOn: string }) {
+  return api.post((cloudflare ? "/imports/" : "/upload/account/") + batch + "/commit", account);
+}
+
+async function stage(
+  source: string,
+  rows: unknown[],
+  target: { newAccount: true } | { accountId: FormDataEntryValue | null },
+  progress: (text: string) => void,
+) {
   const {
     data: { batch },
   } = await api.post<{ batch: string }>("/imports", {
-    accountId: form.get("accountId"),
+    ...target,
     source,
     total: rows.length,
   });

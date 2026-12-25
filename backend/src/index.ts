@@ -75,18 +75,17 @@ const authLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-app.use(express.json());
-
 // Apply rate limiting
 app.use("/api/", generalLimiter);
 app.use("/api/auth/login", authLimiter);
 app.use("/api/auth/register", authLimiter);
 
+app.use("/api/upload", uploadRoutes);
+app.use(express.json());
 app.use("/api/auth", authRoutes);
 app.use("/api/transactions", transactionRoutes);
 app.use("/api/categories", categoryRoutes);
 app.use("/api/analytics", analyticsRoutes);
-app.use("/api/upload", uploadRoutes);
 app.use("/api/budgets", budgetRoutes);
 app.use("/api/goals", goalRoutes);
 app.use("/api/ledger",ledgerRoutes);
@@ -94,6 +93,7 @@ app.use("/api/ledger",ledgerRoutes);
 const errors: express.ErrorRequestHandler = (error:unknown,_req,res,_next) => {
   if(error instanceof Invalid) res.status(error.status).json({error:error.message});
   else if(error instanceof MulterError) res.status(400).json({error:"Choose one file up to 10 MB."});
+  else if(error instanceof Error && "status" in error && (error.status===400 || error.status===413)) res.status(error.status).json({error:"Invalid or oversized request"});
   else if(error instanceof z.ZodError) res.status(400).json({error:error.issues[0]?.message || "Check the fields"});
   else if(error instanceof Error && "code" in error && error.code==="P2002") res.status(409).json({error:"This record already exists. Check the name or bill reference."});
   else {

@@ -55,7 +55,7 @@ test("packaged Worker uses private password RPC, scoped email codes, isolated le
       const sql = readFileSync("migrations/" + file, "utf8").replace(/^--.*$/gm, "");
       await db.batch(
         sql
-          .split(/;\s*(?=CREATE |INSERT |ALTER |$)/)
+          .split(/;\s*(?=CREATE |INSERT |ALTER |DROP |$)/)
           .filter((s) => s.trim())
           .map((s) => db.prepare(s)),
       );

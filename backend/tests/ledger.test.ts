@@ -104,6 +104,64 @@ function upload(ref: string, preview = false) {
     .attach("file", XLSX.write(book, { type: "buffer", bookType: "xlsx" }), "statement.xlsx")
     .expect(200);
 }
+test("new bank preview is private, atomic and retryable, with normal repeat-import keys", async () => {
+  const userId = "onboarding";
+  await db.user.create({ data: { id: userId, email: "setup@test", passwordHash: "test" } });
+  const rows = [
+    { date: "2026-12-01", description: "Bus", reference: "1", type: "DEBIT", amount: 18, balance: 982.08 },
+    { date: "2026-12-01", description: "Bakery", reference: "2", type: "DEBIT", amount: 25, balance: 1000.08 },
+  ];
+  const preview = (source: string) =>
+    api.post("/api/upload/account/preview").set(auth(userId)).send({ source, rows });
+  await preview("CARD").expect(400);
+  const { batch, imported, sample } = (await preview("HDFC").expect(200)).body;
+  assert.equal(imported, 2);
+  assert.equal(sample[0].description, "Bus");
+  const account = { name: "Savings", opening: "1025.08", openedOn: "2026-12-01" };
+  const commit = (body = account, owner = userId) =>
+    api.post("/api/upload/account/" + batch + "/commit").set(auth(owner)).send(body);
+  await commit(account, "other").expect(404);
+  await commit({ ...account, openedOn: "2026-12-02" }).expect(400);
+  assert.equal((await get("ledger", userId)).accounts.length, 0);
+  assert.equal((await get("transactions", userId)).total, 0);
+  await commit().expect(200);
+  await commit().expect(200);
+  assert.equal((await db.accountPreview.findUniqueOrThrow({ where: { id: batch } })).payload, null);
+  const { accounts } = await get("ledger", userId);
+  assert.equal(accounts.length, 1);
+  assert.equal(accounts[0].balance, 982.08);
+  assert.equal((await get("transactions", userId)).total, 2);
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
+    ["Date", "Narration", "Ref", "Value Date", "Withdrawal", "Deposit", "Balance"],
+    ...rows.map((r) => ["01/12/26", r.description, r.reference, "", r.amount, null, r.balance]),
+  ]), "Sheet");
+  const repeat = await api.post("/api/upload/hdfc").set(auth(userId)).field("accountId", accounts[0].id)
+    .attach("file", XLSX.write(book, { type: "buffer", bookType: "xls" }), "repeat.xls").expect(200);
+  assert.equal(repeat.body.duplicates, 2);
+  const sbi = (await preview("SBI").expect(200)).body;
+  const save = (name: string) => api.post("/api/upload/account/" + sbi.batch + "/commit")
+    .set(auth(userId)).send({ ...account, name, opening: "0" });
+  await save("Savings").expect(409);
+  assert.equal((await get("transactions", userId)).total, 2);
+  await save("Second").expect(200);
+  assert.equal((await get("ledger", userId)).accounts.find((a: { name: string }) => a.name === "Second").balance, -43);
+
+  const stale = (await preview("SBI").expect(200)).body.batch;
+  await db.transaction.create({
+    data: {
+      userId, hash: "unassigned-payment", date: new Date("2026-12-01"), amount: 18,
+      description: "Bus", type: "DEBIT", paymentMode: "BANK", kind: "EXPENSE", source: "MANUAL",
+    },
+  });
+  const retry = () => api.post("/api/upload/account/" + stale + "/commit")
+    .set(auth(userId)).send({ ...account, name: "Third" });
+  await retry().expect(409);
+  await db.accountPreview.update({ where: { id: stale }, data: { expiresAt: new Date(0) } });
+  await retry().expect(404);
+  assert.equal((await get("ledger", userId)).accounts.length, 2);
+});
+
 test("HDFC calendar date, repeated uploads and distinct references", async () => {
   await upload("one", true);
   assert.equal((await get("transactions", "importer")).total, 0);

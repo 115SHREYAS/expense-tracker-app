@@ -18,8 +18,21 @@ model User {
   accounts     Account[]
   schedules    Schedule[]
   friends      Friend[]
+  accountPreviews AccountPreview[]
 
   @@map("users")
+}
+
+model AccountPreview {
+  id        String   @id
+  userId    String   @map("user_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime @map("expires_at")
+  payload   String?
+  digest    String
+
+  @@index([expiresAt])
+  @@map("account_previews")
 }
 
 model Friend {

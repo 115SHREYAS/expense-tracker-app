@@ -17,6 +17,7 @@ import {
 import { useResource } from "../lib/useResource";
 import { Dialog, Notice, Pending, Progress } from "../components/UI";
 import AddTransaction from "../components/AddTransaction";
+import AccountStatement from "../components/AccountStatement";
 import Budgets from "./Budgets";
 import Goals from "./Goals";
 
@@ -25,6 +26,9 @@ type Edit =
 function Editor({ edit, close, saved }: { edit: Edit; close: () => void; saved: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [type, setType] = useState("BANK");
+  const [name, setName] = useState("");
+  const [statement, setStatement] = useState(false);
   const title =
     edit.kind === "accounts"
       ? edit.account
@@ -54,7 +58,16 @@ function Editor({ edit, close, saved }: { edit: Edit; close: () => void; saved: 
   }
   return (
     <Dialog title={title} onClose={close} busy={busy}>
-      <form className="form-stack" onSubmit={submit}>
+      {statement && (
+        <AccountStatement
+          name={name}
+          busy={busy}
+          setBusy={setBusy}
+          back={() => setStatement(false)}
+          done={() => { saved(); close(); }}
+        />
+      )}
+      <form className={statement ? "hidden" : "form-stack"} onSubmit={submit}>
         {edit.kind === "accounts" && (
           <>
             <label className="field">
@@ -63,13 +76,14 @@ function Editor({ edit, close, saved }: { edit: Edit; close: () => void; saved: 
                 name="name"
                 required
                 defaultValue={edit.account?.name}
+                onChange={(e) => setName(e.target.value)}
                 placeholder="HDFC savings or RuPay •• 4821"
               />
             </label>
             {!edit.account && (
               <label className="field">
                 Type
-                <select name="type">
+                <select name="type" value={type} onChange={(e) => setType(e.target.value)}>
                   {Object.entries(accountTypes).map(([k, v]) => (
                     <option key={k} value={k}>
                       {v}
@@ -77,6 +91,12 @@ function Editor({ edit, close, saved }: { edit: Edit; close: () => void; saved: 
                   ))}
                 </select>
               </label>
+            )}
+            {!edit.account && type === "BANK" && (
+              <button type="button" className="text-button justify-self-start" disabled={busy}
+                onClick={() => setStatement(true)}>
+                <Upload size={16} /> Use this month’s statement
+              </button>
             )}
             <div className="form-pair">
               <label className="field">

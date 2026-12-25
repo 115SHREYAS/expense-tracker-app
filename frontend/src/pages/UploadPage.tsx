@@ -1,17 +1,17 @@
-import { previewImport, type Result } from "../lib/imports";
+import { bankFormats, previewImport, type Result } from "../lib/imports";
 import { cloudflare } from "../lib/api";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Check, CircleCheck, FileSpreadsheet, Upload, X } from "lucide-react";
 import api, { errorMessage } from "../lib/api";
 import { Notice } from "../components/UI";
-import { getLedger, money, transactionDate, treatments } from "../lib/finance";
+import { getLedger } from "../lib/finance";
+import ImportPreview from "../components/ImportPreview";
 import { useResource } from "../lib/useResource";
 import "./UploadPage.css";
 
 const banks = {
-  HDFC: { label: "HDFC Bank", accept: ".xls,.xlsx", formats: "XLS or XLSX" },
-  SBI: { label: "SBI", accept: ".xlsx", formats: "XLSX" },
+  ...bankFormats,
   CARD: { label: "Credit card CSV", accept: ".csv", formats: "CSV" },
   UPI: { label: "Manual UPI CSV", accept: ".csv", formats: "CSV" },
 };
@@ -258,27 +258,7 @@ export default function UploadPage() {
           {preview && (
             <div className="form-stack">
               <h2>Review import for {account?.name}</h2>
-              <p>
-                {preview.imported} new · {preview.duplicates} duplicates · {preview.review} to review ·{" "}
-                {preview.possible} pending
-              </p>
-              {preview.sample.map((t, i) => (
-                <div className="sample" key={i}>
-                  <span>
-                    {t.description}
-                    <small>
-                      {[transactionDate(t.date), t.paymentMode, t.app, treatments[t.kind]]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </small>
-                    {t.reference && <small>Ref. {t.reference}</small>}
-                  </span>
-                  <b>
-                    {t.type === "CREDIT" ? "+" : "−"}
-                    {money(t.amount)}
-                  </b>
-                </div>
-              ))}
+              <ImportPreview preview={preview} />
             </div>
           )}
           {error && <Notice>{error}</Notice>}

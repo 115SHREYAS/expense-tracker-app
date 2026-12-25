@@ -1,19 +1,23 @@
 import { Router } from "express";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { amount, day, dateKey, decimal, Invalid, label, paise } from "../src/services/domain";
+import { dateKey, Invalid, label, paise } from "../src/services/domain";
 import { categorize } from "../src/services/merchant";
-import { acceptsAccount, checkNearby, paymentDetails, source, storedSource } from "../src/services/imports";
+import {
+  acceptsAccount,
+  accountForImport,
+  bankHash,
+  bankRow,
+  bankSource,
+  checkNearby,
+  paymentDetails,
+  source,
+  storedSource,
+} from "../src/services/imports";
 import { Ledger } from "./db";
 import { rules } from "./entries";
 
-const row = z.strictObject({
-  date: day,
-  description: z.string().trim().min(1).max(500),
-  reference: z.string().trim().max(160).default(""),
-  amount,
-  type: z.enum(["CREDIT", "DEBIT"]),
-  balance: decimal.optional(),
+const row = bankRow.extend({
   app: z.string().trim().max(128).optional(),
 });
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -32,20 +36,12 @@ function rowHash(feed: Feed, r: Item) {
         Reference: reference,
       }),
     );
-  return digest(
-    [
-      dateKey(date),
-      description.toLowerCase().replace(/\s+/g, " ").trim(),
-      reference.toLowerCase().trim(),
-      amount.toFixed(2),
-      type,
-    ].join("|"),
-  );
+  return bankHash(r);
 }
 interface Job {
   id: string;
   userId: string;
-  accountId: string;
+  accountId: string | null;
   source: Feed;
   total: number;
   received: number;
@@ -68,23 +64,30 @@ async function load(l: Ledger, id: string) {
 export const imports = Router();
 imports.post("/", async (req, res) => {
   const l: Ledger = res.locals.ledger;
+  const total = z.number().int().min(1).max(5000);
   const d = z
-    .strictObject({ source, accountId: label, total: z.number().int().min(1).max(5000) })
+    .union([
+      z.strictObject({ source, accountId: label, total }),
+      z.strictObject({ source: bankSource, newAccount: z.literal(true), total }),
+    ])
     .parse(req.body);
-  const a = await l.one<{ type: string }>(
-    "SELECT type FROM accounts WHERE id=? AND userId=?",
-    d.accountId,
-    l.user,
-  );
-  if (!a || !acceptsAccount(d.source, a.type))
-    throw new Invalid("Choose the account that funded this payment");
+  const accountId = "accountId" in d ? d.accountId : null;
+  if (accountId) {
+    const a = await l.one<{ type: string }>(
+      "SELECT type FROM accounts WHERE id=? AND userId=?",
+      accountId,
+      l.user,
+    );
+    if (!a || !acceptsAccount(d.source, a.type))
+      throw new Invalid("Choose the account that funded this payment");
+  }
   const id = crypto.randomUUID();
   await l.db.batch([
     l.sql("DELETE FROM imports WHERE created<=unixepoch()-3600"),
     l.sql(
       "INSERT INTO imports(id,userId,accountId,source,version,total) SELECT ?,id,?,?,version,? FROM users WHERE id=?",
       id,
-      d.accountId,
+      accountId,
       d.source,
       d.total,
       l.user,
@@ -110,7 +113,8 @@ imports.post("/:id/rows", async (req, res) => {
     .strictObject({ offset: z.number().int().nonnegative(), rows: z.array(row).min(1).max(50) })
     .parse(req.body);
   const job = await load(l, label.parse(req.params.id));
-  const { source, accountId, id } = job;
+  const { source, id } = job;
+  const accountId = job.accountId ?? id;
   const fingerprint = digest(JSON.stringify(rows));
   if (offset !== job.received) {
     const prior = await l.one<{ result: string }>(
@@ -253,6 +257,25 @@ imports.post("/:id/commit", async (req, res) => {
     const job = await load(l, id);
     if (job.committed) return;
     if (job.received !== job.total) throw new Invalid("Finish previewing the statement first", 409);
+    if (job.accountId === null) {
+      const range = await l.one<{ first: string; last: string; count: number }>(
+        `SELECT min(value->>'date') first,max(value->>'date') last,count(*) count
+         FROM import_chunks k,json_each(k.rows) WHERE k.job=?`,
+        id,
+      );
+      if (!range || range.count !== job.total) throw new Invalid("Preview expired. Preview again.", 409);
+      const account = accountForImport(req.body, range.first, range.last);
+      queue(
+        l.sql(
+          "INSERT INTO accounts(id,userId,name,type,opening,openedOn) VALUES(?,?,?,'BANK',?,?)",
+          id,
+          l.user,
+          account.name,
+          paise(account.opening),
+          dateKey(account.openedOn),
+        ),
+      );
+    }
     queue(
       l.sql(
         `INSERT INTO transactions(id,userId,date,description,amount,type,paymentMode,source,hash,categoryId,kind,accountId,app,reference,batch,balance)
@@ -261,7 +284,7 @@ imports.post("/:id/commit", async (req, res) => {
     FROM import_chunks k,json_each(k.rows) WHERE k.job=? AND (value->>'duplicate')=0`,
         l.user,
         storedSource(job.source),
-        job.accountId,
+        job.accountId ?? id,
         job.source === "GPAY" ? "Google Pay" : null,
         id,
         id,
