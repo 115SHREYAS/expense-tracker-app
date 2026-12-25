@@ -1,11 +1,11 @@
 import { bankFormats, previewImport, type Result } from "../lib/imports";
 import { cloudflare } from "../lib/api";
 import { useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Check, CircleCheck, FileSpreadsheet, Upload, X } from "lucide-react";
 import api, { errorMessage } from "../lib/api";
 import { Notice } from "../components/UI";
-import { getLedger } from "../lib/finance";
+import { getLedger, money, transactionDate } from "../lib/finance";
 import ImportPreview from "../components/ImportPreview";
 import { useResource } from "../lib/useResource";
 import "./UploadPage.css";
@@ -17,7 +17,8 @@ const banks = {
 };
 type Bank = keyof typeof banks;
 export default function UploadPage() {
-  const [bank, setBank] = useState<Bank>("HDFC");
+  const [params] = useSearchParams();
+  const [bank, setBank] = useState<Bank>(params.get("source") === "CARD" ? "CARD" : "HDFC");
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
   const [progress, setProgress] = useState("");
@@ -27,7 +28,7 @@ export default function UploadPage() {
   const config = banks[bank];
   const ledger = useResource(getLedger);
   const [preview, setPreview] = useState<Result | null>(null);
-  const [accountId, setAccountId] = useState("");
+  const [accountId, setAccountId] = useState(params.get("account") ?? "");
   const accounts = ledger.data?.accounts.filter(({ type }) => {
     if (bank === "CARD") return type === "CARD";
     if (bank === "UPI") return ["BANK", "CARD", "WALLET"].includes(type);
@@ -37,7 +38,7 @@ export default function UploadPage() {
   const template = bank === "CARD" || bank === "UPI";
 
   function reset(next: Bank) {
-    if (next !== bank) setAccountId("");
+    if (next !== bank && !(account?.type === "BANK" && (next === "HDFC" || next === "SBI"))) setAccountId("");
     setBank(next);
     setPreview(null);
     setFile(null);
@@ -103,6 +104,11 @@ export default function UploadPage() {
     <div className="import-page">
       <div className="page-heading">
         <h1>Import statement</h1>
+        {account && !result && (
+          <Link className="text-button" to={"/accounts/check/" + account.id}>
+            Skip to balance check
+          </Link>
+        )}
       </div>
       {result ? (
         <section className="panel import-result" role="status">
@@ -133,10 +139,16 @@ export default function UploadPage() {
               Import another
             </button>
             <Link
-              className="button primary"
+              className="button"
               to={result.imported ? "/transactions?batch=" + result.batch : "/transactions"}
             >
               Review transactions
+            </Link>
+            <Link
+              className="button primary"
+              to={"/accounts/check/" + accountId + (result.range ? "?range=" + result.range.id : "")}
+            >
+              Check balance
             </Link>
           </div>
         </section>
@@ -258,6 +270,30 @@ export default function UploadPage() {
           {preview && (
             <div className="form-stack">
               <h2>Review import for {account?.name}</h2>
+              {preview.range ? (
+                <p className="numbers">
+                  {account?.opening === null && (
+                    <>
+                      Suggested opening before {transactionDate(preview.range.firstDay)} ·{" "}
+                      <b>{money(preview.range.opening)}</b>
+                      <br />
+                    </>
+                  )}
+                  Closing on {transactionDate(preview.range.lastDay)} · <b>{money(preview.range.balance)}</b>
+                  {account?.openedOn && preview.range.firstDay < account.openedOn.slice(0, 10) ? (
+                    <small>
+                      Earlier payments stay in Activity. Your balance starts on{" "}
+                      {transactionDate(account.openedOn)}.
+                    </small>
+                  ) : (
+                    <small>Confirm balances after import.</small>
+                  )}
+                </p>
+              ) : (
+                !template && (
+                  <p className="muted">No reliable balance sequence. Enter balances after import.</p>
+                )
+              )}
               <ImportPreview preview={preview} />
             </div>
           )}

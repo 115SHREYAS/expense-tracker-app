@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type supertest from "supertest";
-export function scenarios(api: ReturnType<typeof supertest>, auth: (user?: string) => Record<string, string>) {
+export function scenarios(
+  api: ReturnType<typeof supertest>,
+  auth: (user?: string) => Record<string, string>,
+) {
   const get = async (url: string, user = "me") =>
     (
       await api
@@ -81,6 +84,10 @@ export function scenarios(api: ReturnType<typeof supertest>, auth: (user?: strin
     assert.equal(state.toCollect, 0);
     assert.equal(state.accounts[0].balance, 9000);
     assert.equal(state.accounts[1].statements[0].remaining, 0);
+    const card = (date: string) => get("ledger/accounts/card/reconcile?date=" + date);
+    assert.equal((await card("2026-11-29")).balance, 6000);
+    assert.equal((await card("2026-12-15")).balance, 0);
+    assert.equal((await get("ledger/accounts/bank/reconcile?date=2026-11-30")).balance, 13000);
     const summary = await get("analytics/summary");
     assert.deepEqual([summary.totalExpense, summary.totalIncome, summary.bankChange], [1000, 0, -1000]);
     assert.equal((await get("analytics/summary?startDate=2026-12-01")).totalExpense, 0);
@@ -193,8 +200,9 @@ export function scenarios(api: ReturnType<typeof supertest>, auth: (user?: strin
   });
 
   test("merchant suggestions, categories and goals belong to their owner", async () => {
-    const category = (await api.post("/api/categories").set(auth()).send({ name: "Coffee shops" }).expect(201))
-      .body;
+    const category = (
+      await api.post("/api/categories").set(auth()).send({ name: "Coffee shops" }).expect(201)
+    ).body;
     assert.ok(!(await get("categories", "other")).some((c: { id: string }) => c.id === category.id));
     const merchant = (await create({ description: "Azalea Cafe" })).body;
     await patch(merchant.id, { categoryId: category.id, learn: true }).expect(200);
@@ -236,6 +244,59 @@ export function scenarios(api: ReturnType<typeof supertest>, auth: (user?: strin
     const share = ledger.claims.find((c: { billId: string }) => c.billId === bill.id);
     assert.equal(share.person, "Asha Rao");
     assert.equal(share.remaining, 150);
+  });
+
+  test("a verified closing is scoped, exact and invalidated by earlier activity only", async () => {
+    const name = "Synthetic";
+    const id = (await api.post("/api/ledger/accounts").set(auth()).send({ name, type: "BANK" }).expect(201))
+      .body.id;
+    const path = "ledger/accounts/" + id;
+    const date = "2026-06-15";
+    const check = (day = date) => get(path + "/reconcile?date=" + day);
+    const save = (token: string, balance: number, user = "me") =>
+      api
+        .post("/api/" + path + "/reconcile")
+        .set(auth(user))
+        .send({ date, token, balance });
+    const open = (opening: number) =>
+      api
+        .put("/api/" + path)
+        .set(auth())
+        .send({ name, opening, openedOn: date })
+        .expect(200);
+    const empty = await check();
+    assert.equal(empty.balance, null);
+    await save(empty.token, 0).expect(400);
+    await api
+      .get("/api/" + path + "/reconcile?date=" + date)
+      .set(auth("other"))
+      .expect(400);
+    await api
+      .get("/api/" + path + "/reconcile?date=2099-01-01")
+      .set(auth())
+      .expect(400);
+    await open(0);
+    assert.equal((await check("2026-06-14")).balance, null);
+    await create({ accountId: id, date: "2026-06-14", amount: 1 }).expect(201);
+    await create({ accountId: id, date, amount: 0.11 }).expect(201);
+    const first = await check();
+    assert.equal(first.balance, -0.11);
+    assert.equal(first.entries.length, 1);
+    await save(first.token, -0.1).expect(400);
+    await save(first.token, -0.11, "other").expect(400);
+    await save(first.token, -0.11).expect(200);
+    const status = async () =>
+      (await get("ledger")).accounts.find((a: { id: string }) => a.id === id).verified;
+    await create({ accountId: id, date: "2026-06-16", amount: 2 }).expect(201);
+    assert.deepEqual(await status(), { date, balance: -0.11, stale: false });
+    await create({ accountId: id, date, amount: 0.1 }).expect(201);
+    await create({ accountId: id, date, type: "CREDIT", amount: 0.1 }).expect(201);
+    assert.equal((await status()).stale, true);
+    await save(first.token, -0.11).expect(409);
+    await save((await check()).token, -0.11).expect(200);
+    await open(100);
+    assert.equal((await status()).stale, true);
+    assert.equal((await check()).balance, 99.89);
   });
 
   test("a recurring forecast only affects spending when an actual payment is linked", async () => {

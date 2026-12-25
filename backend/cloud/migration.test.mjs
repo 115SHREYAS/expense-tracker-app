@@ -33,6 +33,9 @@ test("pre-ledger and current PostgreSQL records convert without login credential
       await pg.exec(readFileSync("prisma/migrations/" + dir + "/migration.sql", "utf8"));
     }
     await pg.exec(`INSERT INTO accounts(id,user_id,name,type,opening,opened_on) VALUES ('bank','me','Bank','BANK',1000,'2026-01-01');
+   UPDATE accounts SET verified_on='2026-08-04',verified_balance=899.95,verified_digest='digest';
+   INSERT INTO bank_ranges(id,account_id,source,first_day,last_day,opening,balance)
+     VALUES('range','bank','SBI','2026-08-03','2026-08-04',1000,899.95);
    INSERT INTO friends(id,user_id,name,name_key) VALUES ('friend','me','Asha','asha');
    UPDATE transactions SET account_id='bank';
    INSERT INTO claims(id,transaction_id,person,amount) VALUES('share','one','A',60);
@@ -50,6 +53,8 @@ test("pre-ledger and current PostgreSQL records convert without login credential
     schema(db);
     db.exec(sql);
     verify(db);
+    assert.equal(db.prepare("SELECT verifiedBalance FROM accounts WHERE verifiedOn='2026-08-04'").get().verifiedBalance,89995);
+    assert.equal(db.prepare("SELECT balance FROM bank_ranges WHERE firstDay='2026-08-03' AND lastDay='2026-08-04'").get().balance,89995);
     assert.equal(db.prepare("SELECT name FROM friends WHERE userId='me'").get().name, "Asha");
     assert.equal(db.prepare("SELECT date FROM transactions WHERE id='one'").get().date, "2026-08-03");
     db.close();

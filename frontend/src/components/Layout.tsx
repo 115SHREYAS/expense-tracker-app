@@ -57,7 +57,7 @@ export default function Layout() {
   const { user } = useAuth();
   const { pathname } = useLocation();
   const [hidden,setHidden]=useState(false);
-  const active=pathname==="/goals"||pathname==="/schedules"?"/budgets":pathname==="/upload"?"/transactions":pathname;
+  const active=pathname==="/goals"||pathname==="/schedules"?"/budgets":pathname==="/upload"?"/transactions":pathname.startsWith("/accounts/")?"/accounts":pathname;
   useEffect(() => {
     window.scrollTo(0, 0);
     document.title = navigation.find(item => item.path === active)?.label + " | Expense Tracker";

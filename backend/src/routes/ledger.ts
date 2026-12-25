@@ -2,6 +2,8 @@ import { Router } from "express";
 import { z } from "zod";
 import { authenticate, type AuthRequest } from "../middleware/auth";
 import {
+  type Db,
+  write,
   amount,
   dateKey,
   day,
@@ -20,6 +22,42 @@ import {
 } from "../services/ledger";
 import { accountAllowed } from "../services/classify";
 import prisma from "../utils/prisma";
+import type { Account, Transaction } from "../generated/prisma/client";
+import { checkDate, lastCheck, reconcile, verification, verify } from "../services/reconciliation";
+
+function basis(a: Account) {
+  return {
+    ...a,
+    opening: a.opening === null ? null : paise(a.opening),
+    openedOn: a.openedOn && dateKey(a.openedOn),
+    verifiedOn: a.verifiedOn && dateKey(a.verifiedOn),
+    verifiedBalance: a.verifiedBalance === null ? null : paise(a.verifiedBalance),
+  };
+}
+function movement(t: Transaction) {
+  return {
+    id: t.id,
+    date: dateKey(t.date),
+    amount: paise(t.amount),
+    type: t.type,
+    kind: t.kind,
+    accountId: t.accountId,
+    counterId: t.counterId,
+    description: t.description,
+  };
+}
+async function loadCheck(db: Db, userId: string, id: string, date: string) {
+  const account = await db.account.findFirst({ where: { id, userId } });
+  if (!account) throw new Invalid("Choose one of your accounts");
+  const rows = await db.transaction.findMany({
+    where: {
+      userId,
+      OR: [{ accountId: id }, { counterId: id }],
+      date: { lt: new Date(Date.parse(date) + 86400000) },
+    },
+  });
+  return { account: basis(account), rows: rows.map(movement) };
+}
 
 const router = Router();
 router.use(authenticate);
@@ -31,7 +69,7 @@ router.get("/", async (req: AuthRequest, res) => {
   const [accounts, rows, schedules, goals, friends] = await Promise.all([
     prisma.account.findMany({
       where: { userId },
-      include: { statements: { orderBy: { closing: "desc" } } },
+      include: { statements: { orderBy: { closing: "desc" } }, ranges: { orderBy: { lastDay: "desc" } } },
       orderBy: { name: "asc" },
     }),
     prisma.transaction.findMany({
@@ -71,6 +109,7 @@ router.get("/", async (req: AuthRequest, res) => {
         .filter((l) => l.kind === "account")
         .map((l) => ({ id: l.id, kind: t.kind, date: t.date, value: l.value })),
     );
+  const history = accounts.some((a) => a.verifiedOn) ? rows.map(movement) : [];
   const balances = accounts.map((a) => {
     const liability = a.type === "CARD" || a.type === "LOAN";
     const lines = movements.filter((l) => l.id === a.id);
@@ -102,11 +141,22 @@ router.get("/", async (req: AuthRequest, res) => {
       };
     });
     return {
-      ...a,
+      id: a.id,
+      type: a.type,
+      name: a.name,
+      openedOn: a.openedOn,
+      verified: lastCheck(basis(a), history),
+      ranges: a.ranges.map((r) => ({
+        ...r,
+        firstDay: dateKey(r.firstDay),
+        lastDay: dateKey(r.lastDay),
+        opening: Number(r.opening),
+        balance: Number(r.balance),
+      })),
       statements,
       change: rupees(change),
       opening: a.opening?.toNumber() ?? null,
-      balance: statements[0]?.outstanding ?? (a.opening === null ? null : rupees(paise(a.opening) + change)),
+      balance: a.opening === null ? null : rupees(paise(a.opening) + change),
     };
   });
   const planned = schedules.map((s) => {
@@ -190,7 +240,32 @@ router.put("/accounts/:id", async (req: AuthRequest, res) => {
   await accountAllowed(prisma, req.userId!, id);
   const data = z.object({ name: label, opening: decimal, openedOn: day }).parse(req.body);
   if (dateKey(data.openedOn) > today()) throw new Invalid("Opening date cannot be in the future");
-  res.json(await prisma.account.update({ where: { id }, data }));
+  res.json(await write(req.userId!, (db) => db.account.update({ where: { id }, data })));
+});
+router.get("/accounts/:id/reconcile", async (req: AuthRequest, res) => {
+  const date = checkDate.parse(req.query.date);
+  const { account, rows } = await loadCheck(prisma, req.userId!, label.parse(req.params.id), date);
+  res.json(reconcile(account, rows, date));
+});
+router.post("/accounts/:id/reconcile", async (req: AuthRequest, res) => {
+  const userId = req.userId!,
+    id = label.parse(req.params.id),
+    input = verification.parse(req.body);
+  res.json(
+    await write(userId, async (db) => {
+      const { account, rows } = await loadCheck(db, userId, id, input.date);
+      const result = verify(account, rows, input);
+      await db.account.update({
+        where: { id },
+        data: {
+          verifiedOn: day.parse(input.date),
+          verifiedBalance: input.balance,
+          verifiedDigest: input.token,
+        },
+      });
+      return result;
+    }),
+  );
 });
 router.post("/statements", async (req: AuthRequest, res) => {
   const data = z

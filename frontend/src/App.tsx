@@ -8,6 +8,7 @@ import Layout from "./components/Layout";
 import Login from "./pages/Login";
 import Transactions from "./pages/Transactions";
 import UploadPage from "./pages/UploadPage";
+import BalanceCheck from "./pages/BalanceCheck";
 import { Accounts, People, Plan } from "./pages/Workspace";
 import "./pages/Workspace.css";
 import { Pending } from "./components/UI";
@@ -57,6 +58,7 @@ export default function App() {
             />
             <Route path="/transactions" element={<Transactions />} />
             <Route path="/upload" element={<UploadPage />} />
+            <Route path="/accounts/check/:id" element={<BalanceCheck />} />
             <Route path="/accounts" element={<Accounts />} />
             <Route path="/people" element={<People />} />
             <Route path="/budgets" element={<Plan />} />

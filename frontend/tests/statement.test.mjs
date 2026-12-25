@@ -137,6 +137,9 @@ test("ambiguous cycles, missing balances and inconsistent data require manual en
   const debit = ["07/12/26", "Bus", "a", "", 5, null, 10];
   const credit = ["07/12/26", "Refund", "b", "", null, 5, 15];
   assert.equal((await statement([debit, credit])).opening, null);
+  const repeated = await statement([debit, [...debit.slice(0,6), 5]]);
+  assert.equal(repeated.opening, null);
+  assert.ok(repeated.rows.every(r => r.balance == null));
   assert.equal((await statement([credit, debit], [["Opening Balance", 15]])).opening, "15.00");
   assert.equal((await statement([debit], [["Opening Balance", 11]])).opening, null);
   assert.equal((await statement([debit], [["Opening Balance", 15]], [["Opening Balance", 10]])).opening, null);
@@ -145,4 +148,16 @@ test("ambiguous cycles, missing balances and inconsistent data require manual en
   assert.equal((await statement([debit.slice(0, 6)])).opening, null);
   assert.equal((await statement([debit, ["08/12/26", "Tea", "c", "", 3, null, 1]])).opening, null);
   assert.match((await statement([["31/02/26", "Tea", "a", "", 2, null, 1]])).error, /row/);
+});
+
+test("overdraft, missing and zero balances stay distinct", async () => {
+  const book = Sheet.utils.book_new();
+  Sheet.utils.book_append_sheet(book, Sheet.utils.aoa_to_sheet([
+    ["Date", "Details", "Ref", "Debit", "Credit", "Balance"],
+    ["01/04/2026", "Tea", "a", 10, null, "10.00 Dr."],
+    ["02/04/2026", "Credit", "b", null, 10, 0],
+    ["03/04/2026", "Tea", "c", 10, null, "-"],
+  ]), "Sheet");
+  const result = await parse("SBI", Sheet.write(book, { type: "buffer", bookType: "xlsx" }));
+  assert.deepEqual(result.rows.map(row => row.balance), [-10, 0, undefined]);
 });

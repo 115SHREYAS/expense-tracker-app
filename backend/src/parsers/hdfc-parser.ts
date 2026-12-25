@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import crypto from "crypto";
-import { BankParser, ParsedTransaction } from "./base-parser";
+import { bankAmount, runningBalance, BankParser, ParsedTransaction } from "./base-parser";
 
 /**
  * HDFC Bank XLS Statement Parser
@@ -15,7 +15,7 @@ import { BankParser, ParsedTransaction } from "./base-parser";
  *   6: Closing Balance
  *
  * The file contains header rows, address info, asterisk separators,
- * and a summary section at the bottom — all of which must be skipped.
+ * and a summary section at the bottom â€” all of which must be skipped.
  */
 export class HdfcParser implements BankParser {
   parse(buffer: Buffer): ParsedTransaction[] {
@@ -27,6 +27,7 @@ export class HdfcParser implements BankParser {
     const transactions: ParsedTransaction[] = [];
     const headerIndex = this.findHeaderRow(rows);
     if (headerIndex === -1) return transactions;
+    let hasBalance = /bal(?:ance)?\b/i.test(String(rows[headerIndex][6] ?? ""));
 
     for (let i = headerIndex + 1; i < rows.length; i++) {
       const row = rows[i];
@@ -43,8 +44,10 @@ export class HdfcParser implements BankParser {
 
       const parsed = this.parseRow(row);
       if (parsed) transactions.push(parsed);
+      else if (/^\d/.test(firstCell)) hasBalance = false;
     }
 
+    if (!hasBalance) for (const row of transactions) delete row.balance;
     return transactions;
   }
 
@@ -67,7 +70,6 @@ export class HdfcParser implements BankParser {
     // row[3] = Value Date (not needed)
     const withdrawalStr = String(row[4] || "").trim();
     const depositStr = String(row[5] || "").trim();
-    const balanceStr = String(row[6] || "").trim();
 
     // Skip non-transaction rows (asterisks, empty, summary)
     if (!dateStr || !description) return null;
@@ -76,19 +78,20 @@ export class HdfcParser implements BankParser {
     const date = this.parseDate(dateStr);
     if (!date) return null;
 
-    const debit = this.parseAmount(withdrawalStr);
-    const credit = this.parseAmount(depositStr);
+    const debit = bankAmount(withdrawalStr);
+    const credit = bankAmount(depositStr);
 
+    if (debit && credit) throw new Error("Both debit and credit are present");
     if (debit === 0 && credit === 0) return null;
 
     const type = debit > 0 ? "DEBIT" : "CREDIT";
     const amount = debit > 0 ? debit : credit;
-    const balance = this.parseAmount(balanceStr);
+    const balance = runningBalance(row[6]);
 
-    // Use ref number in hash for uniqueness — same person/amount/date can occur multiple times
+    // Use ref number in hash for uniqueness â€” same person/amount/date can occur multiple times
     const hash = this.generateHash(date, description, refNo, amount, type);
 
-    return { date, description, amount, type, balance: balanceStr ? balance : undefined, reference:refNo, hash };
+    return { date, description, amount, type, balance, reference: refNo, hash };
   }
 
   private parseDate(str: string): Date | null {
@@ -105,12 +108,6 @@ export class HdfcParser implements BankParser {
     const date = new Date(Date.UTC(year,month,day));
     if (!Number.isFinite(date.getTime()) || date.getUTCDate()!==day || date.getUTCMonth()!==month) return null;
     return date;
-  }
-
-  private parseAmount(str: string): number {
-    const cleaned = str.replace(/,/g, "").replace(/[^\d.]/g, "");
-    const num = parseFloat(cleaned);
-    return isNaN(num) ? 0 : num;
   }
 
   private generateHash(date: Date, description: string, refNo: string, amount: number, type: string): string {

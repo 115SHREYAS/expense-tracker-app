@@ -11,6 +11,14 @@ export interface Statement {
   unbilled: number;
   outstanding: number;
 }
+export interface BankRange {
+  id: string;
+  source: string;
+  firstDay: string;
+  lastDay: string;
+  opening: number;
+  balance: number;
+}
 export interface Account {
   id: string;
   name: string;
@@ -20,6 +28,8 @@ export interface Account {
   change: number;
   balance: number | null;
   statements: Statement[];
+  ranges: BankRange[];
+  verified: { date: string; balance: number; stale: boolean } | null;
 }
 export interface Claim {
   id: string;

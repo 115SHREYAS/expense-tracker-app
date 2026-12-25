@@ -1,5 +1,5 @@
 import api, { cloudflare } from "./api";
-import { currentDay, type Kind } from "./finance";
+import { currentDay, type BankRange, type Kind } from "./finance";
 
 export const bankFormats = {
   HDFC: { label: "HDFC Bank", accept: ".xls,.xlsx", formats: "XLS or XLSX" },
@@ -24,6 +24,7 @@ export interface Result {
   review: number;
   possible: number;
   batch: string;
+  range?: BankRange | null;
   sample: {
     description: string;
     date: string;
@@ -118,6 +119,7 @@ async function stage(
       rows: rows.slice(offset, offset + 50),
     });
     for (const key of ["imported", "duplicates", "review", "possible"] as const) result[key] += data[key];
+    result.range = data.range;
     result.sample.push(...data.sample.slice(0, 8 - result.sample.length));
   }
   return result;

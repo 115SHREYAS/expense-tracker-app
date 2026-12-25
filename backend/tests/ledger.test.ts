@@ -130,6 +130,10 @@ test("new bank preview is private, atomic and retryable, with normal repeat-impo
   const { accounts } = await get("ledger", userId);
   assert.equal(accounts.length, 1);
   assert.equal(accounts[0].balance, 982.08);
+  assert.equal(accounts[0].ranges.length, 1);
+  assert.equal(accounts[0].ranges[0].balance, 982.08);
+  assert.equal(accounts[0].ranges[0].opening, 1025.08);
+  assert.equal(accounts[0].verified, null);
   assert.equal((await get("transactions", userId)).total, 2);
   const book = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
@@ -313,4 +317,27 @@ test("SBI cash withdrawal and subsequent spending change accounts once", async (
     (await get("ledger", "importer")).accounts.find((a: { id: string }) => a.id === "notes").balance,
     1850,
   );
+});
+
+test("bank ranges survive overlapping commits without changing the opening", async () => {
+  const file = (preview: boolean) => {
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([
+      ["Date", "Narration", "Ref", "Value Date", "Withdrawal", "Deposit", "Balance"],
+      ["01/09/26", "Tea shop", "one", "01/09/26", 50, null, 5000],
+      ["02/09/26", "Shop", "last", "02/09/26", 5000, null, 0],
+    ]),"Bank");
+    return api.post("/api/upload/hdfc").set(auth("importer"))
+      .field("accountId","bank2").field("preview",String(preview))
+      .attach("file",XLSX.write(book,{type:"buffer",bookType:"xlsx"}),"bank.xlsx").expect(200);
+  };
+  const bank = async () => (await get("ledger","importer")).accounts.find((a:{id:string})=>a.id==="bank2");
+  const {range}=(await file(true)).body;
+  assert.equal(range.opening,5050);
+  assert.equal(range.balance,0);
+  assert.deepEqual((await bank()).ranges,[]);
+  assert.equal((await file(false)).body.duplicates,1);
+  assert.equal((await file(false)).body.duplicates,2);
+  assert.deepEqual((await bank()).ranges,[range]);
+  assert.equal((await bank()).opening,null);
 });

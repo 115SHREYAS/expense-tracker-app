@@ -27,22 +27,25 @@ function date(value: unknown) {
   if (!stamp || !Number.isFinite(Date.parse(stamp))) return null;
   return new Date(stamp).toISOString().slice(0, 10) === stamp ? stamp : null;
 }
+function runningBalance(value: unknown) {
+  const text = String(value ?? "")
+    .trim()
+    .replace(/^₹\s*/, "");
+  // Accept plain numbers and Indian or western thousands grouping.
+  const match =
+    /^(-?(?:\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})(?:\.\d{1,2})?)(?:\s*(CR|DR)\.?)?$/i.exec(text);
+  if (!match) return undefined;
+  const amount = Number(match[1].replace(/,/g, ""));
+  if (Math.abs(amount) >= 1e12) return undefined;
+  return match[2]?.toUpperCase() === "DR" ? -Math.abs(amount) : amount;
+}
 function money(value: unknown) {
-  const s = String(value ?? "")
-    .replace(/[₹,\s]/g, "")
-    .replace(/(?:CR|DR)\.?$/i, "");
-  if (s === "" || s === "-") return 0;
-  if (!/^-?\d{1,12}(\.\d{1,2})?$/.test(s)) throw new Error("Check the amounts in the statement.");
-  return Number(s);
+  const cell = String(value ?? "").trim();
+  if (!cell || cell === "-") return 0;
+  const amount = runningBalance(cell.replace(/(?:CR|DR)\.?$/i, "").trim());
+  if (amount == null || amount < 0) throw new Error("Check the amounts in the statement.");
+  return amount;
 }
-function closing(value: unknown) {
-  const text = String(value ?? "").trim();
-  if (!text || /^(?:-|N\/?A|—)$/i.test(text)) return undefined;
-  if (!/\d/.test(text)) throw new Error("Check the balances in the statement.");
-  const amount = money(text);
-  return /DR\.?$/i.test(text) ? -Math.abs(amount) : amount;
-}
-
 // Only read labelled statement metadata outside payment rows. HDFC also
 // prints a summary table with the opening figure below its column heading.
 function metadata(sheet: unknown[][], header: number) {
@@ -73,12 +76,8 @@ function metadata(sheet: unknown[][], header: number) {
     const next = row.slice(col + 1).find((v) => String(v ?? "").trim());
     const summary = /closing (?:balance|bal)/i.test(line);
     const value = inline || (summary && !/\d/.test(line) ? sheet[i + 1]?.[col] : next);
-    try {
-      const amount = closing(value);
-      if (amount != null) openings.add(Math.round(amount * 100));
-    } catch {
-      // An unrecognised label or summary is not an opening figure.
-    }
+    const amount = runningBalance(value);
+    if (amount != null) openings.add(Math.round(amount * 100));
   }
   return {
     start: [...starts][0],
@@ -164,6 +163,8 @@ function bankRows(rows: unknown[][], source: Source, through?: string) {
     return s.includes("date") && s.includes(hdfc ? "narration" : "details");
   });
   if (header === -1) throw new Error("Check the bank and statement headers.");
+  const col = hdfc ? 4 : 3;
+  let hasBalance = /bal(?:ance)?\b/i.test(String(rows[header][col + 2] ?? ""));
   const result = [];
   for (let i = header + 1; i < rows.length; i++) {
     const r = rows[i];
@@ -180,37 +181,62 @@ function bankRows(rows: unknown[][], source: Source, through?: string) {
     const description = String(r[1] ?? "")
       .replace(/\s+/g, " ")
       .trim();
-    const col = hdfc ? 4 : 3;
     if (!stamp && !/^\d/.test(cell)) continue;
     const debit = money(r[col]),
       credit = money(r[col + 1]);
-    if (!credit && !debit) continue;
+    if (!credit && !debit) {
+      if (stamp) hasBalance = false;
+      continue;
+    }
     if (!description || !stamp || debit < 0 || credit < 0 || (credit && debit))
       throw new Error("Check statement row " + (i + 1) + ".");
-    const balance = r[col + 2];
+    const balance = runningBalance(r[col + 2]);
     result.push({
       date: stamp,
       description,
       reference: String(r[2] ?? "").trim(),
       amount: debit || credit,
       type: debit ? "DEBIT" : "CREDIT",
-      balance: closing(balance),
+      balance,
     });
   }
-  if (!through) return { rows: result };
+  if (!hasBalance) for (const row of result) row.balance = undefined;
+  const { start, explicit, unclear } = metadata(rows, header);
+  if (!through) {
+    if (
+      unclear ||
+      (start && result.some((r) => r.date < start)) ||
+      (explicit != null && openingFor(result, explicit) == null)
+    ) {
+      for (const row of result) row.balance = undefined;
+    }
+    return { rows: result };
+  }
   const month = through.slice(0, 7) + "-01";
   const included = result.filter((r) => r.date >= month && r.date <= through);
   if (!included.length) throw new Error("Choose a statement with payments from this month through today.");
   if (included.length > 5000) throw new Error("Choose a statement with up to 5,000 payments.");
   const first = included.map((r) => r.date).sort()[0];
-  const { start, explicit, unclear } = metadata(rows, header);
   const partial = result.some((r) => r.date < month) || (start && start < month);
-  const conflict = unclear || (start && start > first);
+  const identities = new Set<string>();
+  const repeated = included.some((r) => {
+    const key = JSON.stringify([
+      r.reference.toLowerCase() || [r.date, r.description.toLowerCase()],
+      r.type,
+      r.amount,
+    ]);
+    if (identities.has(key)) return true;
+    identities.add(key);
+    return false;
+  });
+  const conflict = unclear || repeated || (start && start > first);
+  const opening = conflict ? null : openingFor(included, partial ? undefined : explicit);
+  if (opening == null) for (const row of included) row.balance = undefined;
   return {
     rows: included,
     first,
     openedOn: !conflict && !partial && start ? start : first,
-    opening: conflict ? null : openingFor(included, partial ? undefined : explicit),
+    opening,
     omitted: result.length - included.length,
   };
 }

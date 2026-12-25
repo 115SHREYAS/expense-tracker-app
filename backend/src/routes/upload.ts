@@ -23,6 +23,16 @@ import {
 import { amount, dateKey, day, Invalid, label, paise, write, type Db } from "../services/ledger";
 import type { Prisma, Treatment } from "../generated/prisma/client";
 
+import { bankRange } from "../services/reconciliation";
+
+async function saveRange(db: Db, range: ReturnType<typeof bankRange>) {
+  if (range)
+    await db.bankRange.createMany({
+      data: [{ ...range, firstDay: day.parse(range.firstDay), lastDay: day.parse(range.lastDay) }],
+      skipDuplicates: true,
+    });
+}
+
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -107,6 +117,7 @@ router.post("/account/:batch/commit", authenticate, json(), async (req: AuthRequ
     const account = accountForImport(req.body, plan.first, plan.last);
     await db.account.create({ data: { ...account, id: batch, userId, type: "BANK" } });
     await db.transaction.createMany({ data: plan.items });
+    await saveRange(db, plan.result.range);
     await db.accountPreview.update({ where: { id: batch }, data: { payload: null } });
   });
   res.json({ batch });
@@ -140,6 +151,7 @@ router.post("/:source", authenticate, upload.single("file"), async (req: AuthReq
       throw new Invalid("Choose the account that funded this payment");
     const plan = await prepare(db, userId, accountId, source, rows, batch);
     if (!preview && plan.items.length) await db.transaction.createMany({ data: plan.items });
+    if (!preview) await saveRange(db, plan.result.range);
     return { ...plan.result, preview };
   });
   res.json(result);
@@ -261,7 +273,20 @@ async function prepare(
     });
     if (r.reference) references.add(refKey);
   }
+  const range = bankRange(
+    accountId,
+    source,
+    rows.map((r) => ({
+      date: dateKey(r.date),
+      amount: paise(r.amount),
+      balance: r.balance == null ? null : paise(r.balance),
+      type: r.type,
+      reference: r.reference,
+      description: r.description,
+    })),
+  );
   const result = {
+    range,
     total: rows.length,
     imported: items.length,
     duplicates: rows.length - items.length,

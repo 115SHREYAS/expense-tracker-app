@@ -14,6 +14,7 @@ import {
   source,
   storedSource,
 } from "../src/services/imports";
+import { bankRange, type BankRow } from "../src/services/reconciliation";
 import { Ledger } from "./db";
 import { rules } from "./entries";
 
@@ -218,7 +219,18 @@ imports.post("/:id/rows", async (req, res) => {
     };
   });
   const fresh = staged.filter((r) => !r.duplicate);
+  let range = null;
+  if ((source === "HDFC" || source === "SBI") && offset + rows.length === job.total) {
+    const earlier = await l.rows<BankRow>(
+      `SELECT value->>'date' date,value->>'amount' amount,value->>'balance' balance,
+       value->>'type' type,value->>'reference' reference,value->>'description' description
+       FROM import_chunks k,json_each(k.rows) j WHERE k.job=? ORDER BY k.offset,j.key`,
+      id,
+    );
+    range = bankRange(accountId, source, [...earlier, ...staged]);
+  }
   const result = {
+    range,
     total: rows.length,
     imported: fresh.length,
     duplicates: rows.length - fresh.length,
@@ -287,6 +299,18 @@ imports.post("/:id/commit", async (req, res) => {
         job.accountId ?? id,
         job.source === "GPAY" ? "Google Pay" : null,
         id,
+        id,
+      ),
+    );
+    queue(
+      l.sql(
+        `INSERT INTO bank_ranges(id,accountId,source,firstDay,lastDay,opening,balance)
+       SELECT result->>'$.range.id',?,?,result->>'$.range.firstDay',result->>'$.range.lastDay',
+        CAST(round((result->>'$.range.opening')*100) AS INTEGER),
+        CAST(round((result->>'$.range.balance')*100) AS INTEGER)
+       FROM import_chunks WHERE job=? AND result->>'$.range.id' IS NOT NULL ON CONFLICT(id) DO NOTHING`,
+        job.accountId ?? id,
+        job.source,
         id,
       ),
     );

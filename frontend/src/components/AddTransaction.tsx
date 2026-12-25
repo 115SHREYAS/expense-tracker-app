@@ -227,6 +227,7 @@ function Allocate({
 }
 
 interface Props {
+  defaults?: { accountId: string; date: string };
   item?: Transaction;
   claim?: Bill;
   initial?: Kind;
@@ -236,6 +237,7 @@ interface Props {
   onClose: () => void;
 }
 function PaymentForm({
+  defaults,
   item,
   claim,
   initial,
@@ -250,7 +252,7 @@ function PaymentForm({
 }: Props & { ledger: Ledger; categories: Category[]; busy: boolean; setBusy: (busy: boolean) => void }) {
   const [kind, setKind] = useState<Kind>(initial ?? item?.kind ?? "EXPENSE");
   const [direction, setDirection] = useState(item?.type ?? (claim?.receivable ? "CREDIT" : "DEBIT"));
-  const [account, setAccount] = useState(item?.accountId ?? "");
+  const [account, setAccount] = useState(item?.accountId ?? defaults?.accountId ?? "");
   const [counter, setCounter] = useState(item?.counterId ?? "");
   const [value, setValue] = useState(String(item?.amount ?? claim?.remaining ?? ""));
   const [shared, setShared] = useState(Boolean(startShared || item?.claims.length));
@@ -398,7 +400,7 @@ function PaymentForm({
           {!item && (
             <label className="field">
               Date
-              <input type="date" name="date" required defaultValue={currentDay()} />
+              <input type="date" name="date" required defaultValue={defaults?.date ?? currentDay()} />
             </label>
           )}
           {!friend && (

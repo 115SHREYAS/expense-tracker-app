@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import crypto from "crypto";
-import { BankParser, ParsedTransaction, ParseOptions } from "./base-parser";
+import { bankAmount, runningBalance, BankParser, ParsedTransaction, ParseOptions } from "./base-parser";
 
 /**
  * SBI Bank XLSX Statement Parser
@@ -43,6 +43,7 @@ export class SbiParser implements BankParser {
     const transactions: ParsedTransaction[] = [];
     const headerIndex = this.findHeaderRow(rows);
     if (headerIndex === -1) return transactions;
+    let hasBalance = /bal(?:ance)?\b/i.test(String(rows[headerIndex][5] ?? ""));
 
     for (let i = headerIndex + 1; i < rows.length; i++) {
       const row = rows[i];
@@ -55,8 +56,10 @@ export class SbiParser implements BankParser {
 
       const parsed = this.parseRow(row);
       if (parsed) transactions.push(parsed);
+      else if (/^\d/.test(firstCell)) hasBalance = false;
     }
 
+    if (!hasBalance) for (const row of transactions) delete row.balance;
     return transactions;
   }
 
@@ -83,25 +86,25 @@ export class SbiParser implements BankParser {
     const refNo = String(row[2] || "").trim();
     const debitStr = String(row[3] || "").trim();
     const creditStr = String(row[4] || "").trim();
-    const balanceStr = String(row[5] || "").trim();
 
     if (!dateStr || !description) return null;
 
     const date = this.parseDate(dateStr);
     if (!date) return null;
 
-    const debit = this.parseAmount(debitStr);
-    const credit = this.parseAmount(creditStr);
+    const debit = bankAmount(debitStr);
+    const credit = bankAmount(creditStr);
 
+    if (debit && credit) throw new Error("Both debit and credit are present");
     if (debit === 0 && credit === 0) return null;
 
     const type = debit > 0 ? "DEBIT" : "CREDIT";
     const amount = debit > 0 ? debit : credit;
-    const balance = this.parseAmount(balanceStr);
+    const balance = runningBalance(row[5]);
 
     const hash = this.generateHash(date, description, refNo, amount, type);
 
-    return { date, description, amount, type, balance: balanceStr ? balance : undefined, reference:refNo, hash };
+    return { date, description, amount, type, balance, reference: refNo, hash };
   }
 
   private cleanDescription(raw: string): string {
@@ -134,13 +137,6 @@ export class SbiParser implements BankParser {
     }
 
     return null;
-  }
-
-  private parseAmount(str: string): number {
-    if (!str) return 0;
-    const cleaned = str.replace(/,/g, "").replace(/[^\d.]/g, "");
-    const num = parseFloat(cleaned);
-    return isNaN(num) ? 0 : num;
   }
 
   private generateHash(date: Date, description: string, refNo: string, amount: number, type: string): string {

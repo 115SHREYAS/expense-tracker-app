@@ -9,6 +9,7 @@ const tables = [
   "categories",
   "categorization_rules",
   "accounts",
+  "bank_ranges",
   "card_statements",
   "schedules",
   "savings_goals",
@@ -19,8 +20,8 @@ const tables = [
   "settlements",
   "goal_contributions",
 ];
-const money = new Set(["opening", "total", "minimum", "amount", "targetAmount", "balance"]);
-const dates = new Set(["date", "closing", "due", "openedOn", "targetDate", "start"]);
+const money = new Set(["verifiedBalance", "opening", "total", "minimum", "amount", "targetAmount", "balance"]);
+const dates = new Set(["verifiedOn", "firstDay", "lastDay", "date", "closing", "due", "openedOn", "targetDate", "start"]);
 const camel = (s) => s.replace(/_([a-z])/g, (_, x) => x.toUpperCase());
 function currency(value) {
   const str = String(value);

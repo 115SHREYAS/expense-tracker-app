@@ -236,9 +236,27 @@ model Account {
   transactions Transaction[]   @relation("source")
   transfers    Transaction[]   @relation("target")
   statements   CardStatement[]
+  ranges       BankRange[]
+  verifiedOn   DateTime?       @map("verified_on") @db.Date
+  verifiedBalance Decimal?     @map("verified_balance") @db.Decimal(14, 2)
+  verifiedDigest String?       @map("verified_digest")
 
   @@unique([userId, name])
   @@map("accounts")
+}
+
+model BankRange {
+  id        String   @id
+  accountId String   @map("account_id")
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  source    String
+  firstDay  DateTime @map("first_day") @db.Date
+  lastDay   DateTime @map("last_day") @db.Date
+  opening   Decimal  @db.Decimal(14, 2)
+  balance   Decimal  @db.Decimal(14, 2)
+
+  @@index([accountId, lastDay], map: "bank_ranges_account")
+  @@map("bank_ranges")
 }
 
 model CardStatement {

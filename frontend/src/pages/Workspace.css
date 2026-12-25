@@ -572,3 +572,39 @@ input[type="checkbox"] {
     min-height: 40px;
   }
 }
+
+.setup-prompt {
+  grid-column: 1 / -1;
+  padding: 20px;
+  background: var(--tint);
+  border-radius: 12px;
+  margin-bottom: 28px;
+}
+.setup-prompt p { margin-top: 4px; }
+.comparison > div, .check-payment {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 14px;
+  padding-block: 10px;
+}
+.comparison dd { font-weight: 580; text-align: right; }
+.comparison > div:last-child {
+  margin-top: 6px;
+  padding-top: 16px;
+  border-top: 1px solid var(--field-line);
+  font-size: 18px;
+  letter-spacing: -.03em;
+}
+.check-payments { min-width: 0; padding-block: 16px; }
+.check-payments .section-heading { margin-bottom: 14px; }
+.check-payment {
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  padding-block: 14px;
+}
+.check-payment:hover { color: var(--accent); }
+.check-payment .amount { flex-shrink: 0; }
+.check-payment small { margin-top: 4px; }
+.private .check-payment { filter: blur(7px); user-select: none; }
+.check-payment > span { min-width: 0; }

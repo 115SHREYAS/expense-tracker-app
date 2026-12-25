@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { useAuth } from "../context/useAuth";
 import { Link } from "react-router-dom";
 import { ArrowDownLeft, ArrowUpRight, CalendarDays, ChevronDown, ReceiptText, Upload } from "lucide-react";
 import api from "../lib/api";
@@ -125,7 +126,8 @@ function BudgetTracker({ end }: { end: string }) {
   const [year, monthNumber] = end.split("-").map(Number);
   const load = useCallback(
     async () =>
-      (await api.get<BudgetStatus[]>("/analytics/budget-status", { params: { month: monthNumber, year } })).data,
+      (await api.get<BudgetStatus[]>("/analytics/budget-status", { params: { month: monthNumber, year } }))
+        .data,
     [monthNumber, year],
   );
   const budgets = useResource(load);
@@ -213,6 +215,35 @@ function Recent({ items }: { items: Transaction[] }) {
   );
 }
 
+function SetupPrompt() {
+  const { user } = useAuth();
+  const key = "balance-setup-skipped:" + user?.id;
+  const [skipped, skip] = useState(() => localStorage.getItem(key) === "yes");
+  if (skipped) return null;
+  return (
+    <section className="setup-prompt section-heading">
+      <div>
+        <h2>Track your first balance</h2>
+        <p>Choose a start date, import a statement and check the closing balance.</p>
+      </div>
+      <div className="actions">
+        <button
+          className="text-button"
+          onClick={() => {
+            localStorage.setItem(key, "yes");
+            skip(true);
+          }}
+        >
+          Skip for now
+        </button>
+        <Link className="button primary" to="/accounts?setup=1">
+          Set up account
+        </Link>
+      </div>
+    </section>
+  );
+}
+
 export default function Dashboard() {
   const [period, setPeriod] = useState<Period>("month");
   const load = useCallback(() => loadDashboard(period), [period]);
@@ -246,6 +277,7 @@ export default function Dashboard() {
         <Pending {...dashboard} />
       ) : (
         <div className="dashboard-grid">
+          {!data.ledger.accounts.length && !data.ledger.unassigned && <SetupPrompt />}
           <CashFlow data={data} />
           <section className="next-strip">
             <Link to="/people">
@@ -278,11 +310,13 @@ export default function Dashboard() {
                 {data.summary.pending} pending
               </Link>
             )}
-            {!data.ledger.accounts.length && (
-              <Link className="text-button" to="/accounts">
-                Add an account to track balances
-              </Link>
-            )}
+            {data.ledger.accounts
+              .filter((a) => a.verified?.stale)
+              .map((a) => (
+                <Link key={a.id} className="text-button" to={"/accounts/check/" + a.id}>
+                  Recheck {a.name}
+                </Link>
+              ))}
           </section>
           {data.summary.transactionCount > 0 ? (
             <>

@@ -18,7 +18,7 @@ type Props = {
   busy: boolean;
   setBusy: (busy: boolean) => void;
   back: () => void;
-  done: () => void;
+  done: (id: string) => void;
 };
 
 export default function AccountStatement({ name, busy, setBusy, back, done }: Props) {
@@ -55,7 +55,7 @@ export default function AccountStatement({ name, busy, setBusy, back, done }: Pr
           opening: String(form.get("opening")),
           openedOn: String(form.get("openedOn")),
         });
-        done();
+        done(preview.batch);
       }
     } catch (err) {
       if (preview && isAxiosError(err) && (!err.response || err.response.status >= 500)) {
@@ -141,7 +141,7 @@ export default function AccountStatement({ name, busy, setBusy, back, done }: Pr
               />
             </label>
             <label className="field">
-              At start of day
+              Tracking start date
               <input
                 name="openedOn"
                 type="date"
@@ -152,9 +152,9 @@ export default function AccountStatement({ name, busy, setBusy, back, done }: Pr
               />
             </label>
           </div>
-          {statement.opening == null && (
-            <p className="muted">Check the date and enter the balance before the first payment.</p>
-          )}
+          <p className="muted">
+            {statement.opening == null ? "Enter" : "Confirm"} the balance before that day’s payments.
+          </p>
           {preview && (
             <section>
               <h3>

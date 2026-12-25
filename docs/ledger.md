@@ -27,6 +27,20 @@ The [migration](../backend/prisma/migrations/20261223000000_personal_ledger/migr
 
 After upgrading, use **Accounts → Review** to assign historical records. Choose the actual funding account before importing overlapping periods. Check **Activity → Filters → Needs review** and **Pending** across all dates. Verify old dates around month boundaries against the original statement. The migration keeps historical timestamps because their original time zone is unknown. For a rollback, restore the pre-upgrade database snapshot with the matching prior application version.
 
+## Set up and check balances
+
+From **Overview → Set up account**, add an account and choose the first day to track. Enter the balance before any payments on that date. For a card or loan, enter debt as positive. Leave the date and amount blank together to import first. **Skip for now** hides the prompt in this browser. Resume under **Accounts → Add account**, **Continue setup** or **Check balance**.
+
+For a new bank account, **Use this month’s statement** previews payments through today and lets you confirm the opening before saving the account and payments together. For any other date range, save the account first.
+
+Use **Import statement** for the account that funded the payments. A complete HDFC or SBI sequence with at least two rows and one consistent order can suggest an opening on the first payment date and a close on the last. Check the dates, select **Review suggested opening** and save only if correct. Reimporting an overlapping file can supply these figures even when payments were already imported. Existing openings stay in place. Older imports without saved statement figures can be checked manually.
+
+Choose a statement or enter an end date and closing amount. The check includes the full account movement of shared purchases, transfers and payments awaiting classification. It excludes matched copies and pending payments. Resolve pending payments in Activity. If a payment is missing, add it only after checking the account and statement. Payments before the start remain in Activity and are excluded from the balance.
+
+**Verify balance** saves the most recent matching close without creating transactions. Changes to the opening or earlier account movements flag that check for review. A later payment leaves it intact. Card issuer estimates remain separate from the tracker’s debt calculation.
+
+The PostgreSQL and D1 reconciliation migrations add optional verification fields and a table for statement figures. Existing accounts start unverified. Apply the matching migration before starting the updated API.
+
 ## Friends
 
 Add friends in **People**. Select a name to see balances and bills for that person, including settled bills when **Show settled** is on. Names also work for past bills. Matching ignores case and repeated spaces, so give people who share a name distinct labels. Removing a saved friend leaves all bills and repayments intact.

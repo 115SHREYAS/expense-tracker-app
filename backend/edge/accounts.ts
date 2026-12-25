@@ -14,6 +14,29 @@ import {
   today,
 } from "../src/services/domain";
 import { Ledger } from "./db";
+import {
+  type Basis,
+  type Movement,
+  checkDate,
+  lastCheck,
+  reconcile,
+  verification,
+  verify,
+} from "../src/services/reconciliation";
+
+const columns = "t.id,t.accountId,t.counterId,t.date,t.kind,t.type,t.amount,t.description";
+async function loadCheck(l: Ledger, id: string, date: string) {
+  const account = await l.one<Basis>("SELECT * FROM accounts WHERE userId=? AND id=?", l.user, id);
+  if (!account) throw new Invalid("Choose one of your accounts");
+  const rows = await l.rows<Movement>(
+    `SELECT ${columns} FROM transactions t WHERE userId=? AND (accountId=? OR counterId=?) AND date<=?`,
+    l.user,
+    id,
+    id,
+    date,
+  );
+  return { account, rows };
+}
 export const accounts = Router();
 const uuid = () => crypto.randomUUID();
 
@@ -22,47 +45,58 @@ accounts.get("/", async (_, res) => {
     u = l.user,
     date = today(),
     now = day.parse(date);
-  const [list, statements, shares, schedules, goals, unassigned, friends] = await Promise.all([
-    l.rows<{ id: string; type: string; opening: number | null; change: number }>(
-      `WITH changes AS (
+  const [list, statements, shares, schedules, goals, unassigned, friends, ranges, history] =
+    await Promise.all([
+      l.rows<Basis & { name: string; change: number }>(
+        `WITH changes AS (
  SELECT m.accountId,SUM(m.value) delta FROM movements m JOIN accounts a ON m.accountId=a.id
  WHERE m.userId=? AND m.date<=? AND (a.openedOn IS NULL OR m.date>=a.openedOn) GROUP BY m.accountId)
  SELECT a.*,coalesce(c.delta,0)*CASE WHEN a.type IN ('CARD','LOAN') THEN -1 ELSE 1 END AS change
  FROM accounts a LEFT JOIN changes c ON a.id=c.accountId WHERE a.userId=? ORDER BY name`,
-      u,
-      date,
-      u,
-    ),
-    l.rows<{ accountId: string; total: number; minimum: number; paid: number; unbilled: number }>(
-      `WITH periods AS (
+        u,
+        date,
+        u,
+      ),
+      l.rows<{ accountId: string; total: number; minimum: number; paid: number; unbilled: number }>(
+        `WITH periods AS (
  SELECT s.*,lead(s.closing,1,?) OVER(PARTITION BY s.accountId ORDER BY s.closing) AS nextDate FROM card_statements s JOIN accounts a ON a.id=s.accountId WHERE a.userId=?)
  SELECT p.id,p.accountId,p.closing,p.due,p.total,p.minimum,
  SUM(CASE WHEN m.kind='TRANSFER' AND m.value>0 THEN m.value ELSE 0 END) paid,
  -SUM(CASE WHEN m.kind!='TRANSFER' OR m.value<0 THEN m.value ELSE 0 END) unbilled
  FROM periods p LEFT JOIN movements m ON m.accountId=p.accountId AND m.userId=? AND m.date>p.closing AND m.date<=p.nextDate AND m.date<=?
  GROUP BY p.id ORDER BY p.closing DESC`,
-      date,
-      u,
-      u,
-      date,
-    ),
-    l.rows<{ amount: number; receipts: string; receivable: number }>(
-      `SELECT c.id,c.person,c.amount,t.id billId,t.description bill,t.date,t.externalBill,t.kind='EXPENSE' receivable,
+        date,
+        u,
+        u,
+        date,
+      ),
+      l.rows<{ amount: number; receipts: string; receivable: number }>(
+        `SELECT c.id,c.person,c.amount,t.id billId,t.description bill,t.date,t.externalBill,t.kind='EXPENSE' receivable,
  (SELECT json_group_array(json_object('id',s.transactionId,'amount',s.amount/100.0)) FROM settlements s WHERE s.claimId=c.id) receipts
  FROM claims c JOIN transactions t ON t.id=c.transactionId WHERE t.userId=? ORDER BY t.date,c.person`,
-      u,
-    ),
-    l.rows<{ start: string; months: number | null; amount: number; matched: string }>(
-      `SELECT s.*, (SELECT json_group_array(DISTINCT substr(t.date,1,7)) FROM transactions t WHERE t.scheduleId=s.id AND t.userId=s.userId AND t.kind NOT IN ('PENDING','MATCHED','REVIEW')) matched FROM schedules s WHERE userId=? ORDER BY start`,
-      u,
-    ),
-    l.rows("SELECT id,name FROM savings_goals WHERE userId=?", u),
-    l.one<{ n: number }>(
-      "SELECT COUNT(*) n FROM transactions WHERE userId=? AND accountId IS NULL AND kind NOT IN ('FRIEND','MATCHED')",
-      u,
-    ),
-    l.rows("SELECT id,name FROM friends WHERE userId=? ORDER BY nameKey", u),
-  ]);
+        u,
+      ),
+      l.rows<{ start: string; months: number | null; amount: number; matched: string }>(
+        `SELECT s.*, (SELECT json_group_array(DISTINCT substr(t.date,1,7)) FROM transactions t WHERE t.scheduleId=s.id AND t.userId=s.userId AND t.kind NOT IN ('PENDING','MATCHED','REVIEW')) matched FROM schedules s WHERE userId=? ORDER BY start`,
+        u,
+      ),
+      l.rows("SELECT id,name FROM savings_goals WHERE userId=?", u),
+      l.one<{ n: number }>(
+        "SELECT COUNT(*) n FROM transactions WHERE userId=? AND accountId IS NULL AND kind NOT IN ('FRIEND','MATCHED')",
+        u,
+      ),
+      l.rows("SELECT id,name FROM friends WHERE userId=? ORDER BY nameKey", u),
+      l.rows<{ accountId: string }>(
+        `SELECT b.id,b.accountId,b.source,b.firstDay,b.lastDay,b.opening/100.0 opening,b.balance/100.0 balance
+    FROM bank_ranges b JOIN accounts a ON b.accountId=a.id WHERE a.userId=? ORDER BY lastDay DESC`,
+        u,
+      ),
+      l.rows<Movement>(
+        `SELECT ${columns} FROM transactions t WHERE t.userId=? AND EXISTS
+    (SELECT 1 FROM accounts a WHERE a.userId=t.userId AND a.verifiedOn>=t.date AND (a.id=t.accountId OR a.id=t.counterId))`,
+        u,
+      ),
+    ]);
   const balances = list.map((a) => {
     const bills = statements
       .filter((s) => s.accountId === a.id)
@@ -76,11 +110,16 @@ accounts.get("/", async (_, res) => {
         outstanding: rupees(s.total + s.unbilled - s.paid),
       }));
     return {
-      ...a,
+      id: a.id,
+      type: a.type,
+      name: a.name,
+      openedOn: a.openedOn,
+      ranges: ranges.filter((r) => r.accountId === a.id),
+      verified: lastCheck(a, history),
       statements: bills,
       change: rupees(a.change),
       opening: a.opening === null ? null : rupees(a.opening),
-      balance: bills[0]?.outstanding ?? (a.opening === null ? null : rupees(a.opening + a.change)),
+      balance: a.opening === null ? null : rupees(a.opening + a.change),
     };
   });
   const claims = shares.map((c) => {
@@ -178,16 +217,53 @@ accounts.put("/accounts/:id", async (req, res) => {
     id = label.parse(req.params.id);
   const d = z.object(opening).parse(req.body);
   if (dateKey(d.openedOn) > today()) throw new Invalid("Opening date cannot be in the future");
-  const row = await l.one(
-    "UPDATE accounts SET name=?,opening=?,openedOn=? WHERE id=? AND userId=? RETURNING id,name,type,opening/100.0 opening,openedOn",
-    d.name,
-    paise(d.opening),
-    dateKey(d.openedOn),
-    id,
-    l.user,
+  await l.change(async (queue) => {
+    await l.account(id);
+    queue(
+      l.sql(
+        "UPDATE accounts SET name=?,opening=?,openedOn=? WHERE id=? AND userId=?",
+        d.name,
+        paise(d.opening),
+        dateKey(d.openedOn),
+        id,
+        l.user,
+      ),
+    );
+  });
+  res.json(
+    await l.one(
+      "SELECT id,name,type,opening/100.0 opening,openedOn FROM accounts WHERE id=? AND userId=?",
+      id,
+      l.user,
+    ),
   );
-  if (!row) throw new Invalid("Choose one of your accounts");
-  res.json(row);
+});
+accounts.get("/accounts/:id/reconcile", async (req, res) => {
+  const date = checkDate.parse(req.query.date);
+  const { account, rows } = await loadCheck(res.locals.ledger, label.parse(req.params.id), date);
+  res.json(reconcile(account, rows, date));
+});
+accounts.post("/accounts/:id/reconcile", async (req, res) => {
+  const l: Ledger = res.locals.ledger,
+    id = label.parse(req.params.id),
+    input = verification.parse(req.body);
+  res.json(
+    await l.change(async (queue) => {
+      const { account, rows } = await loadCheck(l, id, input.date);
+      const result = verify(account, rows, input);
+      queue(
+        l.sql(
+          "UPDATE accounts SET verifiedOn=?,verifiedBalance=?,verifiedDigest=? WHERE userId=? AND id=?",
+          input.date,
+          paise(input.balance),
+          input.token,
+          l.user,
+          id,
+        ),
+      );
+      return result;
+    }),
+  );
 });
 accounts.post("/statements", async (req, res) => {
   const l: Ledger = res.locals.ledger;

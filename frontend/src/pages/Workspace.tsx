@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { CalendarDays, CreditCard, Landmark, Pencil, Plus, Upload, Users, Wallet, X } from "lucide-react";
 import api, { errorMessage } from "../lib/api";
 import {
@@ -11,6 +11,7 @@ import {
   personKey,
   transactionDate,
   type Account,
+  type BankRange,
   type Bill,
   type Friend,
 } from "../lib/finance";
@@ -22,11 +23,25 @@ import Budgets from "./Budgets";
 import Goals from "./Goals";
 
 type Edit =
-  { kind: "accounts"; account?: Account } | { kind: "statements"; account: Account } | { kind: "schedules" };
-function Editor({ edit, close, saved }: { edit: Edit; close: () => void; saved: () => void }) {
+  | { kind: "accounts"; account?: Account; suggestion?: BankRange }
+  | { kind: "statements"; account: Account }
+  | { kind: "schedules" };
+export function Editor({
+  edit,
+  close,
+  saved,
+}: {
+  edit: Edit;
+  close: () => void;
+  saved: (createdId?: string) => void;
+}) {
+  const account = edit.kind === "accounts" ? edit.account : undefined;
+  const [type, setType] = useState(account?.type ?? "BANK");
+  const suggestion = edit.kind === "accounts" ? edit.suggestion : undefined;
+  const [opening, setOpening] = useState(String(account?.opening ?? suggestion?.opening ?? ""));
+  const [start, setStart] = useState(account?.openedOn?.slice(0, 10) ?? suggestion?.firstDay ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [type, setType] = useState("BANK");
   const [name, setName] = useState("");
   const [statement, setStatement] = useState(false);
   const title =
@@ -43,12 +58,17 @@ function Editor({ edit, close, saved }: { edit: Edit; close: () => void; saved: 
     setError("");
     const data = Object.fromEntries(new FormData(e.currentTarget));
     try {
-      if (edit.kind === "accounts" && edit.account) await api.put("/ledger/accounts/" + edit.account.id, data);
-      else
-        await api.post(
+      if (edit.kind === "accounts" && edit.account)
+        await api.put("/ledger/accounts/" + edit.account.id, data);
+      else {
+        const response = await api.post<{ id: string }>(
           "/ledger/" + edit.kind,
           Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v || null])),
         );
+        close();
+        saved(edit.kind === "accounts" ? response.data.id : undefined);
+        return;
+      }
       saved();
       close();
     } catch (err) {
@@ -64,7 +84,7 @@ function Editor({ edit, close, saved }: { edit: Edit; close: () => void; saved: 
           busy={busy}
           setBusy={setBusy}
           back={() => setStatement(false)}
-          done={() => { saved(); close(); }}
+          done={(id) => { close(); saved(id); }}
         />
       )}
       <form className={statement ? "hidden" : "form-stack"} onSubmit={submit}>
@@ -100,30 +120,64 @@ function Editor({ edit, close, saved }: { edit: Edit; close: () => void; saved: 
             )}
             <div className="form-pair">
               <label className="field">
-                Opening balance (₹)
+                Tracking start date
+                <input
+                  type="date"
+                  name="openedOn"
+                  required={Boolean(edit.account) || opening !== ""}
+                  value={start}
+                  onChange={(e) => setStart(e.target.value)}
+                  max={currentDay()}
+                />
+              </label>
+              <label className="field">
+                {type === "CARD" || type === "LOAN" ? "Opening debt (₹)" : "Opening balance (₹)"}
                 <input
                   type="number"
                   step=".01"
                   name="opening"
-                  required={Boolean(edit.account)}
-                  defaultValue={edit.account?.opening ?? ""}
-                />
-              </label>
-              <label className="field">
-                At start of day
-                <input
-                  type="date"
-                  name="openedOn"
-                  required={Boolean(edit.account)}
-                  defaultValue={edit.account?.openedOn?.slice(0, 10)}
-                  max={currentDay()}
+                  value={opening}
+                  onChange={(e) => setOpening(e.target.value)}
+                  required={Boolean(edit.account) || start !== ""}
                 />
               </label>
             </div>
             <p className="muted">
-              For cards and loans enter the amount owed as a positive number. Leave both fields empty on a new
-              account to track movement only.
+              Before that day’s transactions.
+              {(type === "CARD" || type === "LOAN") && " Enter debt as positive."}
+              {!edit.account && " Leave both blank to set later."}
             </p>
+            {suggestion && (
+              <small>
+                Suggested from {suggestion.source}. Check the start date and amount before saving.
+              </small>
+            )}
+            {account?.verified &&
+              (start !== account.openedOn?.slice(0, 10) || Number(opening) !== account.opening) && (
+                <p className="danger">Changing the opening requires a new balance check.</p>
+              )}
+            {account && account.ranges.length > (suggestion ? 1 : 0) && (
+              <label className="field">
+                Suggested opening
+                <select
+                  value=""
+                  onChange={(e) => {
+                    const r = account.ranges.find((r) => r.id === e.target.value);
+                    if (r) {
+                      setOpening(String(r.opening));
+                      setStart(r.firstDay);
+                    }
+                  }}
+                >
+                  <option value="">Choose from a statement</option>
+                  {account.ranges.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.source} · {money(r.opening)} before {transactionDate(r.firstDay)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </>
         )}
         {edit.kind === "statements" && (
@@ -187,7 +241,9 @@ function Editor({ edit, close, saved }: { edit: Edit; close: () => void; saved: 
 
 export function Accounts() {
   const state = useResource(getLedger);
-  const [edit, set] = useState<Edit | null>(null);
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const [edit, set] = useState<Edit | null>(() => (params.has("setup") ? { kind: "accounts" } : null));
   const data = state.data;
   return (
     <>
@@ -252,7 +308,7 @@ export function Accounts() {
                           {a.balance === null
                             ? "Net change"
                             : card || a.type === "LOAN"
-                              ? "Estimated outstanding"
+                              ? "Tracked debt"
                               : "Tracked balance"}
                         </span>
                         <strong className="numbers">{money(a.balance ?? a.change)}</strong>
@@ -262,7 +318,9 @@ export function Accounts() {
                           <div className="section-heading">
                             <b className="numbers">{money(s.remaining)} left to pay</b>
                             <span
-                              className={s.remaining && s.due.slice(0, 10) < currentDay() ? "danger" : "muted"}
+                              className={
+                                s.remaining && s.due.slice(0, 10) < currentDay() ? "danger" : "muted"
+                              }
                             >
                               Due {transactionDate(s.due)}
                             </span>
@@ -270,6 +328,7 @@ export function Accounts() {
                           <Progress value={s.total ? (s.paid / s.total) * 100 : 100} />
                           <dl className="figures">
                             {[
+                              ["Issuer estimate", s.outstanding],
                               ["Billed", s.total],
                               ["Minimum", s.minimum],
                               ["Paid", s.paid],
@@ -297,7 +356,16 @@ export function Accounts() {
                           {card ? " · Add your latest statement for due dates." : ""}
                         </p>
                       )}
+                      {a.verified && (
+                        <p className={a.verified.stale ? "danger" : "received"}>
+                          {a.verified.stale ? "Activity changed · Recheck" : "Verified"}{" "}
+                          {money(a.verified.balance)} · {transactionDate(a.verified.date)}
+                        </p>
+                      )}
                       <div className="actions">
+                        <Link className="button" to={"/accounts/check/" + a.id}>
+                          {a.opening === null ? "Continue setup" : "Check balance"}
+                        </Link>
                         <Link className="text-button" to={"/transactions?accountId=" + a.id}>
                           View activity
                         </Link>
@@ -315,7 +383,19 @@ export function Accounts() {
           )}
         </>
       )}
-      {edit && <Editor edit={edit} close={() => set(null)} saved={state.refresh} />}
+      {edit && (
+        <Editor
+          edit={edit}
+          close={() => {
+            set(null);
+            if (params.has("setup")) setParams({}, { replace: true });
+          }}
+          saved={(id) => {
+            if (id) navigate("/accounts/check/" + id, { replace: params.has("setup") });
+            else state.refresh();
+          }}
+        />
+      )}
     </>
   );
 }
@@ -431,7 +511,12 @@ function Friends({
             Everyone
           </button>
           {friends.map((f) => (
-            <button type="button" key={f.id} aria-pressed={f.id === selected?.id} onClick={() => select(f.id)}>
+            <button
+              type="button"
+              key={f.id}
+              aria-pressed={f.id === selected?.id}
+              onClick={() => select(f.id)}
+            >
               {f.name}
             </button>
           ))}
@@ -508,7 +593,9 @@ export function People() {
                 <section key={String(incoming)}>
                   <div className="account-balance">
                     <h2>{incoming ? "Owed to you" : "You owe"}</h2>
-                    <strong className={"numbers" + (incoming ? " received" : "")}>{money(total / 100)}</strong>
+                    <strong className={"numbers" + (incoming ? " received" : "")}>
+                      {money(total / 100)}
+                    </strong>
                   </div>
                   {bills.length ? (
                     <ul>
