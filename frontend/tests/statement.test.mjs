@@ -5,6 +5,7 @@ import { Worker } from "node:worker_threads";
 import { pathToFileURL } from "node:url";
 import XLSX from "xlsx-populate";
 import * as Sheet from "@e965/xlsx";
+import { readFileSync } from "node:fs";
 
 // Exercise the actual production bundle, including browser-only decryption.
 const file = readdirSync("dist/assets").find((f) => /^statement.worker-.*\.js$/.test(f));
@@ -48,6 +49,13 @@ test("CSV preserves paise and HDFC preserves the statement date", async () => {
   );
   const hdfc = await parse("HDFC", Sheet.write(book, { type: "buffer", bookType: "xls" }));
   assert.equal(hdfc.rows[0].date, "2026-09-01");
+});
+test("manual UPI template keeps app labels and works without an App column", async () => {
+  const result = await parse("UPI", readFileSync("public/upi.csv"));
+  assert.deepEqual(result.rows.map((row) => row.app), ["Samsung Wallet", "Google Pay"]);
+  const old = await parse("UPI", "Date,Description,Amount,Type,Reference\n2026-08-29,Cafe,50,DEBIT,001\n");
+  assert.equal(old.rows[0].app, "");
+  assert.equal(old.rows[0].reference, "001");
 });
 test("protected SBI file stays readable in the browser bundle", async () => {
   const book = await XLSX.fromBlankAsync();

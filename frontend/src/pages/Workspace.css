@@ -339,6 +339,50 @@ input[type="checkbox"] {
   border-radius: 8px;
   margin-bottom: 20px;
 }
+.friends {
+  display: grid;
+  gap: 15px;
+  border-block: 1px solid var(--line);
+  padding-block: 18px;
+  margin-bottom: 20px;
+}
+.friends form, .friend-options {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.friends form {
+  width: min(100%, 380px);
+}
+.friend-options {
+  flex-wrap: wrap;
+}
+.friend-options button[aria-pressed] {
+  padding: 7px 13px;
+  border: 1px solid var(--field-line);
+  border-radius: 18px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  font-weight: 550;
+  font-size: 13px;
+}
+.friend-options button[aria-pressed]:hover {
+  background: var(--soft);
+}
+.friend-options button[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.friend-options .danger {
+  margin-left: auto;
+}
+.share-fields .friend-options {
+  max-height: 130px;
+  overflow: auto;
+  padding: 4px;
+}
 .people-columns {
   gap: clamp(24px, 5vw, 68px);
 }
@@ -420,10 +464,6 @@ input[type="checkbox"] {
   border-bottom: 1px solid var(--line);
   justify-content: space-between;
   overflow-wrap: anywhere;
-}
-.bank-mark.CARD,
-.bank-mark.GPAY {
-  display: none;
 }
 @media (max-width: 850px) {
   .account-grid,

@@ -27,11 +27,17 @@ The [migration](../backend/prisma/migrations/20261223000000_personal_ledger/migr
 
 After upgrading, use **Accounts → Review** to assign historical records. Choose the actual funding account before importing overlapping periods. Check **Activity → Filters → Needs review** and **Pending** across all dates. Verify old dates around month boundaries against the original statement. The migration keeps historical timestamps because their original time zone is unknown. For a rollback, restore the pre-upgrade database snapshot with the matching prior application version.
 
+## Friends
+
+Add friends in **People**. Select a name to see balances and bills for that person, including settled bills when **Show settled** is on. Names also work for past bills. Matching ignores case and repeated spaces, so give people who share a name distinct labels. Removing a saved friend leaves all bills and repayments intact.
+
+Choose **New split bill** to enter a purchase once. For a purchase already in Activity, open **Edit or share** on the original. Select saved friends or type names for a one-off split.
+
 ## Record a shared dinner
 
 1. Add your bank account and credit card under **Accounts**. Opening amounts are optional. A positive opening card amount means debt.
 2. Import the purchase or add ₹6,000 in **Activity**. Choose the card as the account. UPI can be the method and Google Pay the app even for a card purchase.
-3. On an existing row, choose **Edit or share → Share with people**. Equal starts with you and five others. Custom accepts exact amounts, percentages or item rows. Repeat a name to group items. Enter any tax, discount or tip in the final shares. Rounding goes to participants in stable order, beginning with you.
+3. On an existing row, choose **Edit or share → Share with people**. For an equal split, select five friends to divide the bill six ways including yourself. Custom accepts exact amounts, percentages or item rows. Repeat a name to group items. Enter any tax, discount or tip in the final shares. Rounding goes to participants in stable order, beginning with you.
 4. If Splitwise already holds the detail, use **I know my share**, enter ₹1,000 and optionally name the group and enter a unique external bill reference. This keeps one ₹5,000 group balance. Use equal or custom sharing for individual balances.
 5. For an imported ₹1,000 receipt, open that row, choose **Repayment** and select the matching share. Use **People → Record receipt** only when a payment is missing from Activity. Edit the amount for a partial receipt. For a net settlement, select both the money owed to you and what you owe. The difference must equal the actual payment.
 6. Record paying the card as **Transfer** from the bank to the card. If the matching card credit is already in Activity, select it as the other side. If it arrives later, use **Match existing payment** on the credit and choose the original transfer.
@@ -40,10 +46,28 @@ The expected result is ₹1,000 in dining, no income and no second expense on pa
 
 **Undo match** releases a linked receipt or transfer. For a paired transfer, undo the matched copy first. Detach repayments before changing the people or amounts on the original bill. A category correction alone keeps settled shares intact. **Divide by category** allocates your own portion only.
 
-## Imports and planning
+## Which file to use
 
-- HDFC and SBI use the existing statement spreadsheet layouts. SBI supports the password field. For cards and Google Pay, adapt verified transactions to the [CSV template](../frontend/public/payments.csv). Replace the example rows, keep the headings, use ISO dates and positive amounts, and include stable references when available. The template is for manual import. There is no automatic Google Pay or Splitwise connection.
-- **Preview import** shows counts and a sample. Exact repeated rows for the same account and source are skipped. Potential duplicates enter **Pending** and affect no totals. These include same-amount Google Pay and bank entries on the same account within a day of each other. Confirm the match or classify each genuine payment separately. A linked duplicate stays visible, and you can still share the original purchase. **Needs review** changes the account balance while keeping income and spending unchanged.
+Start in **Activity → Import**. Choose one account per file. There is no background sync. After you select a file, the tracker reads each payment, suggests a payment method and category, and checks for repeats. Preview the results before confirming.
+
+| Where the payment posted | File to use | Account to select |
+| --- | --- | --- |
+| HDFC bank account | HDFC XLS or XLSX | The matching bank account |
+| SBI bank account | SBI XLSX, with the password if needed | The matching bank account |
+| Credit card, including UPI on a RuPay card | Convert the card transactions to the [card CSV template](../frontend/public/payments.csv) | That credit card |
+| Missing UPI payments without a usable statement | Add one in Activity or fill the [manual UPI template](../frontend/public/upi.csv) | The bank, card or wallet that paid |
+
+For example, if Samsung Wallet and Google Pay both use HDFC savings, upload that HDFC statement once. The bank is the source, HDFC savings is the account, UPI is the payment method, and Samsung Wallet or Google Pay is an optional app label. Bank descriptions often omit the app. In **Activity → Edit or share**, set the method and app on the existing payment. Search Activity by app name to find tagged rows. A card purchase belongs to the card. Record the bank payment of the card bill as a transfer.
+
+For either CSV, keep the headers, replace the examples with completed payments, and use YYYY-MM-DD dates, positive rupee amounts and DEBIT or CREDIT. Preserve the UPI transaction ID as text in Reference when available. The UPI template accepts an optional App per row, including Samsung Wallet, Google Pay, PhonePe, Paytm or another name. Separate files by funding account. Older five-column templates also work, with the app left blank.
+
+[Google Pay India](https://support.google.com/pay/india/answer/7430307?hl=en) offers a PDF statement under **See transaction history → More → Get Statement**. [Samsung India](https://www.samsung.com/in/samsung-pay/) describes viewing UPI history under **Bank Card → Transactions → View all**. Use those histories to check details against the statement. The tracker cannot read these screens, PDFs or Google Takeout archives directly.
+
+## Reviewing imports and planning
+
+- **Preview import** shows counts and a sample. Exact repeats from the same source and account are skipped. A repeated reference with the same amount and direction can flag a possible match. Across a manual UPI file and a statement on the same account, the same amount and direction within one day also flags a match, even with different descriptions. These checks work in either upload order. They can miss delayed payments without matching references.
+- **Pending** rows affect no totals. Check the ID and amount in Activity. Use **Match existing payment** for a copy, or classify each genuine payment separately. A linked copy stays visible. **Needs review** changes the account balance while keeping income and spending unchanged.
+- **Manual payment followed by a statement**. Choose the actual account when entering the payment and include the transaction reference if available. For a ₹900 dinner shared three ways, enter the full ₹900 and split it. A same-account ₹900 debit posted within one day is held as a possible copy. Match it to the original manual entry to retain your ₹300 expense and ₹600 receivable. An unassigned entry or a longer posting delay can escape detection.
 - **Refund** links a credit to an expense and reduces spending on the refund date. If friends already settled, share the refund to track the amount you owe them. For a reversed payment, link the credit and retain any successful retry as a separate purchase.
 - **Accounts → Add statement** uses issuer totals and dates. Entering a statement does not create an expense. Outstanding and remaining amounts are estimates based on recorded payments and purchases. Verify them with the issuer. An unknown opening balance shows net change only.
 - **Plan → Recurring** tracks monthly forecasts, including fixed-length EMIs. Link a posted entry to a forecast in Activity to advance the current month. Record loan principal as a transfer and interest or fees as separate expenses. Forecasts do not move money or initiate payments.

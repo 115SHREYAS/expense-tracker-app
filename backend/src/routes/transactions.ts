@@ -92,6 +92,16 @@ router.patch("/:id", async (req: AuthRequest, res) => {
     let row = await entry(db, userId, label.parse(req.params.id));
     if (input.revision !== undefined && input.revision !== row.revision)
       throw new Invalid("This payment changed. Refresh and try again.", 409);
+    if (
+      (input.app !== undefined && input.app !== row.app) ||
+      (input.paymentMode !== undefined && input.paymentMode !== row.paymentMode)
+    ) {
+      row = await db.transaction.update({
+        where: { id: row.id },
+        data: { app: input.app, paymentMode: input.paymentMode, revision: { increment: 1 } },
+        include,
+      });
+    }
     if (input.categoryId !== undefined && input.categoryId !== row.categoryId) {
       if (row.isSplit) throw new Invalid("Remove the category split first");
       await categoryAllowed(db, userId, input.categoryId);

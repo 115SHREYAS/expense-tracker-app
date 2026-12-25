@@ -4,12 +4,15 @@ import { CalendarDays, CreditCard, Landmark, Pencil, Plus, Upload, Users, Wallet
 import api, { errorMessage } from "../lib/api";
 import {
   accountTypes,
+  cents,
   currentDay,
   getLedger,
   money,
+  personKey,
   transactionDate,
   type Account,
   type Bill,
+  type Friend,
 } from "../lib/finance";
 import { useResource } from "../lib/useResource";
 import { Dialog, Notice, Pending, Progress } from "../components/UI";
@@ -262,8 +265,8 @@ export function Accounts() {
                             <summary>Statements ({a.statements.length})</summary>
                             {a.statements.map((r) => (
                               <p key={r.id}>
-                                {transactionDate(r.closing)} · {money(r.total)} billed · {money(r.paid)} paid this
-                                cycle
+                                {transactionDate(r.closing)} · {money(r.total)} billed · {money(r.paid)} paid
+                                this cycle
                               </p>
                             ))}
                           </details>
@@ -331,28 +334,146 @@ function Person({ bill: b, refresh }: { bill: Bill; refresh: () => void }) {
     </li>
   );
 }
+function Friends({
+  friends,
+  selected,
+  select,
+  refresh,
+}: {
+  friends: Friend[];
+  selected?: Friend;
+  select: (id: string) => void;
+  refresh: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function save(remove?: Friend) {
+    if (busy) return;
+    setError("");
+    if (!remove && friends.some((f) => personKey(f.name) === personKey(name))) {
+      setError("This friend is already on your list.");
+      return;
+    }
+    if (
+      remove &&
+      !window.confirm("Remove " + remove.name + " from friends? Past bills and balances will stay.")
+    )
+      return;
+    setBusy(true);
+    try {
+      if (remove) {
+        await api.delete("/ledger/friends/" + remove.id);
+        select("");
+      } else {
+        await api.post("/ledger/friends", { name });
+        setName("");
+      }
+      refresh();
+    } catch (err) {
+      setError(errorMessage(err, "Could not update friends."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="friends" aria-label="Friends">
+      <div className="section-heading">
+        <h2>Friends</h2>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <input
+            aria-label="Friend name"
+            placeholder="Friend name"
+            required
+            maxLength={160}
+            disabled={busy}
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setError("");
+            }}
+          />
+          <button className="button" disabled={!name.trim() || busy}>
+            <Plus size={16} />
+            Add friend
+          </button>
+        </form>
+      </div>
+      {error && <Notice>{error}</Notice>}
+      {friends.length > 0 && (
+        <div className="friend-options" role="group" aria-label="Filter bills by friend">
+          <button type="button" aria-pressed={!selected} onClick={() => select("")}>
+            Everyone
+          </button>
+          {friends.map((f) => (
+            <button type="button" key={f.id} aria-pressed={f.id === selected?.id} onClick={() => select(f.id)}>
+              {f.name}
+            </button>
+          ))}
+          {selected && (
+            <button
+              type="button"
+              className="text-button danger"
+              disabled={busy}
+              onClick={() => void save(selected)}
+            >
+              Remove friend
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function People() {
   const state = useResource(getLedger);
   const [history, setHistory] = useState(false);
+  const [friendId, selectFriend] = useState("");
   const data = state.data;
+  const selected = data?.friends.find((f) => f.id === friendId);
+  const claims =
+    data?.claims.filter((c) => !selected || personKey(c.person) === personKey(selected.name)) ?? [];
   return (
     <>
       <div className="page-heading">
         <h1>People</h1>
         <div className="actions">
           <Link className="button" to="/transactions">
-            Share a payment
+            Split existing payment
           </Link>
-          <AddTransaction initial="FRIEND" label="Someone paid for me" onAdded={state.refresh} />
+          <AddTransaction
+            initial="FRIEND"
+            friendName={selected?.name}
+            label="Someone paid for me"
+            onAdded={state.refresh}
+          />
+          <AddTransaction
+            startShared
+            friendName={selected?.name}
+            label="New split bill"
+            onAdded={state.refresh}
+          />
         </div>
       </div>
       {!data ? (
         <Pending {...state} />
       ) : (
         <>
+          <Friends friends={data.friends} selected={selected} select={selectFriend} refresh={state.refresh} />
           <div className="actions mb-5">
-            {data.claims.filter((c) => c.remaining > 0).length > 1 && (
-              <AddTransaction initial="SETTLEMENT" label="Settle several bills" onAdded={state.refresh} />
+            {claims.filter((c) => c.remaining > 0).length > 1 && (
+              <AddTransaction
+                initial="SETTLEMENT"
+                friendName={selected?.name}
+                label="Settle several bills"
+                onAdded={state.refresh}
+              />
             )}
             <label className="check">
               <input type="checkbox" checked={history} onChange={(e) => setHistory(e.target.checked)} />
@@ -361,14 +482,13 @@ export function People() {
           </div>
           <div className="people-columns">
             {[true, false].map((incoming) => {
-              const bills = data.claims.filter((c) => c.receivable === incoming && (history || c.remaining > 0));
+              const bills = claims.filter((c) => c.receivable === incoming && (history || c.remaining > 0));
+              const total = bills.reduce((sum, bill) => sum + cents(bill.remaining), 0);
               return (
                 <section key={String(incoming)}>
                   <div className="account-balance">
                     <h2>{incoming ? "Owed to you" : "You owe"}</h2>
-                    <strong className={"numbers" + (incoming ? " received" : "")}>
-                      {money(incoming ? data.toCollect : data.toPay)}
-                    </strong>
+                    <strong className={"numbers" + (incoming ? " received" : "")}>{money(total / 100)}</strong>
                   </div>
                   {bills.length ? (
                     <ul>
@@ -379,11 +499,7 @@ export function People() {
                   ) : (
                     <div className="quiet">
                       <Users size={20} />
-                      <p>
-                        {incoming
-                          ? "Share a purchase in Activity to track repayments."
-                          : "You have no outstanding payments to friends."}
-                      </p>
+                      <p>{history ? "No bills" : "No outstanding bills"}</p>
                     </div>
                   )}
                 </section>

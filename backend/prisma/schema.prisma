@@ -17,8 +17,20 @@ model User {
   savingsGoals SavingsGoal[]
   accounts     Account[]
   schedules    Schedule[]
+  friends      Friend[]
 
   @@map("users")
+}
+
+model Friend {
+  id      String @id @default(uuid())
+  userId  String @map("user_id")
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name    String
+  nameKey String @map("name_key")
+
+  @@unique([userId, nameKey])
+  @@map("friends")
 }
 
 model SavingsGoal {

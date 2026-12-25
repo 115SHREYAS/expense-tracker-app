@@ -214,6 +214,30 @@ export function scenarios(api: ReturnType<typeof supertest>, auth: (user?: strin
     assert.equal((await get("goals")).goals[0].savedAmount, 0);
   });
 
+  test("saved friends are private, unique by name and independent of past bills", async () => {
+    const add = (name: string) => api.post("/api/ledger/friends").set(auth()).send({ name });
+    await add("   ").expect(400);
+    const friend = (await add("  Asha   Rao ").expect(201)).body;
+    assert.equal(friend.name, "Asha Rao");
+    await add("asha rao").expect(409);
+    assert.deepEqual((await get("ledger")).friends, [friend]);
+    assert.deepEqual((await get("ledger", "other")).friends, []);
+    const path = "/api/ledger/friends/" + friend.id;
+    await api.delete(path).set(auth("other")).expect(404);
+    const bill = (
+      await create({
+        amount: 300,
+        action: { kind: "EXPENSE", claims: [{ person: friend.name, amount: 150 }] },
+      }).expect(201)
+    ).body;
+    await api.delete(path).set(auth()).expect(204);
+    const ledger = await get("ledger");
+    assert.deepEqual(ledger.friends, []);
+    const share = ledger.claims.find((c: { billId: string }) => c.billId === bill.id);
+    assert.equal(share.person, "Asha Rao");
+    assert.equal(share.remaining, 150);
+  });
+
   test("a recurring forecast only affects spending when an actual payment is linked", async () => {
     const { today } = await import("../src/services/ledger");
     const start = today().slice(0, 7) + "-01";

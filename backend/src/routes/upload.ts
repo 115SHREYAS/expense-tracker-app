@@ -8,7 +8,8 @@ import { HdfcParser } from "../parsers/hdfc-parser";
 import { SbiParser } from "../parsers/sbi-parser";
 import { type ParsedTransaction } from "../parsers/base-parser";
 import { accountAllowed } from "../services/classify";
-import { categorize, inferPaymentMode, rulesFor } from "../services/categorization";
+import { categorize, rulesFor } from "../services/categorization";
+import { acceptsAccount, checkNearby, paymentDetails, source as feed, storedSource } from "../services/imports";
 import { amount, dateKey, day, Invalid, label, paise, write } from "../services/ledger";
 import type { Prisma, Treatment } from "../generated/prisma/client";
 
@@ -16,7 +17,7 @@ const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
-function readTemplate(buffer: Buffer): ParsedTransaction[] {
+function readTemplate(buffer: Buffer) {
   const book = XLSX.read(buffer, { type: "buffer", raw: true });
   const records = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { raw: false, defval: "" });
   return records.map((row, i) => {
@@ -26,23 +27,25 @@ function readTemplate(buffer: Buffer): ParsedTransaction[] {
         Description: label,
         Amount: amount,
         Type: z.enum(["CREDIT", "DEBIT"]),
-        Reference: z.string().default(""),
+        Reference: z.string().trim().max(160).default(""),
+        App: z.string().trim().max(128).optional(),
       })
       .safeParse(row);
     if (!parsed.success)
       throw new Invalid("Check row " + (i + 2) + ". Use the CSV template and YYYY-MM-DD dates.");
-    const { Date: date, Description: description, Amount: value, Type: type, Reference: reference } = parsed.data;
-    return { date, description, amount: value, type, reference, hash: digest(JSON.stringify(parsed.data)) };
+    const { App: app, ...fields } = parsed.data;
+    const { Date: date, Description: description, Amount: value, Type: type, Reference: reference } = fields;
+    return { date, description, amount: value, type, reference, app, hash: digest(JSON.stringify(fields)) };
   });
 }
 
 router.post("/:source", authenticate, upload.single("file"), async (req: AuthRequest, res) => {
-  const source = z.enum(["SBI", "HDFC", "CARD", "GPAY"]).parse(String(req.params.source).toUpperCase());
+  const source = feed.parse(String(req.params.source).toUpperCase());
   const userId = req.userId!,
     accountId = label.parse(req.body.accountId);
   if (!req.file) throw new Invalid("Choose a statement");
   const buffer = req.file.buffer;
-  let rows: ParsedTransaction[];
+  let rows: (ParsedTransaction & { app?: string })[];
   try {
     rows =
       source === "SBI"
@@ -60,7 +63,7 @@ router.post("/:source", authenticate, upload.single("file"), async (req: AuthReq
   const result = await write(userId, async (db) => {
     await accountAllowed(db, userId, accountId);
     const account = await db.account.findUniqueOrThrow({ where: { id: accountId } });
-    if (source === "CARD" && account.type !== "CARD") throw new Invalid("Choose a credit card account");
+    if (!acceptsAccount(source, account.type)) throw new Invalid("Choose the account that funded this payment");
     const rules = await rulesFor(userId, db);
     const existing = await db.transaction.findMany({
       where: { userId, OR: [{ accountId }, { accountId: null }, { counterId: accountId }] },
@@ -83,16 +86,14 @@ router.post("/:source", authenticate, upload.single("file"), async (req: AuthReq
     for (const t of existing) {
       if (t.counterId === accountId) {
         transfers.add(
-          [t.date.toISOString().slice(0, 10), t.type === "CREDIT" ? "DEBIT" : "CREDIT", paise(t.amount)].join("|"),
+          [t.date.toISOString().slice(0, 10), t.type === "CREDIT" ? "DEBIT" : "CREDIT", paise(t.amount)].join(
+            "|",
+          ),
         );
         continue;
       }
-      // A merchant in Google Pay and the corresponding bank narration can look entirely different.
-      if (
-        t.accountId === accountId &&
-        t.source !== source &&
-        (source === "GPAY" || t.source === "GPAY" || t.source === "MANUAL")
-      ) {
+      // A UPI app and a bank can describe the same payment differently.
+      if (t.accountId === accountId && checkNearby(source, t.source)) {
         otherFeeds.add([dateKey(t.date), t.type, paise(t.amount)].join("|"));
       }
       const key = [
@@ -133,10 +134,14 @@ router.post("/:source", authenticate, upload.single("file"), async (req: AuthReq
         return otherFeeds.has(key) || transfers.has(key);
       });
       const uncertain =
-        hashes.has(r.hash) || index > 0 || ambiguous || nearby || Boolean(r.reference && references.has(refKey));
+        hashes.has(r.hash) ||
+        index > 0 ||
+        ambiguous ||
+        nearby ||
+        Boolean(r.reference && references.has(refKey));
       if (uncertain) possible++;
       const match = categorize(r.description, rules);
-      const paymentMode = source === "GPAY" ? "UPI" : source === "CARD" ? "CARD" : inferPaymentMode(r.description);
+      const { paymentMode, app } = paymentDetails(source, r.description, r.app);
       const needsReview =
         /REVERS|REFUND|CARD PAYMENT|BILLPAY|CASHBACK|SETTLE|REIMBURS|ATM|CASH WDL|CASH WITHDRAWAL/i.test(
           r.description,
@@ -157,12 +162,12 @@ router.post("/:source", authenticate, upload.single("file"), async (req: AuthReq
         reference: r.reference || null,
         hash,
         accountId,
-        source,
+        source: storedSource(source),
         userId,
         kind,
         paymentMode,
         categoryId: match?.categoryId,
-        app: source === "GPAY" ? "Google Pay" : null,
+        app,
         batch,
       });
       if (r.reference) references.add(refKey);
@@ -178,7 +183,16 @@ router.post("/:source", authenticate, upload.single("file"), async (req: AuthReq
       preview,
       sample: items
         .slice(0, 8)
-        .map((t) => ({ description: t.description, amount: t.amount, type: t.type, kind: t.kind })),
+        .map(({ description, amount, type, kind, paymentMode, app, date, reference }) => ({
+          description,
+          amount,
+          type,
+          kind,
+          paymentMode,
+          app,
+          date: dateKey(new Date(date)),
+          reference,
+        })),
     };
   });
   res.json(result);

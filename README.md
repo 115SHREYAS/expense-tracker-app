@@ -82,16 +82,18 @@ The frontend runs on `http://localhost:5173` and proxies API requests to the bac
 
 ## Features
 
-- **Statement upload** supports HDFC and SBI spreadsheets plus the card and Google Pay CSV template.
+- **Statement upload** supports HDFC and SBI spreadsheets, a credit card CSV template and a manual UPI template for missing payments.
 - **Auto-Categorization**: Rule-based keyword matching with confidence scores
 - **Learning** remembers merchant categories for the signed-in user when selected.
 - **Manual Entry**: Add cash and other transactions manually
 - **Overview** separates personal expenses, income, bank changes, bills due and open shares.
-- **People** tracks group and individual shares, partial receipts and net settlements.
+- **People** saves friends, filters bills by friend and tracks shares, partial receipts and net settlements.
 - **Accounts** tracks transfers, opening balances, card statements and unbilled activity.
 - **Plan** combines category budgets, recurring forecasts and savings goals.
 - **Filters**: Filter by date range, category, payment mode, and type
 
 ## Statement formats
+
+Import the statement for the account that paid. Google Pay, Samsung Wallet and PhonePe can all use the same account. You only need its statement once. See [which file to use](docs/ledger.md#which-file-to-use) for supported formats and matching.
 
 The Cloudflare build reads spreadsheets in [a browser worker](frontend/src/lib/statement.worker.ts). The [D1 import routes](backend/edge/imports.ts) validate and reconcile normalized payments. The original PostgreSQL server uses [server-side parsers](backend/src/parsers/) for local development.

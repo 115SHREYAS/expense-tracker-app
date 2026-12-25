@@ -1,4 +1,4 @@
-.import-body { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: clamp(32px, 4.5vw, 66px); align-items: start; }
+.import-page { max-width: 660px; margin-inline: auto; }
 .import-form { display: grid; gap: 24px; }
 .import-form fieldset { min-width: 0; }
 .import-form legend { font-weight: 600; margin-bottom: 12px; }
@@ -40,9 +40,8 @@
 .selected-file { gap: 14px; border-style: solid; }
 .selected-file > svg { color: var(--accent); }
 .import-form .primary { min-height: 46px; }
-.import-body aside { padding-left: clamp(32px, 4.5vw, 66px); border-left: 1px solid var(--line); }
-.import-body aside div { display: flex; align-items: flex-start; gap: 14px; line-height: 1.65; color: var(--muted); margin-top: 24px; }
-.import-body aside svg { color: var(--accent); margin-top: 2px; }
+.import-form .sample small { display: block; color: var(--muted); }
+.import-form .sample b { white-space: nowrap; }
 .import-result { max-width: 660px; margin: auto; padding: clamp(20px, 4vw, 50px); text-align: center; }
 .import-result > svg { margin: auto; color: var(--accent); }
 .import-result h2 { font-size: 24px; margin-block: 14px 6px; }
@@ -50,11 +49,6 @@
 .import-result dl div { display: flex; flex: 1; flex-direction: column-reverse; justify-content: flex-end; }
 .import-result dt { color: var(--muted); font-size: 13px; }
 .import-result dd { font-size: 24px; font-weight: 600; }
-@media (max-width: 780px) {
-  .import-body { grid-template-columns: minmax(0, 1fr); }
-  .import-body aside { padding: 24px 0 0; border: 0; border-top: 1px solid var(--line); }
-  .import-body aside div { margin-top: 16px; }
-}
 @media (max-width: 500px) {
   .import-form { gap: 20px; }
   .import-form fieldset button { padding: 12px 9px; gap: 6px; font-size: 13px; }

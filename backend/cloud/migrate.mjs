@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 
 const tables = [
   "users",
+  "friends",
   "categories",
   "categorization_rules",
   "accounts",

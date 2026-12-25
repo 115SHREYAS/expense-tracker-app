@@ -6,6 +6,7 @@ import {
   dateKey,
   day,
   decimal,
+  friendInput,
   include,
   Invalid,
   label,
@@ -27,7 +28,7 @@ router.get("/", async (req: AuthRequest, res) => {
   const userId = req.userId!;
   const date = today();
   const now = day.parse(date);
-  const [accounts, rows, schedules, goals] = await Promise.all([
+  const [accounts, rows, schedules, goals, friends] = await Promise.all([
     prisma.account.findMany({
       where: { userId },
       include: { statements: { orderBy: { closing: "desc" } } },
@@ -43,6 +44,11 @@ router.get("/", async (req: AuthRequest, res) => {
     }),
     prisma.schedule.findMany({ where: { userId }, orderBy: { start: "asc" } }),
     prisma.savingsGoal.findMany({ where: { userId }, select: { id: true, name: true } }),
+    prisma.friend.findMany({
+      where: { userId },
+      select: { id: true, name: true },
+      orderBy: { nameKey: "asc" },
+    }),
   ]);
   const claims = rows.flatMap((t) =>
     t.claims.map((c) => ({
@@ -74,7 +80,9 @@ router.get("/", async (req: AuthRequest, res) => {
         (l) => l.value,
       ) * (liability ? -1 : 1);
     const statements = a.statements.map((s, i) => {
-      const period = lines.filter((l) => l.date > s.closing && (i === 0 || l.date <= a.statements[i - 1].closing));
+      const period = lines.filter(
+        (l) => l.date > s.closing && (i === 0 || l.date <= a.statements[i - 1].closing),
+      );
       const paid = sum(
         period.filter((l) => l.kind === "TRANSFER" && l.value > 0),
         (l) => l.value,
@@ -103,7 +111,8 @@ router.get("/", async (req: AuthRequest, res) => {
   });
   const planned = schedules.map((s) => {
     const start = s.start;
-    const current = (now.getUTCFullYear() - start.getUTCFullYear()) * 12 + now.getUTCMonth() - start.getUTCMonth();
+    const current =
+      (now.getUTCFullYear() - start.getUTCFullYear()) * 12 + now.getUTCMonth() - start.getUTCMonth();
     const matched = new Set(
       rows
         .filter((r) => r.scheduleId === s.id && !["PENDING", "MATCHED", "REVIEW"].includes(r.kind))
@@ -125,6 +134,7 @@ router.get("/", async (req: AuthRequest, res) => {
   });
   res.json({
     accounts: balances,
+    friends,
     claims,
     schedules: planned,
     goals,
@@ -146,6 +156,21 @@ router.get("/", async (req: AuthRequest, res) => {
   });
 });
 
+router.post("/friends", async (req: AuthRequest, res) => {
+  const friend = await prisma.friend.create({
+    data: { userId: req.userId!, ...friendInput.parse(req.body) },
+    select: { id: true, name: true },
+  });
+  res.status(201).json(friend);
+});
+router.delete("/friends/:id", async (req: AuthRequest, res) => {
+  const { count } = await prisma.friend.deleteMany({
+    where: { userId: req.userId!, id: label.parse(req.params.id) },
+  });
+  if (!count) throw new Invalid("Friend not found", 404);
+  res.sendStatus(204);
+});
+
 const account = z.object({
   name: label,
   type: z.enum(["BANK", "CARD", "CASH", "WALLET", "INVESTMENT", "LOAN"]),
@@ -156,7 +181,8 @@ router.post("/accounts", async (req: AuthRequest, res) => {
   const data = account.parse(req.body);
   if ((data.opening == null) != (data.openedOn == null))
     throw new Invalid("Enter both opening balance and date, or leave both blank");
-  if (data.openedOn && dateKey(data.openedOn) > today()) throw new Invalid("Opening date cannot be in the future");
+  if (data.openedOn && dateKey(data.openedOn) > today())
+    throw new Invalid("Opening date cannot be in the future");
   res.status(201).json(await prisma.account.create({ data: { ...data, userId: req.userId! } }));
 });
 router.put("/accounts/:id", async (req: AuthRequest, res) => {

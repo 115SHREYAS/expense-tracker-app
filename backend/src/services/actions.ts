@@ -1,5 +1,17 @@
 import { z } from "zod";
-import { amount, day, Invalid, label, open, optionalId, paise, receivable, sum, type Entry } from "./domain";
+import {
+  amount,
+  day,
+  Invalid,
+  label,
+  open,
+  optionalId,
+  paise,
+  personKey,
+  receivable,
+  sum,
+  type Entry,
+} from "./domain";
 export const splitSchema = z
   .array(z.object({ categoryId: label, amount }))
   .min(2)
@@ -43,6 +55,8 @@ export const create = z.object({
 });
 
 export const patch = z.object({
+  app: z.string().trim().min(1).max(128).nullable().optional(),
+  paymentMode: create.shape.paymentMode,
   categoryId: z.string().nullable().optional(),
   learn: z.boolean().optional(),
   accountId: z.string().nullable().optional(),
@@ -125,7 +139,7 @@ export async function checkAction(
       : "claims" in action
         ? action.claims
         : [];
-  if (new Set(shares.map((c) => c.person.toLocaleLowerCase())).size !== shares.length)
+  if (new Set(shares.map((c) => personKey(c.person))).size !== shares.length)
     throw new Invalid("Each name must be unique");
   if (sum(shares, (c) => paise(c.amount)) > gross) throw new Invalid("Shares exceed the bill");
   if (t.isSplit && sum(shares, (c) => paise(c.amount)) !== sum(t.claims, (c) => paise(c.amount)))

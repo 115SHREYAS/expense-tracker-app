@@ -242,6 +242,20 @@ transactions.patch("/:id", async (req, res) => {
     const t = await entry(l, key);
     if (d.revision !== undefined && t.revision !== d.revision)
       throw new Invalid("This payment changed. Refresh and try again.", 409);
+    if (
+      (d.app !== undefined && d.app !== t.app) ||
+      (d.paymentMode !== undefined && d.paymentMode !== t.paymentMode)
+    ) {
+      queue(
+        l.sql(
+          "UPDATE transactions SET app=?,paymentMode=?,revision=revision+1 WHERE userId=? AND id=?",
+          d.app === undefined ? t.app : d.app,
+          d.paymentMode ?? t.paymentMode,
+          l.user,
+          key,
+        ),
+      );
+    }
     if (d.categoryId !== undefined && d.categoryId !== t.categoryId) {
       if (t.isSplit) throw new Invalid("Remove the category split first");
       if (d.categoryId !== null) label.parse(d.categoryId);

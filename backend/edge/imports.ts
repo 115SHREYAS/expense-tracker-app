@@ -2,11 +2,11 @@ import { Router } from "express";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { amount, day, dateKey, decimal, Invalid, label, paise } from "../src/services/domain";
-import { categorize, inferPaymentMode } from "../src/services/merchant";
+import { categorize } from "../src/services/merchant";
+import { acceptsAccount, checkNearby, paymentDetails, source, storedSource } from "../src/services/imports";
 import { Ledger } from "./db";
 import { rules } from "./entries";
 
-const source = z.enum(["HDFC", "SBI", "GPAY", "CARD"]);
 const row = z.strictObject({
   date: day,
   description: z.string().trim().min(1).max(500),
@@ -14,6 +14,7 @@ const row = z.strictObject({
   amount,
   type: z.enum(["CREDIT", "DEBIT"]),
   balance: decimal.optional(),
+  app: z.string().trim().max(128).optional(),
 });
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 type Feed = z.infer<typeof source>;
@@ -21,7 +22,7 @@ type Item = z.infer<typeof row>;
 function rowHash(feed: Feed, r: Item) {
   // Preserve the previous statement identifiers, including the CSV key order.
   const { date, description, amount, type, reference } = r;
-  if (feed === "CARD" || feed === "GPAY")
+  if (feed === "CARD" || feed === "GPAY" || feed === "UPI")
     return digest(
       JSON.stringify({
         Date: date,
@@ -75,7 +76,7 @@ imports.post("/", async (req, res) => {
     d.accountId,
     l.user,
   );
-  if (!a || (d.source === "CARD" && a.type !== "CARD"))
+  if (!a || !acceptsAccount(d.source, a.type))
     throw new Invalid("Choose the account that funded this payment");
   const id = crypto.randomUUID();
   await l.db.batch([
@@ -171,15 +172,11 @@ imports.post("/:id/rows", async (req, res) => {
       hashes.has(r.raw) ||
       Boolean(r.reference && seen.has(ref(r))) ||
       existing.some((e) => {
-        if (r.amount !== e.amount || Math.abs(Date.parse(e.date) - Date.parse(r.date)) > 86400000) return false;
+        if (r.amount !== e.amount || Math.abs(Date.parse(e.date) - Date.parse(r.date)) > 86400000)
+          return false;
         if (e.counterId === accountId) return e.type !== r.type;
         if (e.type !== r.type) return false;
-        if (
-          e.accountId === accountId &&
-          e.source !== source &&
-          (source === "GPAY" || e.source === "GPAY" || e.source === "MANUAL")
-        )
-          return true;
+        if (e.accountId === accountId && checkNearby(source, e.source)) return true;
         return (
           e.date === r.date &&
           e.description.trim().toLowerCase() === r.description.toLowerCase() &&
@@ -188,8 +185,7 @@ imports.post("/:id/rows", async (req, res) => {
       });
     if (r.reference) seen.add(ref(r));
     const match = categorize(r.description, merchants);
-    const paymentMode =
-      source === "GPAY" ? "UPI" : source === "CARD" ? "CARD" : inferPaymentMode(r.description);
+    const { paymentMode, app } = paymentDetails(source, r.description, r.app);
     const review =
       /REVERS|REFUND|CARD PAYMENT|BILLPAY|CASHBACK|SETTLE|REIMBURS|ATM|CASH WDL|CASH WITHDRAWAL/i.test(
         r.description,
@@ -213,6 +209,7 @@ imports.post("/:id/rows", async (req, res) => {
       id: crypto.randomUUID(),
       kind,
       paymentMode,
+      app,
       categoryId: match?.categoryId ?? null,
     };
   });
@@ -225,7 +222,16 @@ imports.post("/:id/rows", async (req, res) => {
     review: fresh.filter((r) => r.kind === "REVIEW").length,
     sample: fresh
       .slice(0, 8)
-      .map(({ amount, description, kind }) => ({ amount: amount / 100, description, kind })),
+      .map(({ amount, description, kind, type, paymentMode, app, date, reference }) => ({
+        amount: amount / 100,
+        description,
+        kind,
+        type,
+        paymentMode,
+        app,
+        date,
+        reference,
+      })),
   };
   await l.db.batch([
     l.sql(
@@ -251,10 +257,10 @@ imports.post("/:id/commit", async (req, res) => {
       l.sql(
         `INSERT INTO transactions(id,userId,date,description,amount,type,paymentMode,source,hash,categoryId,kind,accountId,app,reference,batch,balance)
     SELECT value->>'id',?,value->>'date',value->>'description',value->>'amount',value->>'type',value->>'paymentMode',?,value->>'hash',
-    value->>'categoryId',value->>'kind',?,?,nullif(value->>'reference',''),?,value->>'balance'
+    value->>'categoryId',value->>'kind',?,coalesce(value->>'app',?),nullif(value->>'reference',''),?,value->>'balance'
     FROM import_chunks k,json_each(k.rows) WHERE k.job=? AND (value->>'duplicate')=0`,
         l.user,
-        job.source,
+        storedSource(job.source),
         job.accountId,
         job.source === "GPAY" ? "Google Pay" : null,
         id,

@@ -5,7 +5,7 @@ function csv(value: string) {
 export function exportCsv(rows: Entry[], personal: boolean, category?: unknown) {
   const header = personal
     ? "Date,Description,Category,Personal amount,Event ID"
-    : "Date,Description,Amount,Type,Payment Mode,Category,Source,Account,Treatment,Reference,Personal amount";
+    : "Date,Description,Amount,Type,Payment Mode,Category,Source,Account,Treatment,Reference,Personal amount,App";
   const body = rows.flatMap((row) => {
     const t = view(row);
     const start = [dateKey(t.date), csv(t.description)];
@@ -27,6 +27,7 @@ export function exportCsv(rows: Entry[], personal: boolean, category?: unknown) 
         t.kind,
         csv(t.reference ?? ""),
         t.personalAmount.toFixed(2),
+        csv(t.app ?? ""),
       ].join(","),
     ];
   });

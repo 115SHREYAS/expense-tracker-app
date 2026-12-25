@@ -159,7 +159,10 @@ test("Google Pay template reconciles to the bank by reference without recording 
 });
 
 test("different narrations and a one-day posting delay require confirmation, even without a UPI reference", async () => {
-  const original = (await create({ accountId: "bank", amount: 127.5, description: "UPI/28740/PAYMENT" })).body;
+  const original = (await create({
+    accountId: "bank", amount: 127.5, description: "UPI/28740/PAYMENT",
+    action: { kind: "EXPENSE", claims: [{ person: "Ravi", amount: 63.75 }] },
+  }).expect(201)).body;
   const file = Buffer.from("Date,Description,Amount,Type,Reference\n2026-11-28,Bakery,127.50,DEBIT,\n");
   const result = await api
     .post("/api/upload/gpay")
@@ -172,6 +175,33 @@ test("different narrations and a one-day posting delay require confirmation, eve
   assert.equal(other.kind, "PENDING");
   await patch(other.id, { action: { kind: "MATCHED", linkedId: original.id } }).expect(200);
   assert.equal((await get("transactions?search=Bakery")).transactions[0].personalAmount, 0);
+  const [bill] = (await get("transactions?id=" + original.id)).transactions;
+  assert.equal(bill.personalAmount, 63.75);
+  assert.equal(bill.claims[0].remaining, 63.75);
+});
+
+test("manual UPI imports keep app labels and hold a subsequent bank copy out of totals", async () => {
+  const userId = "upi-imports";
+  await db.user.create({ data: { id: userId, email: "upi@test", passwordHash: "test" } });
+  await db.account.create({ data: { id: "rupay", userId, type: "CARD", name: "RuPay" } });
+  const uploadCsv = (source: string, row: string) =>
+    api.post("/api/upload/" + source).set(auth(userId)).field("accountId", "rupay")
+      .attach("file", Buffer.from("Date,Description,Amount,Type,Reference,App\n" + row + "\n"), "file.csv");
+  const payment = "2026-09-01,Tea shop,90.50,DEBIT,001,Samsung Wallet";
+  const result = (await uploadCsv("upi", payment).expect(200)).body;
+  assert.equal(result.sample[0].app, "Samsung Wallet");
+  assert.equal(result.sample[0].paymentMode, "UPI");
+  assert.equal((await uploadCsv("upi", payment).expect(200)).body.duplicates, 1);
+  const [row] = (await get("transactions?search=samsung", userId)).transactions;
+  assert.equal(row.source, "UPI_CSV");
+  assert.equal(row.reference, "001");
+  const bank = (await uploadCsv("card", "2026-09-02,UPI/TEA,90.50,DEBIT,,").expect(200)).body;
+  assert.equal(bank.possible, 1);
+  assert.equal(bank.sample[0].paymentMode, "UPI");
+  await api.patch("/api/transactions/" + row.id).set(auth(userId))
+    .send({ app: "PhonePe", revision: row.revision }).expect(200);
+  assert.equal((await get("transactions?search=phonepe", userId)).transactions[0].id, row.id);
+  assert.equal((await get("transactions", userId)).total, 2);
 });
 
 test("SBI cash withdrawal and subsequent spending change accounts once", async () => {

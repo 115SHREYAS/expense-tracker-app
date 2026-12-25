@@ -56,6 +56,75 @@ test("preview is private, atomic, retryable and reconciles bank and Google Pay r
     await commit(dup).expect(409);
     assert.equal((await summary()).totalExpense, 100);
     assert.equal((await summary()).pending, 1);
+
+    await db.prepare("INSERT INTO accounts(id,name,type,userId) VALUES('card','Card','CARD','me')").run();
+    await post("", { source: "HDFC", total: 1, accountId: "card" }).expect(400);
+    await post("", { source: "CARD", total: 1, accountId: "bank" }).expect(400);
+    const upi = await start("UPI");
+    const samsung = { ...row, app: "Samsung Wallet", reference: "new", description: "Lunch" };
+    const preview = (await send(upi, 0, samsung).expect(200)).body;
+    assert.equal(preview.possible, 1);
+    assert.equal(preview.sample[0].paymentMode, "UPI");
+    assert.equal(preview.sample[0].app, samsung.app);
+    await commit(upi).expect(200);
+    const search = async (term: string) =>
+      (await api.get("/api/transactions").query({ search: term }).set(auth).expect(200)).body.transactions;
+    const [copy] = await search("samsung");
+    assert.equal(copy.source, "UPI_CSV");
+    assert.equal(copy.kind, "PENDING");
+    assert.equal((await summary()).totalExpense, 100);
+    const repeat = await start("UPI");
+    assert.equal((await send(repeat, 0, samsung).expect(200)).body.duplicates, 1);
+    const [bank] = await search("Cafe");
+    await api
+      .patch("/api/transactions/" + bank.id)
+      .set(auth)
+      .send({ revision: bank.revision, app: "PhonePe", paymentMode: "UPI" })
+      .expect(200);
+    const [tagged] = await search("phonepe");
+    assert.equal(tagged.id, bank.id);
+    assert.equal(tagged.source, "HDFC");
+    assert.equal(tagged.paymentMode, "UPI");
+    assert.equal((await summary()).totalExpense, 100);
+
+    const manual = (
+      await api
+        .post("/api/transactions")
+        .set(auth)
+        .send({
+          accountId: "bank",
+          date: "2026-08-30",
+          amount: 900,
+          type: "DEBIT",
+          description: "Dinner",
+          action: {
+            kind: "EXPENSE",
+            claims: [
+              { person: "Asha", amount: 300 },
+              { person: "Ravi", amount: 300 },
+            ],
+          },
+        })
+        .expect(201)
+    ).body;
+    const monthly = await start("HDFC", 2);
+    assert.equal((await send(monthly).expect(200)).body.duplicates, 1);
+    const posted = { ...row, amount: 900, date: "2026-08-31", description: "UPI/CAFE/123", reference: "123" };
+    assert.equal((await send(monthly, 1, posted).expect(200)).body.possible, 1);
+    await commit(monthly).expect(200);
+    const [pending] = await search("UPI/CAFE");
+    assert.equal(pending.kind, "PENDING");
+    assert.equal((await summary()).totalExpense, 400);
+    await api
+      .patch("/api/transactions/" + pending.id)
+      .set(auth)
+      .send({ action: { kind: "MATCHED", linkedId: manual.id } })
+      .expect(200);
+    assert.equal((await summary()).totalExpense, 400);
+    const ledger = (await api.get("/api/ledger").set(auth).expect(200)).body;
+    assert.equal(ledger.toCollect, 600);
+    assert.equal(ledger.accounts.find((a: { id: string }) => a.id === "bank").change, -1000);
+    assert.equal((await send(await start(), 0, posted).expect(200)).body.duplicates, 1);
   } finally {
     await close();
   }

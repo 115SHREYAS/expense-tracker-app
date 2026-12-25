@@ -33,6 +33,7 @@ test("pre-ledger and current PostgreSQL records convert without login credential
       await pg.exec(readFileSync("prisma/migrations/" + dir + "/migration.sql", "utf8"));
     }
     await pg.exec(`INSERT INTO accounts(id,user_id,name,type,opening,opened_on) VALUES ('bank','me','Bank','BANK',1000,'2026-01-01');
+   INSERT INTO friends(id,user_id,name,name_key) VALUES ('friend','me','Asha','asha');
    UPDATE transactions SET account_id='bank';
    INSERT INTO claims(id,transaction_id,person,amount) VALUES('share','one','A',60);
    INSERT INTO transactions(id,user_id,date,description,type,amount,payment_mode,source,hash,kind,account_id)
@@ -49,6 +50,7 @@ test("pre-ledger and current PostgreSQL records convert without login credential
     schema(db);
     db.exec(sql);
     verify(db);
+    assert.equal(db.prepare("SELECT name FROM friends WHERE userId='me'").get().name, "Asha");
     assert.equal(db.prepare("SELECT date FROM transactions WHERE id='one'").get().date, "2026-08-03");
     db.close();
     const key = randomBytes(32);

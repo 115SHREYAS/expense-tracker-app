@@ -1,6 +1,6 @@
 import * as XLSX from "@e965/xlsx";
 import protectedWorkbook from "xlsx-populate/browser/xlsx-populate.min.js";
-type Source = "SBI" | "HDFC" | "CARD" | "GPAY";
+type Source = "SBI" | "HDFC" | "CARD" | "GPAY" | "UPI";
 interface Input {
   file: File;
   password: string;
@@ -76,7 +76,7 @@ async function parse({ file, password, source }: Input) {
     const book = await protectedWorkbook.fromDataAsync(data, { password });
     return bankRows(book.sheet(0).usedRange()?.value() ?? [], source);
   }
-  const csv = source === "GPAY" || source === "CARD";
+  const csv = source === "GPAY" || source === "CARD" || source === "UPI";
   const book = XLSX.read(data, { type: "array", raw: true, sheets: 0, cellDates: !csv });
   const sheet = book.Sheets[book.SheetNames[0]];
   if (!csv) return bankRows(XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true }), source);
@@ -89,6 +89,7 @@ async function parse({ file, password, source }: Input) {
       amount: money(r.Amount),
       type: r.Type,
       reference: r.Reference ?? "",
+      ...(source === "UPI" && { app: r.App?.trim() ?? "" }),
     };
   });
 }

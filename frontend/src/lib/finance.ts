@@ -35,7 +35,13 @@ export interface Bill extends Claim {
   externalBill: string | null;
   receipts: { id: string; amount: number }[];
 }
+export interface Friend {
+  id: string;
+  name: string;
+}
+export const personKey = (name: string) => name.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
 export interface Ledger {
+  friends: Friend[];
   claims: Bill[];
   accounts: Account[];
   toCollect: number;

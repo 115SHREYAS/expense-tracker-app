@@ -78,6 +78,7 @@ export function entryWhere(userId: string, query: Record<string, unknown>): Pris
     and.push({
       OR: [
         { description: contains },
+        { app: contains },
         { reference: contains },
         { externalBill: contains },
         { claims: { some: { person: contains } } },

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Trash2, Plus, Users } from "lucide-react";
-import { cents, money, type Claim, type Transaction } from "../lib/finance";
+import { cents, money, personKey, type Claim, type Friend, type Transaction } from "../lib/finance";
 
 type Share = { person: string; amount: string };
 type Sharing =
@@ -13,12 +13,14 @@ function calculate(state: Sharing, total: number) {
     return [{ person: state.group.trim() || "Shared bill", amount: (total - cents(state.own)) / 100 }];
   if (state.mode === "custom") {
     if (state.unit === "item") {
-      const people = new Map<string, number>();
+      const people = new Map<string, { person: string; paise: number }>();
       for (const s of state.shares) {
-        const key = s.person.trim();
-        people.set(key, (people.get(key) ?? 0) + cents(s.amount));
+        const key = personKey(s.person);
+        const entry = people.get(key) ?? { person: s.person, paise: 0 };
+        entry.paise += cents(s.amount);
+        people.set(key, entry);
       }
-      return [...people].map(([person, n]) => ({ person, amount: n / 100 }));
+      return [...people.values()].map(({ person, paise }) => ({ person: person.trim(), amount: paise / 100 }));
     }
     if (state.unit === "percent") {
       // Round cumulative shares so a fully allocated bill always totals exactly 100%.
@@ -36,18 +38,22 @@ function calculate(state: Sharing, total: number) {
   }
   const count = state.names.length + 1;
   return state.names.map((name, i) => ({
-    person: name.trim() || "Friend " + (i + 1),
+    person: name.trim(),
     amount: (Math.floor(total / count) + (i + 1 < total % count ? 1 : 0)) / 100,
   }));
 }
 
 export function SharingFields({
   amount,
+  friends,
+  initialFriend,
   existing = [],
   reference,
   refund = false,
 }: {
   amount: number;
+  friends: Friend[];
+  initialFriend?: string;
   existing?: Claim[];
   reference?: string | null;
   refund?: boolean;
@@ -60,13 +66,45 @@ export function SharingFields({
           unit: "amount",
           shares: existing.map((c) => ({ person: c.person, amount: String(c.amount) })),
         }
-      : { mode: "own", own: "", group: "" },
+      : { mode: "equal", names: [initialFriend ?? ""] },
   );
   const shares = calculate(state, total);
+  const names = state.mode === "own" ? [state.group] : shares.map((s) => s.person);
+  const selected = new Set(names.map(personKey).filter(Boolean));
+  const repeated = selected.size < names.filter((name) => name.trim()).length;
+  function toggleFriend(name: string) {
+    const key = personKey(name);
+    const matches = (value: string) => personKey(value) === key;
+    if (state.mode === "own") {
+      set({ ...state, group: matches(state.group) ? "" : name });
+    } else if (state.mode === "equal") {
+      const next = state.names.filter((s) => !matches(s));
+      if (!selected.has(key)) {
+        const empty = next.findIndex((s) => !s.trim());
+        if (empty >= 0) next[empty] = name;
+        else if (next.length < 100) next.push(name);
+      }
+      set({ ...state, names: next.length ? next : [""] });
+    } else {
+      const next = [...state.shares];
+      if (selected.has(key) && state.unit !== "item") {
+        next.splice(
+          next.findIndex((s) => matches(s.person)),
+          1,
+        );
+      } else {
+        const empty = next.findIndex((s) => !s.person.trim());
+        if (empty >= 0) next[empty] = { ...next[empty], person: name };
+        else next.push({ person: name, amount: "" });
+      }
+      set({ ...state, shares: next.length ? next : [{ person: "", amount: "" }] });
+    }
+  }
   const rest = shares.reduce((n, c) => n + cents(c.amount), 0);
   const mine = total - rest;
   const current = state.mode === "equal" ? state.names.length : 0;
   const valid =
+    !repeated &&
     shares.every((s) => s.person && s.amount > 0) &&
     mine >= 0 &&
     !(
@@ -81,14 +119,16 @@ export function SharingFields({
         <button
           type="button"
           aria-pressed={state.mode === "own"}
-          onClick={() => set({ mode: "own", own: "", group: "" })}
+          onClick={() =>
+            state.mode !== "own" && set({ mode: "own", own: "", group: names.length === 1 ? names[0] : "" })
+          }
         >
           I know my share
         </button>
         <button
           type="button"
           aria-pressed={state.mode === "equal"}
-          onClick={() => set({ mode: "equal", names: ["", "", "", "", ""] })}
+          onClick={() => state.mode !== "equal" && set({ mode: "equal", names: [...new Set(names)] })}
         >
           Equal
         </button>
@@ -96,16 +136,35 @@ export function SharingFields({
           type="button"
           aria-pressed={state.mode === "custom"}
           onClick={() =>
+            state.mode !== "custom" &&
             set({
               mode: "custom",
               unit: "amount",
-              shares: shares.map((s) => ({ person: s.person, amount: String(s.amount || "") })),
+              shares: shares.map((s, i) => ({
+                person: names[i],
+                amount: state.mode === "own" && !state.own ? "" : String(s.amount || ""),
+              })),
             })
           }
         >
           Custom
         </button>
       </div>
+      {friends.length > 0 && (
+        <div className="friend-options" role="group" aria-label="Saved friends">
+          {friends.map((f) => (
+            <button
+              type="button"
+              key={f.id}
+              aria-pressed={selected.has(personKey(f.name))}
+              onClick={() => toggleFriend(f.name)}
+            >
+              {f.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {repeated && <p role="alert">Use a different name for each person.</p>}
       {state.mode === "own" && (
         <>
           <div className="form-pair">
@@ -124,6 +183,7 @@ export function SharingFields({
             <label className="field">
               Person or group
               <input
+                list="saved-friends"
                 value={state.group}
                 placeholder="Shared bill"
                 onChange={(e) => set({ ...state, group: e.target.value })}
@@ -176,6 +236,9 @@ export function SharingFields({
               <label key={i}>
                 <input
                   aria-label={"Friend " + (i + 1)}
+                  list="saved-friends"
+                  required
+                  maxLength={160}
                   value={name}
                   placeholder={"Friend " + (i + 1)}
                   onChange={(e) =>
@@ -222,6 +285,8 @@ export function SharingFields({
             <div key={i} className="split-row">
               <input
                 aria-label={"Person " + (i + 1)}
+                list="saved-friends"
+                maxLength={160}
                 required
                 placeholder="Person"
                 value={s.person}

@@ -115,7 +115,8 @@ export function filter(query: Record<string, unknown>) {
   if (query.search) {
     const term = z.string().max(500).parse(query.search).toLowerCase();
     and(
-      "(instr(lower(t.description),?) OR instr(lower(t.reference),?) OR instr(lower(t.externalBill),?) OR EXISTS(SELECT 1 FROM claims c WHERE c.transactionId=t.id AND instr(lower(c.person),?)))",
+      "(instr(lower(t.description),?) OR instr(lower(t.app),?) OR instr(lower(t.reference),?) OR instr(lower(t.externalBill),?) OR EXISTS(SELECT 1 FROM claims c WHERE c.transactionId=t.id AND instr(lower(c.person),?)))",
+      term,
       term,
       term,
       term,

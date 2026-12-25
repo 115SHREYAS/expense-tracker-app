@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   amount,
   decimal,
+  friendInput,
   day,
   dateKey,
   Invalid,
@@ -21,7 +22,7 @@ accounts.get("/", async (_, res) => {
     u = l.user,
     date = today(),
     now = day.parse(date);
-  const [list, statements, shares, schedules, goals, unassigned] = await Promise.all([
+  const [list, statements, shares, schedules, goals, unassigned, friends] = await Promise.all([
     l.rows<{ id: string; type: string; opening: number | null; change: number }>(
       `WITH changes AS (
  SELECT m.accountId,SUM(m.value) delta FROM movements m JOIN accounts a ON m.accountId=a.id
@@ -60,6 +61,7 @@ accounts.get("/", async (_, res) => {
       "SELECT COUNT(*) n FROM transactions WHERE userId=? AND accountId IS NULL AND kind NOT IN ('FRIEND','MATCHED')",
       u,
     ),
+    l.rows("SELECT id,name FROM friends WHERE userId=? ORDER BY nameKey", u),
   ]);
   const balances = list.map((a) => {
     const bills = statements
@@ -115,6 +117,7 @@ accounts.get("/", async (_, res) => {
     rupees(sum(claims, (c) => (c.receivable === collect ? paise(c.remaining) : 0)));
   res.json({
     accounts: balances,
+    friends,
     claims,
     schedules: planned,
     goals,
@@ -122,6 +125,24 @@ accounts.get("/", async (_, res) => {
     toPay: total(false),
     unassigned: unassigned!.n,
   });
+});
+
+accounts.post("/friends", async (req, res) => {
+  const l: Ledger = res.locals.ledger;
+  const { name, nameKey } = friendInput.parse(req.body);
+  const id = uuid();
+  await l.sql("INSERT INTO friends(id,userId,name,nameKey) VALUES(?,?,?,?)", id, l.user, name, nameKey).run();
+  res.status(201).json({ id, name });
+});
+accounts.delete("/friends/:id", async (req, res) => {
+  const l: Ledger = res.locals.ledger;
+  const row = await l.one(
+    "DELETE FROM friends WHERE userId=? AND id=? RETURNING id",
+    l.user,
+    label.parse(req.params.id),
+  );
+  if (!row) throw new Invalid("Friend not found", 404);
+  res.sendStatus(204);
 });
 
 const opening = { name: label, opening: decimal, openedOn: day };

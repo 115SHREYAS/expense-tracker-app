@@ -8,6 +8,7 @@ import {
   getCategories,
   getLedger,
   money,
+  personKey,
   paymentModes,
   transactionDate,
   treatments,
@@ -84,8 +85,8 @@ function MatchPicker({
           </option>
           {items?.map((t) => (
             <option key={t.id} value={t.id}>
-              {transactionDate(t.date)} · {t.description} · {money(t.amount)}{" "}
-              {t.reference ? "· " + t.reference : ""}
+              {transactionDate(t.date)} · {t.description} · {money(t.amount)} ·{" "}
+              {t.source === "MANUAL" ? "Manual" : t.source} {t.reference ? "· " + t.reference : ""}
             </option>
           ))}
         </select>
@@ -137,13 +138,13 @@ function PairTransfer({ accountId, amount, credit }: { accountId: string; amount
 }
 
 function Allocate({
-  ledger,
+  claims,
   claim,
   credit,
   amount,
   item,
 }: {
-  ledger: Ledger;
+  claims: Bill[];
   claim?: Bill;
   credit: boolean;
   amount: number;
@@ -156,7 +157,7 @@ function Allocate({
     (claim
       ? { [claim.id]: amount > 0 ? String(Math.min(amount, claim.remaining)) : "" }
       : Object.fromEntries(item?.allocations.map((a) => [a.claimId, String(a.amount)]) ?? []));
-  const bills = ledger.claims
+  const bills = claims
     .map((c) => ({
       ...c,
       remaining:
@@ -177,7 +178,9 @@ function Allocate({
       <p className="muted">
         Select one or more shares. Adjust the amount for a partial repayment. Opposite debts offset each other.
       </p>
-      {!bills.length && <Notice>No open shares yet. Share a payment or add a bill someone paid for you.</Notice>}
+      {!bills.length && (
+        <Notice>No open shares yet. Share a payment or add a bill someone paid for you.</Notice>
+      )}
       <div className="alloc-list">
         {bills.map((c) => (
           <div key={c.id}>
@@ -227,6 +230,8 @@ interface Props {
   item?: Transaction;
   claim?: Bill;
   initial?: Kind;
+  startShared?: boolean;
+  friendName?: string;
   onAdded: () => void;
   onClose: () => void;
 }
@@ -234,6 +239,8 @@ function PaymentForm({
   item,
   claim,
   initial,
+  startShared,
+  friendName,
   onAdded,
   onClose,
   ledger,
@@ -246,7 +253,7 @@ function PaymentForm({
   const [account, setAccount] = useState(item?.accountId ?? "");
   const [counter, setCounter] = useState(item?.counterId ?? "");
   const [value, setValue] = useState(String(item?.amount ?? claim?.remaining ?? ""));
-  const [shared, setShared] = useState(Boolean(item?.claims.length));
+  const [shared, setShared] = useState(Boolean(startShared || item?.claims.length));
   const [error, setError] = useState("");
   const [requestId] = useState(() => Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"));
   const amount = Number(value);
@@ -286,6 +293,8 @@ function PaymentForm({
       if (item) {
         const data = {
           revision: item.revision,
+          app: form.has("app") ? field("app").trim() || null : undefined,
+          paymentMode: form.get("paymentMode") ?? undefined,
           accountId: account || null,
           action,
           categoryId: form.has("categoryId") ? field("categoryId") || null : undefined,
@@ -312,12 +321,17 @@ function PaymentForm({
   }
   return (
     <form className="form-stack" onSubmit={save}>
+      <datalist id="saved-friends">
+        {ledger.friends.map((f) => (
+          <option key={f.id} value={f.name} />
+        ))}
+      </datalist>
       {item && (
         <div className="split-info">
           <div>
             <b>{item.description}</b>
             <small>
-              {transactionDate(item.date)} · {item.source}
+              {transactionDate(item.date)} · {item.source === "UPI_CSV" ? "UPI CSV" : item.source}
               {item.reference ? " · " + item.reference : ""}
             </small>
           </div>
@@ -379,16 +393,18 @@ function PaymentForm({
           />
         </label>
       )}
-      {!item && (
+      {(!item || !friend) && (
         <div className="form-pair">
-          <label className="field">
-            Date
-            <input type="date" name="date" required defaultValue={currentDay()} />
-          </label>
+          {!item && (
+            <label className="field">
+              Date
+              <input type="date" name="date" required defaultValue={currentDay()} />
+            </label>
+          )}
           {!friend && (
             <label className="field">
               Payment method
-              <select name="paymentMode" defaultValue="UPI">
+              <select name="paymentMode" defaultValue={item?.paymentMode ?? "UPI"}>
                 {Object.entries(paymentModes).map(([k, v]) => (
                   <option key={k} value={k}>
                     {v}
@@ -397,6 +413,7 @@ function PaymentForm({
               </select>
             </label>
           )}
+          {item && <PaymentApp value={item.app} />}
         </div>
       )}
       {!friend && (
@@ -476,7 +493,12 @@ function PaymentForm({
         <>
           <label className="field">
             Who paid?
-            <input name="person" defaultValue={item?.claims[0]?.person} required />
+            <input
+              name="person"
+              list="saved-friends"
+              defaultValue={item?.claims[0]?.person ?? friendName}
+              required
+            />
           </label>
           <label className="field">
             Splitwise or Google Pay bill reference
@@ -496,6 +518,8 @@ function PaymentForm({
           {shared && (
             <SharingFields
               amount={amount}
+              friends={ledger.friends}
+              initialFriend={friendName}
               existing={item?.claims}
               reference={item?.externalBill}
               refund={kind === "REFUND"}
@@ -504,7 +528,17 @@ function PaymentForm({
         </>
       )}
       {kind === "SETTLEMENT" && (
-        <Allocate ledger={ledger} claim={claim} amount={amount} credit={credit} item={item} />
+        <Allocate
+          claims={
+            friendName
+              ? ledger.claims.filter((c) => personKey(c.person) === personKey(friendName))
+              : ledger.claims
+          }
+          claim={claim}
+          amount={amount}
+          credit={credit}
+          item={item}
+        />
       )}
       {item && ledger.schedules.length > 0 && (
         <label className="field">
@@ -523,10 +557,7 @@ function PaymentForm({
         <details>
           <summary>App and reference</summary>
           <div className="form-pair mt-3">
-            <label className="field">
-              Payment app
-              <input name="app" placeholder="Google Pay" />
-            </label>
+            <PaymentApp value={null} />
             <label className="field">
               Reference
               <input name="reference" placeholder="UPI transaction ID" />
@@ -536,9 +567,29 @@ function PaymentForm({
       )}
       {error && <Notice>{error}</Notice>}
       <button className="button primary" disabled={busy}>
-        {busy ? "Saving…" : item ? "Save changes" : kind === "SETTLEMENT" ? "Record repayment" : "Add transaction"}
+        {busy
+          ? "Saving…"
+          : item
+            ? "Save changes"
+            : kind === "SETTLEMENT"
+              ? "Record repayment"
+              : "Add transaction"}
       </button>
     </form>
+  );
+}
+
+function PaymentApp({ value }: { value: string | null }) {
+  return (
+    <label className="field">
+      Payment app (optional)
+      <input name="app" defaultValue={value ?? ""} maxLength={128} list="payment-apps" placeholder="Unknown" />
+      <datalist id="payment-apps">
+        {["Google Pay", "Samsung Wallet", "PhonePe", "Paytm", "BHIM"].map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+    </label>
   );
 }
 
@@ -553,13 +604,15 @@ export function PaymentDialog(props: Props) {
   return (
     <Dialog
       title={
-        props.item
-          ? "Payment details"
-          : props.initial === "FRIEND"
-            ? "Someone paid for me"
-            : props.claim
-              ? "Record repayment"
-              : "Add transaction"
+        props.startShared
+          ? "New split bill"
+          : props.item
+            ? "Payment details"
+            : props.initial === "FRIEND"
+              ? "Someone paid for me"
+              : props.claim
+                ? "Record repayment"
+                : "Add transaction"
       }
       onClose={props.onClose}
       busy={busy}
@@ -577,23 +630,40 @@ export default function AddTransaction({
   initial,
   claim,
   label,
+  startShared,
+  friendName,
 }: {
   onAdded: () => void;
   initial?: Kind;
   claim?: Bill;
   label?: string;
+  startShared?: boolean;
+  friendName?: string;
 }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <button
-        className={claim || initial === "SETTLEMENT" || initial === "TRANSFER" ? "button" : "button primary"}
+        className={
+          claim || initial === "SETTLEMENT" || initial === "TRANSFER" || initial === "FRIEND"
+            ? "button"
+            : "button primary"
+        }
         onClick={() => setOpen(true)}
       >
         {!claim && <Plus size={17} />}
         {label ?? "Add transaction"}
       </button>
-      {open && <PaymentDialog onClose={() => setOpen(false)} onAdded={onAdded} initial={initial} claim={claim} />}
+      {open && (
+        <PaymentDialog
+          onClose={() => setOpen(false)}
+          onAdded={onAdded}
+          initial={initial}
+          claim={claim}
+          startShared={startShared}
+          friendName={friendName}
+        />
+      )}
     </>
   );
 }

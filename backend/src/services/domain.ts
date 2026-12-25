@@ -21,6 +21,11 @@ export const decimal = z
   .transform(Number);
 export const amount = decimal.refine((n) => n > 0, "Amount must be positive");
 export const label = z.string().trim().min(1).max(160);
+export const personKey = (name: string) => name.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+export const friendInput = z.object({ name: label }).transform(({ name }) => ({
+  name: name.replace(/\s+/g, " "),
+  nameKey: personKey(name),
+}));
 export const optionalId = z
   .string()
   .max(128)
@@ -126,6 +131,7 @@ export function view(t: Entry) {
   const expenses = lines.filter((l) => l.kind === "expense");
   return {
     ...t,
+    source: t.source === "MANUAL" && t.batch ? "UPI_CSV" : t.source,
     amount: Number(t.amount),
     splits: t.splits.map((s) => ({ ...s, amount: Number(s.amount) })),
     claims: t.claims.map((c) => ({

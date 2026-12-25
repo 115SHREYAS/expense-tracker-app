@@ -8,7 +8,16 @@ export interface Result {
   review: number;
   possible: number;
   batch: string;
-  sample: { description: string; kind: Kind; amount: number }[];
+  sample: {
+    description: string;
+    date: string;
+    reference: string | null;
+    kind: Kind;
+    amount: number;
+    type: "CREDIT" | "DEBIT";
+    paymentMode: string;
+    app: string | null;
+  }[];
 }
 
 function parse(source: string, file: File, password: string) {

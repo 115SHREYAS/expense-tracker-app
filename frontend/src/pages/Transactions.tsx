@@ -37,7 +37,7 @@ export default function Transactions() {
   const [params, setParams] = useSearchParams();
   const [show, setShow] = useState(false);
   const [editing, edit] = useState<Transaction | null>(null);
-  const [repayment, match] = useState(false);
+  const [initial, setInitial] = useState<"SETTLEMENT" | "MATCHED" | undefined>();
   const [split, divide] = useState<Transaction | null>(null);
   const [expanded, expand] = useState("");
   const [error, setError] = useState("");
@@ -138,7 +138,7 @@ export default function Transactions() {
             <Search size={17} />
             <input
               type="search"
-              placeholder="Merchant, person or reference"
+              placeholder="Merchant, app, person or reference"
               aria-label="Search activity"
               {...field("search")}
             />
@@ -325,7 +325,9 @@ export default function Transactions() {
                         </div>
                         <div>
                           <small>Source</small>
-                          {[t.source, t.reference, t.externalBill].filter(Boolean).join(" · ")}
+                          {[t.source === "UPI_CSV" ? "UPI CSV" : t.source, t.reference, t.externalBill]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </div>
                       </div>
                       {t.counter && (
@@ -397,7 +399,7 @@ export default function Transactions() {
                           <button
                             className="text-button"
                             onClick={() => {
-                              match(true);
+                              setInitial("SETTLEMENT");
                               edit(t);
                             }}
                           >
@@ -421,10 +423,21 @@ export default function Transactions() {
                         </p>
                       )}
                       <div className="actions">
+                        {t.kind === "PENDING" && (
+                          <button
+                            className="button"
+                            onClick={() => {
+                              setInitial("MATCHED");
+                              edit(t);
+                            }}
+                          >
+                            Match existing payment
+                          </button>
+                        )}
                         <button
                           className="button primary"
                           onClick={() => {
-                            match(false);
+                            setInitial(undefined);
                             edit(t);
                           }}
                         >
@@ -486,12 +499,7 @@ export default function Transactions() {
         )}
       </section>
       {editing && (
-        <PaymentDialog
-          item={editing}
-          initial={repayment ? "SETTLEMENT" : undefined}
-          onClose={() => edit(null)}
-          onAdded={refresh}
-        />
+        <PaymentDialog item={editing} initial={initial} onClose={() => edit(null)} onAdded={refresh} />
       )}
       {split && categories.data && (
         <SplitModal
