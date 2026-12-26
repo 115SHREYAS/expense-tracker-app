@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.expense.tracker.Dashboard
@@ -23,11 +24,11 @@ import dev.expense.tracker.R
 import dev.expense.tracker.data.*
 
 @Composable
-fun Overview(board: Dashboard, count: Int, shortPage: Boolean, choose: (Period) -> Unit, inbox: () -> Unit,
+fun Overview(board: Dashboard, count: Int, shortPage: Boolean, endPadding: Dp, choose: (Period) -> Unit, inbox: () -> Unit,
              connected: ConnectedBook?, row: @Composable (Entry) -> Unit, go: (Tab) -> Unit) {
     val summary = board.summary
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-        .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp)) {
+        .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp + endPadding)) {
         Trend(summary, board.period, shortPage, choose)
         Spacer(Modifier.height(18.dp))
         val stats = listOf("Income" to summary.income, "Bank change" to summary.bank, "Owed to you" to summary.owed)
@@ -63,7 +64,7 @@ fun Overview(board: Dashboard, count: Int, shortPage: Boolean, choose: (Period) 
         }
         if (summary.recent.isEmpty()) Empty("No transactions", "Choose another period or add a transaction.")
         summary.recent.forEach { key(it.id) { row(it) } }
-        Link("View all activity") { go(Tab.Activity) }
+        Link("View all", Modifier.semantics { contentDescription = "View all activity" }) { go(Tab.Activity) }
         if (connected == null || connected.budgets.isNotEmpty()) {
             Section(if (connected == null) "Budgets" else "This month’s budgets") { Link("Plan") { go(Tab.Plan) } }
             BudgetRows(summary, connected)

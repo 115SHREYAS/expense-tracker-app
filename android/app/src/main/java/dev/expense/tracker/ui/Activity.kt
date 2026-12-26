@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -100,7 +101,7 @@ private fun EntryValue(entry: Entry) {
 
 @Composable
 fun ActivityPage(model: TrackerViewModel, entries: List<Entry>, count: Int, inbox: () -> Unit,
-                 online: ConnectedBook?, row: @Composable (Entry) -> Unit) {
+                 online: ConnectedBook?, row: @Composable (Entry) -> Unit, endPadding: Dp) {
     val mobile = model.mobile
     val filter = if (online != null) mobile?.filter?.collectAsStateWithLifecycle()?.value else null
     val query = filter?.search ?: model.search.collectAsStateWithLifecycle().value
@@ -135,7 +136,8 @@ fun ActivityPage(model: TrackerViewModel, entries: List<Entry>, count: Int, inbo
             InboxLink(count, inbox)
         }
         DividerLine()
-        LazyColumn(Modifier.fillMaxSize().testTag("activity-list"), state = list) {
+        LazyColumn(Modifier.fillMaxSize().testTag("activity-list"), state = list,
+            contentPadding = PaddingValues(bottom = endPadding)) {
             if (online != null && mobile != null) {
                 items(online.waiting, key = { "queue-" + it.id }) { change ->
                     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
@@ -194,11 +196,11 @@ fun Inbox(rows: List<Draft>, model: TrackerViewModel, demo: Boolean, back: () ->
 
 @Composable
 fun Secondary(tab: Tab, board: Dashboard, entries: List<Entry>, online: ConnectedBook?,
-              row: @Composable (Entry) -> Unit, setup: () -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+              row: @Composable (Entry) -> Unit, endPadding: Dp, setup: () -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = endPadding).padding(16.dp)) {
         when (tab) {
             Tab.Accounts -> {
-                Section("Balances") { if (online != null) Link("New account", click = setup) }
+                Section("Balances") { if (online?.accounts?.isNotEmpty() == true) Link("New account", click = setup) }
                 board.balances.forEach { (account, balance) ->
                     SummaryRow(account.label, balance)
                     DividerLine()

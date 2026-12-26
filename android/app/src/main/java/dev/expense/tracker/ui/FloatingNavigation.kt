@@ -3,7 +3,7 @@ package dev.expense.tracker.ui
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -15,7 +15,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -23,6 +26,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -32,25 +36,37 @@ private val dockShape = RoundedCornerShape(26.dp)
 private val selectionRadius = 21.dp
 
 @Composable
-internal fun FloatingNavigation(active: Tab, showAdd: Boolean, needsAccount: Boolean,
-                                add: () -> Unit, select: (Tab) -> Unit) {
+internal fun FloatingAdd(needsAccount: Boolean, add: () -> Unit, modifier: Modifier = Modifier) {
     val view = LocalView.current
-    // Reserve the space in the layout so even the last payment stays readable and tappable.
-    Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        if (showAdd && WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
-            val presses = remember { MutableInteractionSource() }
-            Surface(onClick = {
-                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                add()
-            }, modifier = Modifier.size(52.dp).testTag("add").pressScale(presses, .91f),
-                shape = panel, color = action, contentColor = actionInk, shadowElevation = 5.dp,
-                interactionSource = presses) {
-                Box(contentAlignment = Alignment.Center) {
-                    Glyph(R.drawable.ic_plus, if (needsAccount) "New account" else "Add transaction", 29)
-                }
-            }
+    val presses = remember { MutableInteractionSource() }
+    // Keep contrast under the label while the edges let the moving list show through.
+    val fill = remember {
+        Brush.horizontalGradient(
+            0f to action.copy(alpha = .74f), .22f to action.copy(alpha = .96f),
+            .78f to action.copy(alpha = .96f), 1f to action.copy(alpha = .74f)
+        )
+    }
+    Box(modifier.heightIn(min = 48.dp).testTag("add")
+        .clickable(presses, indication = null, role = Role.Button) {
+            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            add()
+        }, contentAlignment = Alignment.Center) {
+        Row(Modifier.pressScale(presses, .95f).shadow(5.dp, corner).background(fill)
+            .border(1.dp, Color.White.copy(alpha = .32f), corner).indication(presses, ripple(color = actionInk))
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(painterResource(R.drawable.ic_plus), null, Modifier.size(20.dp), tint = actionInk)
+            Text(if (needsAccount) "New account" else "Add transaction", color = actionInk,
+                fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         }
+    }
+}
+
+@Composable
+internal fun FloatingNavigation(active: Tab, select: (Tab) -> Unit) {
+    val view = LocalView.current
+    Box(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+        contentAlignment = Alignment.Center) {
         Surface(Modifier.widthIn(max = 480.dp).fillMaxWidth().testTag("navigation"),
             shape = dockShape, color = colors.surface, shadowElevation = 7.dp,
             border = BorderStroke(1.dp, colors.outlineVariant)) {

@@ -37,7 +37,7 @@ class ScreenshotTest {
         lateinit var root: View
         compose.setContent {
             root = LocalView.current
-            TrackerTheme(false) { FloatingNavigation(tab, true, false, {}) { tab = it } }
+            TrackerTheme(false) { FloatingNavigation(tab) { tab = it } }
         }
         val dock = compose.onNodeWithTag("navigation").fetchSemanticsNode().boundsInRoot
         // Sample the actual highlight, independently of the selected semantics, which change immediately.

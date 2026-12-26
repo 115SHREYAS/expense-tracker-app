@@ -14,10 +14,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
@@ -262,6 +265,11 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
                 issue.isNotBlank() -> Link("$issue · Retry", Modifier.padding(start = 12.dp)) { mobile.resume() }
             }
         }
+        val density = LocalDensity.current
+        val showAdd = editor == null && !inbox && WindowInsets.ime.getBottom(density) == 0
+        var buttonHeight by remember { mutableStateOf(48.dp) }
+        // Only the end of each scrollable needs clearance. Rows can pass behind Add.
+        val endPadding = if (showAdd) buttonHeight + 14.dp else 0.dp
         Box(Modifier.weight(1f)) {
             val id = editor
             if (id == "account" && mobile != null && user != null) {
@@ -275,15 +283,25 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
             } else pages.SaveableStateProvider(if (inbox) "inbox" else tab.name) {
                 when (tab) {
                     Tab.Overview -> BoxWithConstraints(Modifier.fillMaxSize()) {
-                        Overview(dashboard, drafts.size, maxHeight < 550.dp,
+                        Overview(dashboard, drafts.size, maxHeight - endPadding < 550.dp, endPadding,
                             { if (online != null) mobile?.choose(it) else model.choose(it) }, openInbox, online, row) { navigate(it) }
                     }
                     Tab.Activity -> if (inbox) Inbox(drafts, model, user == null, back) { editor = it }
-                        else ActivityPage(model, entries, drafts.size, openInbox, online, row)
-                    else -> Secondary(tab, dashboard, entries, online, row) { editor = "account" }
+                        else ActivityPage(model, entries, drafts.size, openInbox, online, row, endPadding)
+                    else -> Secondary(tab, dashboard, entries, online, row, endPadding) { editor = "account" }
                 }
             }
+            if (showAdd) {
+                val background = colors.background
+                Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(endPadding)
+                    .background(Brush.verticalGradient(listOf(
+                        background.copy(alpha = 0f), background.copy(alpha = .78f)
+                    ))))
+                FloatingAdd(online?.accounts?.isEmpty() == true, add,
+                    Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 4.dp)
+                        .onSizeChanged { buttonHeight = with(density) { it.height.toDp() } })
+            }
         }
-        if (editor == null) FloatingNavigation(tab, !inbox, online?.accounts?.isEmpty() == true, add) { navigate(it) }
+        if (editor == null) FloatingNavigation(tab) { navigate(it) }
     }
 }
