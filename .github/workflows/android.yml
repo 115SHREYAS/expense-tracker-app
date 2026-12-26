@@ -1,9 +1,9 @@
 name: Android ledger
 on:
   push:
-    paths: ['android/**', '.github/workflows/android.yml']
+    paths: ['android/**', 'frontend/src/lib/statement.worker.ts', 'frontend/tests/android-fixtures.mjs', 'frontend/package-lock.json', '.github/workflows/android.yml']
   pull_request:
-    paths: ['android/**', '.github/workflows/android.yml']
+    paths: ['android/**', 'frontend/src/lib/statement.worker.ts', 'frontend/tests/android-fixtures.mjs', 'frontend/package-lock.json', '.github/workflows/android.yml']
 
 permissions:
   contents: read
@@ -16,6 +16,10 @@ jobs:
         working-directory: android
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix ../frontend --no-fund --no-audit
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

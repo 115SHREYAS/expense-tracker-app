@@ -105,7 +105,7 @@ private fun EntryValue(entry: Entry) {
 
 @Composable
 fun ActivityPage(model: TrackerViewModel, entries: List<Entry>, count: Int, inbox: () -> Unit,
-                 online: ConnectedBook?, row: @Composable (Entry) -> Unit, endPadding: Dp) {
+                 online: ConnectedBook?, row: @Composable (Entry) -> Unit, endPadding: Dp, desk: Desk? = null) {
     val mobile = model.mobile
     val filter = if (online != null) mobile?.filter?.collectAsStateWithLifecycle()?.value else null
     val query = filter?.search ?: model.search.collectAsStateWithLifecycle().value
@@ -142,6 +142,11 @@ fun ActivityPage(model: TrackerViewModel, entries: List<Entry>, count: Int, inbo
         DividerLine()
         LazyColumn(Modifier.fillMaxSize().testTag("activity-list"), state = list,
             contentPadding = PaddingValues(bottom = endPadding)) {
+            if (desk != null) item {
+                PairRow({ Link("Import statement", it) { desk.open(ImportFile) } },
+                    { Link("Export CSV", it) { desk.open(ExportFile) } })
+                DividerLine()
+            }
             if (online != null && mobile != null) {
                 items(online.waiting, key = { "queue-" + it.id }) { change ->
                     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {

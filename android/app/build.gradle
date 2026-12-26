@@ -5,6 +5,28 @@ plugins {
     id 'com.google.dagger.hilt.android'
 }
 
+// Package the same audited statement reader as the web client. No remote scripts.
+def frontend = rootProject.file('../frontend')
+def statementAssets = layout.buildDirectory.dir('generated/statementAssets')
+def statementFixtures = layout.buildDirectory.dir('generated/statementFixtures')
+def reader = tasks.register('bundleStatementReader', Exec) {
+    workingDir frontend
+    inputs.files(new File(frontend, 'src/lib/statement.worker.ts'), new File(frontend, 'package-lock.json'))
+    outputs.dir statementAssets
+    commandLine 'node', '-e', """
+        require('esbuild').buildSync({
+            entryPoints: ['src/lib/statement.worker.ts'], bundle: true, platform: 'browser',
+            target: 'chrome90', minify: true, outfile: process.argv[1]
+        })
+    """, new File(statementAssets.get().asFile, 'statement.js')
+}
+def fixtures = tasks.register('generateStatementFixtures', Exec) {
+    workingDir frontend
+    inputs.files(new File(frontend, 'tests/android-fixtures.mjs'), new File(frontend, 'package-lock.json'))
+    outputs.dir statementFixtures
+    commandLine 'node', 'tests/android-fixtures.mjs', statementFixtures.get().asFile
+}
+
 android {
     namespace 'dev.expense.tracker'
     compileSdk 37
@@ -46,6 +68,8 @@ android {
         buildConfig true
     }
     sourceSets {
+        main.assets.srcDir(statementAssets.get().asFile)
+        androidTest.assets.srcDir(statementFixtures.get().asFile)
         debug.kotlin.srcDir 'src/testAlerts/java'
         benchmark.kotlin.srcDir 'src/testAlerts/java'
     }
@@ -63,6 +87,12 @@ android {
             inputs.dir file('src/test/screenshots')
             maxHeapSize = '1536m'
         }
+    }
+}
+
+tasks.configureEach { task ->
+    if (task.name.startsWith('merge') && task.name.endsWith('Assets')) {
+        task.dependsOn(task.name.endsWith('AndroidTestAssets') ? fixtures : reader)
     }
 }
 

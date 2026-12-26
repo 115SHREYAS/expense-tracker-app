@@ -294,7 +294,7 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
                             { if (online != null) mobile?.choose(it) else model.choose(it) }, openInbox, online, row) { navigate(it) }
                     }
                     Tab.Activity -> if (inbox) Inbox(drafts, model, user == null, back, user, online) { editor = it }
-                        else ActivityPage(model, entries, drafts.size, openInbox, online, row, endPadding)
+                        else ActivityPage(model, entries, drafts.size, openInbox, online, row, endPadding, desk)
                     else -> if (desk != null) LedgerTab(tab, desk, endPadding) { editor = "account" }
                         else Secondary(tab, dashboard, entries, row, endPadding)
                 }

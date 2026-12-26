@@ -23,6 +23,8 @@ class Limit(val existing: Budget? = null) : LedgerTask("Monthly budget")
 class Recurring(val existing: Forecast? = null) : LedgerTask("Monthly forecast")
 class Target(val existing: Goal? = null) : LedgerTask("Savings goal")
 class Contribution(val goal: Goal) : LedgerTask("Record progress")
+data object ImportFile : LedgerTask("Import statement")
+data object ExportFile : LedgerTask("Export CSV")
 class Receipt(val id: String) : LedgerTask("Undo repayment")
 
 class Desk(val book: ConnectedBook, val mobile: MobileLedger, val user: Profile, val open: (LedgerTask) -> Unit) {
@@ -76,6 +78,8 @@ fun LedgerEditor(desk: Desk, task: LedgerTask, close: () -> Unit, privacy: () ->
             is CardBill -> StatementForm(desk, task.account, close)
             is EditPayment -> PaymentEditor(desk, task.entry, null, close)
             is Movement -> PaymentEditor(desk, null, task, close)
+            is ImportFile -> ImportForm(desk, close)
+            is ExportFile -> ExportForm(desk, close)
             is Receipt -> UndoReceipt(desk, task.id, close)
             else -> SetupForm(desk, task, close)
         }
