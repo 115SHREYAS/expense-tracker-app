@@ -23,7 +23,12 @@ export function authRouter(options: RouterOptions) {
   const secure = !options.localDemo;
   const name = secure ? "__Host-expense_session" : "expense_demo_session";
   const grantName = secure ? "__Host-expense_verification" : "expense_demo_verification";
-  const cookie = { secure, httpOnly: true, path: "/", sameSite: "strict" as const };
+  const cookie = {
+    secure,
+    httpOnly: true,
+    path: "/",
+    sameSite: "strict" as const,
+  };
   function read(req: Request, key: string) {
     const value = req
       .get("cookie")
@@ -41,13 +46,33 @@ export function authRouter(options: RouterOptions) {
       .json({ user });
 
   router.use(
-    ["/auth/login", "/auth/signup", "/auth/recovery", "/auth/setup", "/auth/reset"],
+    ["/auth/mobile/login", "/auth/login", "/auth/signup", "/auth/recovery", "/auth/setup", "/auth/reset"],
     async (req, _res, next) => {
       if (!(await options.limit(network(req))))
         throw new Invalid("Too many attempts. Try again in a minute.", 429);
       next();
     },
   );
+  router.use(async (req, res, next) => {
+    if (!res.locals.mobile) return next();
+    if (req.path === "/auth/mobile/login") {
+      const session = await login.login(credentials.parse(req.body), network(req), true);
+      res.json({ ...session, expiresIn: sessionSeconds });
+      return;
+    }
+    const bearer = /^Bearer ([0-9a-f]{64})$/.exec(req.get("authorization") ?? "");
+    if (!bearer) throw new Invalid("Sign in again", 401);
+    const token = "mobile:" + bearer[1];
+    if (req.path === "/auth/mobile/logout") {
+      await login.logout(token);
+      res.sendStatus(204);
+      return;
+    }
+    const user = await login.current(token);
+    if (!user) throw new Invalid("Sign in again", 401);
+    res.locals.user = user;
+    next("router");
+  });
   router.post("/auth/login", async (req, res) => {
     signIn(res, await login.login(credentials.parse(req.body), network(req)));
   });

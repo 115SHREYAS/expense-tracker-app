@@ -10,7 +10,12 @@ export interface AuthOptions extends EmailOptions {
     matches(password: string, hash: string | null): Promise<boolean>;
   };
 }
-export type LoginUser = { id: string; email: string; createdAt: string; username: string | null };
+export type LoginUser = {
+  id: string;
+  email: string;
+  createdAt: string;
+  username: string | null;
+};
 export const sessionSeconds = 24 * 60 * 60;
 
 const username = z
@@ -65,7 +70,7 @@ export function emailLogin(options: AuthOptions) {
     await db.prepare("DELETE FROM login_sessions WHERE digest=?").bind(digest(token)).run();
   }
 
-  async function login({ identifier, password }: z.infer<typeof credentials>, ip: string) {
+  async function login({ identifier, password }: z.infer<typeof credentials>, ip: string, mobile = false) {
     const invalid = new Invalid("Incorrect email, username or password.", 401);
     const account = await db
       .prepare(
@@ -99,7 +104,8 @@ export function emailLogin(options: AuthOptions) {
     }
     if (!account || !valid) throw invalid;
     const token = newToken();
-    const hash = digest(token);
+    // Separate namespaces prevent exchanging a cookie for a bearer or vice versa.
+    const hash = digest(mobile ? "mobile:" + token : token);
     // If a reset raced the hash computation, the old revision cannot start a session.
     const result = await db.batch<LoginUser>([
       db

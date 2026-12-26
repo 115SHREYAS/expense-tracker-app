@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Miniflare, Response } from "miniflare";
 import { setTimeout as delay } from "node:timers/promises";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 
 test("packaged Worker uses private password RPC, scoped email codes, isolated ledgers and revocable cookies", async () => {
@@ -17,7 +17,9 @@ test("packaged Worker uses private password RPC, scoped email codes, isolated le
     compatibilityDate: config.compatibility_date,
     compatibilityFlags: config.compatibility_flags,
     d1Databases: ["DB"],
-    durableObjects: { PASSWORDS: { className: "PasswordHasher", useSQLite: true } },
+    durableObjects: {
+      PASSWORDS: { className: "PasswordHasher", useSQLite: true },
+    },
     bindings: {
       APP_ORIGIN: origin,
       SIGNUP_MODE: "email-otp",
@@ -119,7 +121,9 @@ test("packaged Worker uses private password RPC, scoped email codes, isolated le
     async function verify(challenge, flow = "signup") {
       const r = await api("auth/" + flow + "/verify", challenge);
       assert.equal(r.status, 200);
-      assert.deepEqual(await r.json(), { purpose: flow === "signup" ? "signup" : "reset" });
+      assert.deepEqual(await r.json(), {
+        purpose: flow === "signup" ? "signup" : "reset",
+      });
       assert.equal(r.headers.getSetCookie().length, 1);
       const grant = cookieFor(r, "verification");
       assert.equal((await api("ledger", null, grant)).status, 401);
@@ -141,7 +145,15 @@ test("packaged Worker uses private password RPC, scoped email codes, isolated le
     }
     const challenge = await request(first.toUpperCase());
     assert.equal(await count(), 0);
-    assert.equal((await api("auth/signup/verify", { ...challenge, email: "x@example.com" })).status, 401);
+    assert.equal(
+      (
+        await api("auth/signup/verify", {
+          ...challenge,
+          email: "x@example.com",
+        })
+      ).status,
+      401,
+    );
     const { user, cookie } = await signup(challenge, "first_user");
     assert.equal(user.email, first);
     assert.equal((await api("auth/signup/verify", challenge)).status, 401);
@@ -172,18 +184,107 @@ test("packaged Worker uses private password RPC, scoped email codes, isolated le
     assert.notEqual(returning.cookie, cookie);
     const summary = await api("analytics/summary", null, returning.cookie);
     assert.equal((await summary.json()).totalExpense, 15);
+    const mobile = (path, token, body, headers = {}, method = body ? "POST" : "GET") =>
+      mf.dispatchFetch(origin + "/api/" + path, {
+        method,
+        headers: {
+          "X-Expense-Client": "android",
+          "CF-Connecting-IP": "192.0.2.51",
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: "Bearer " + token } : {}),
+          ...headers,
+        },
+        body: body && JSON.stringify(body),
+      });
+    const signIn = async () => {
+      const response = await mobile("auth/mobile/login", null, {
+        identifier: first,
+        password,
+      });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.has("set-cookie"), false);
+      const session = await response.json();
+      assert.equal(session.user.id, user.id);
+      return session.token;
+    };
+    const token = await signIn();
+    assert.equal((await mobile("ledger", returning.cookie.split("=")[1])).status, 401);
+    assert.equal((await api("ledger", null, "__Host-expense_session=" + token)).status, 401);
+    assert.equal((await mobile("transactions", token, {}, { cookie: returning.cookie })).status, 403);
+    assert.equal((await mobile("transactions", token, {}, { origin })).status, 403);
+    assert.equal((await mobile("auth/login", null, {})).status, 403);
+    assert.equal((await mobile("transactions", token, {})).status, 400);
+    const bank = await mobile("ledger/accounts", token, {
+      name: "Dining",
+      type: "BANK",
+      opening: "1000.01",
+      openedOn: "2026-01-01",
+    });
+    const dinner = {
+      description: "Kaveri Restaurant",
+      date: "2026-01-12",
+      amount: "600.01",
+      type: "DEBIT",
+      accountId: (await bank.json()).id,
+      paymentMode: "UPI",
+      app: "Samsung Wallet",
+      reference: "00075918",
+      requestId: crypto.randomUUID(),
+      action: {
+        kind: "EXPENSE",
+        claims: [{ person: "Asha", amount: "300.00" }],
+      },
+    };
+    const bill = await (await mobile("transactions", token, dinner)).json();
+    assert.equal(bill.personalAmount, 300.01);
+    assert.equal((await (await mobile("transactions", token, dinner)).json()).id, bill.id);
+    const ledger = await (await api("ledger", null, returning.cookie)).json();
+    assert.equal(ledger.accounts[0].balance, 400);
+    assert.equal(ledger.toCollect, 315);
+    assert.equal(
+      (await (await api("transactions?id=" + bill.id, null, returning.cookie)).json()).transactions[0]
+        .reference,
+      "00075918",
+    );
+    assert.equal((await (await api("transactions?id=" + bill.id, null, second.cookie)).json()).total, 0);
+    const patch = (data) => mobile("transactions/" + bill.id, token, data, {}, "PATCH");
+    assert.equal((await patch({ app: "PhonePe" })).status, 400);
+    assert.equal((await patch({ revision: bill.revision, app: "PhonePe" })).status, 200);
+    assert.equal((await patch({ revision: bill.revision, app: "Google Pay" })).status, 409);
+    const revoked = await signIn();
+    assert.equal((await mobile("auth/mobile/logout", revoked, {})).status, 204);
+    assert.equal((await mobile("ledger", revoked)).status, 401);
+    const expiring = await signIn();
+    await db
+      .prepare("UPDATE login_sessions SET expiresAt=unixepoch()-1 WHERE digest=?")
+      .bind(
+        createHash("sha256")
+          .update("mobile:" + expiring)
+          .digest("hex"),
+      )
+      .run();
+    assert.equal((await mobile("ledger", expiring)).status, 401);
+    assert.equal((await mobile("ledger", token)).status, 200);
     assert.equal(inbox.size, 2);
     await db.prepare("UPDATE email_codes SET issuedAt=issuedAt-61").run();
     const recovery = await request(first, "recovery");
     const grant = await verify(recovery, "recovery");
     const changed = randomBytes(18).toString("hex");
-    const body = { email: first, challengeId: recovery.challengeId, password: changed };
+    const body = {
+      email: first,
+      challengeId: recovery.challengeId,
+      password: changed,
+    };
     const response = await api("auth/reset/complete", body, grant);
     assert.equal(response.status, 204);
+    assert.equal((await mobile("ledger", token)).status, 401);
     assert.equal((await api("auth/me", null, returning.cookie)).status, 401);
     assert.equal((await api("auth/me", null, second.cookie)).status, 200);
     const incorrect = await api("auth/login", { identifier: first, password });
-    const unknown = await api("auth/login", { identifier: "missing@example.com", password });
+    const unknown = await api("auth/login", {
+      identifier: "missing@example.com",
+      password,
+    });
     assert.equal(incorrect.status, 401);
     assert.equal(unknown.status, 401);
     assert.deepEqual(await incorrect.json(), await unknown.json());
@@ -193,7 +294,9 @@ test("packaged Worker uses private password RPC, scoped email codes, isolated le
     for (let i = 0; i < 100 && !notices; i++) await delay(40);
     assert.equal(notices, 1);
     assert.equal(await count(), 2);
-    const ignored = await api("auth/recovery/request", { email: "unknown@example.com" });
+    const ignored = await api("auth/recovery/request", {
+      email: "unknown@example.com",
+    });
     assert.equal(ignored.status, 200);
     assert.deepEqual(Object.keys(await ignored.json()).sort(), ["challengeId", "expiresIn", "resendAfter"]);
   } finally {

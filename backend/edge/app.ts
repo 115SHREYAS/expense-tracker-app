@@ -24,8 +24,35 @@ export function createApp(deps: Dependencies) {
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
     });
+    // Native requests never consume ambient browser credentials. Keep the exception
+    // small, even if more web routes are added later.
+    if (req.get("x-expense-client") === "android") {
+      if (["origin", "cookie", "sec-fetch-site"].some((h) => req.get(h) !== undefined))
+        throw new Invalid("Browser credentials not allowed", 403);
+      const allowed =
+        (req.method === "GET" &&
+          [
+            "/api/auth/me",
+            "/api/transactions",
+            "/api/analytics/overview",
+            "/api/ledger",
+            "/api/categories",
+            "/api/budgets",
+          ].includes(req.path)) ||
+        (req.method === "POST" &&
+          [
+            "/api/auth/mobile/login",
+            "/api/auth/mobile/logout",
+            "/api/transactions",
+            "/api/ledger/accounts",
+          ].includes(req.path)) ||
+        (req.method === "PATCH" && /^\/api\/transactions\/[a-zA-Z0-9_-]+$/.test(req.path));
+      if (!allowed) throw new Invalid("Unsupported mobile request", 403);
+      res.locals.mobile = true;
+    }
     if (!["GET", "HEAD"].includes(req.method)) {
-      if (!deps.origin || req.get("origin") !== deps.origin) throw new Invalid("Origin not allowed", 403);
+      if (!res.locals.mobile && (!deps.origin || req.get("origin") !== deps.origin))
+        throw new Invalid("Origin not allowed", 403);
       if (req.method !== "DELETE" && !req.is("application/json")) throw new Invalid("Send JSON", 415);
     }
     next();
@@ -37,6 +64,13 @@ export function createApp(deps: Dependencies) {
     if (!user?.id) throw new Invalid("Sign in to open your ledger", 401);
     if (!(await deps.limit(user.id))) throw new Invalid("Too many requests. Try again shortly.", 429);
     res.locals.ledger = new Ledger(deps.db, user.id);
+    next();
+  });
+  app.use("/api/transactions", (req, res, next) => {
+    if (res.locals.mobile) {
+      if (req.method === "POST") z.object({ requestId: z.string().uuid() }).parse(req.body);
+      if (req.method === "PATCH") z.object({ revision: z.number().int().positive() }).parse(req.body);
+    }
     next();
   });
   app.get("/api/auth/me", (_, res) => {
