@@ -129,6 +129,14 @@ internal class PhoneInbox(private val db: LedgerDatabase, keyProvider: () -> Sec
         state.copy(drafts = state.drafts - d, sending = state.sending + d)
     }
 
+    // Called within the same transaction as the cache and queue commit. Decrypt
+    // and seal once for the whole batch, including mixed image and voice inputs.
+    suspend fun confirmAll(user: Profile, accepted: List<Change>) = update(user) { state ->
+        require(accepted.all { it.owner == user.id })
+        val ids = accepted.mapTo(mutableSetOf()) { it.id }
+        state.sending.filter { it.id in ids }.fold(state) { next, draft -> next.finish(draft, "confirmed") }
+    }
+
     suspend fun resolve(user: Profile, change: Change, accepted: Boolean) = update(user) { state ->
         val d = state.sending.find { it.id == change.id } ?: return@update state
         dao.remove(change)

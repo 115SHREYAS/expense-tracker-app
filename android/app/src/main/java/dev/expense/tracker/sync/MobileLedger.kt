@@ -336,15 +336,16 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
         }
     }
 
-    private fun schedule(key: String, policy: ExistingWorkPolicy = ExistingWorkPolicy.APPEND_OR_REPLACE) {
+    private fun schedule(key: String, policy: ExistingWorkPolicy = ExistingWorkPolicy.APPEND_OR_REPLACE,
+                         queueOnly: Boolean = false) {
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
-            .setInputData(workDataOf("key" to key))
+            .setInputData(workDataOf("key" to key, "queueOnly" to queueOnly))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
         work.enqueueUniqueWork(key, policy, request)
     }
 
-    suspend fun retry(key: String): Boolean {
+    suspend fun retry(key: String, queueOnly: Boolean = false): Boolean {
         initialized.join()
         if (key.startsWith("logout-")) {
             val prior = vault.read(slot = key)
@@ -353,7 +354,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
             return true
         }
         val s = session ?: return true // A biometric session resumes on unlock.
-        return key != s.generation || refresh(s, flush = true)
+        return key != s.generation || refresh(s, flush = true, queueOnly = queueOnly)
     }
 
     suspend fun saveSpoken(user: Profile, input: PaymentInput) = withContext(Dispatchers.IO) {
@@ -364,7 +365,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
     suspend fun save(user: Profile, input: PaymentInput) = withContext(Dispatchers.IO) {
         if (input.captured) {
             check(active(user) && inbox.approve(user, input))
-            schedule(user.generation)
+            schedule(user.generation, queueOnly = true)
         } else enqueue(user, Change(user.id, input.id, input.name, input.request()))
     }
 
@@ -405,7 +406,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
     private suspend fun enqueue(user: Profile, change: Change) {
         check(active(user))
         dao.enqueue(change)
-        schedule(user.generation)
+        schedule(user.generation, queueOnly = true)
     }
 
     fun discard(change: Change) {
@@ -487,10 +488,14 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
 
     // Keep a create until the refreshed totals and first page commit together. A lost
     // response (including process death after POST) reuses the exact same request body.
-    private suspend fun refresh(s: Session, flush: Boolean = false) = execute(s) { client ->
+    private suspend fun refresh(s: Session, flush: Boolean = false, queueOnly: Boolean = false) = execute(s) { client ->
         val user = current.value?.takeIf { it.generation == s.generation } ?: return@execute
         val accepted = mutableListOf<Change>()
-        if (flush) for (change in dao.waiting(s.owner)) {
+        // One worker drains a burst. Followers check inside the network mutex so a
+        // concurrently enqueued change still gets its turn without another full refresh.
+        val pending = if (flush) dao.waiting(s.owner) else emptyList()
+        if (queueOnly && pending.isEmpty()) return@execute
+        for (change in pending) {
             if (session !== s) return@execute
             try {
                 val result = client.send("transactions", change.body, change.target)
@@ -531,9 +536,9 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
             dao.clear(s.owner)
             dao.cache(Cache(s.owner, "home", 0, home.toString()), page)
             if (selected != null) dao.cache(selected)
-            accepted.forEach {
-                if (!json(it.body).has("captured") || !inbox.resolve(user, it, true)) dao.remove(it)
-            }
+            val captured = accepted.filter { json(it.body).has("captured") }
+            if (captured.isNotEmpty()) inbox.confirmAll(user, captured)
+            accepted.forEach { dao.remove(it) }
         }
     }
 }
@@ -542,7 +547,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val key = inputData.getString("key") ?: return@withContext Result.failure()
         try {
-            if ((applicationContext as TrackerApp).mobile.retry(key)) Result.success() else Result.retry()
+            val queueOnly = inputData.getBoolean("queueOnly", false)
+            if ((applicationContext as TrackerApp).mobile.retry(key, queueOnly)) Result.success() else Result.retry()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) { Result.retry() }

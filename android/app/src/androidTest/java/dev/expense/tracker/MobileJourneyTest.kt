@@ -74,6 +74,20 @@ class MobileJourneyTest {
                 // Only expose the synthetic identifier to the local harness.
                 ui.activity.filesDir.resolve("journey-id").writeText(change.id)
             }
+            "mask" -> {
+                waitFor("My spending")
+                ui.onNodeWithContentDescription("Hide amounts").performClick()
+                waitFor("Amounts hidden")
+                ui.onAllNodesWithText("₹", substring = true).assertCountEquals(0)
+            }
+            "maskedRestart" -> {
+                waitFor("Amounts hidden")
+                tab("Activity")
+                ui.onAllNodesWithText("₹", substring = true).assertCountEquals(0)
+                ui.onNodeWithContentDescription("Show amounts").performClick()
+                tab("Overview")
+                waitFor("My spending")
+            }
             "restart" -> {
                 waitFor("My spending")
                 tab("Activity")

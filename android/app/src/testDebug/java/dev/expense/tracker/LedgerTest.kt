@@ -12,6 +12,31 @@ class LedgerTest {
     private fun replay(vararg fixtures: Fixture) = fixtures.forEach { it.parse()?.let(ledger::capture) }
     private fun draft(f: Fixture) = requireNotNull(f.parse())
 
+    @Test fun largeLedgerBurstPreservesEveryDraftAndPostsOnlyOnce() {
+        ledger.signOut()
+        ledger.open(large = true)
+        val start = book
+        val before = summary()
+        assertEquals(10000, start.entries.size)
+        assertEquals(250, start.inbox.size)
+        repeat(50) { i ->
+            ledger.capture(draft(if (i % 2 == 0) Fixture.Dinner else Fixture.Bank)
+                .copy(id = "burst-$i", reference = "BURST-" + (1000 + i / 2)))
+        }
+        assertSame(start.entries, book.entries)
+        assertEquals(before, summary())
+        assertEquals(start.inbox, book.inbox.drop(25))
+        assertTrue(book.inbox.take(25).all { it.sources.size == 2 })
+        val d = book.inbox.first()
+        val row = Entry(d.id, d.merchant, d.amount, categories.first(), split = true)
+        assertTrue(ledger.post(row, d.id))
+        assertFalse(ledger.post(row, d.id))
+        ledger.capture(d.copy(id = "delayed"))
+        assertEquals(274, book.inbox.size)
+        assertEquals(10001, book.entries.size)
+        assertEquals(before.spending + 30000, summary().spending)
+    }
+
     @Test fun indianMoneyIsExact() {
         assertEquals(12345678L, paise("1,23,456.78"))
         assertEquals("₹1,23,456.78", money(12345678))

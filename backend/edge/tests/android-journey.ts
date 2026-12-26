@@ -19,12 +19,27 @@ async function main() {
   assert.equal(await adb("emu", "avd", "name").then((s) => s.split(/\s/)[0]), "Expense_API_35");
   assert.doesNotMatch(await adb("reverse", "--list"), /tcp:8787/);
   const capture = process.argv[3] === "capture";
+  const upgrade = process.argv[4] === "upgrade";
   const pkg = capture ? "dev.expense.tracker.personal.debug" : "dev.expense.tracker.debug";
   const listener = pkg + "/dev.expense.tracker.capture.TestListener";
   const grants = ["android.permission.POST_NOTIFICATIONS", "android.permission.RECEIVE_SMS"];
   const revoke = async () => {
     await adb("shell", "cmd", "notification", "disallow_listener", listener);
     for (const permission of grants) await adb("shell", "pm", "revoke", pkg, permission);
+  };
+  // Start with the saved 0.5.3 debug app/test pair on this isolated AVD.
+  // Replace in place only after a queued create (capture) or a queued edit (manual).
+  const upgradeDebug = async () => {
+    const version = async () => (await adb("shell", "dumpsys", "package", pkg)).match(/versionCode=(\d+)/)?.[1];
+    assert.equal(await version(), "12");
+    const flavor = capture ? "personal" : "play";
+    const root = "../android/app/build/outputs/apk/";
+    for (const apk of [
+      flavor + "/debug/app-" + flavor + "-debug.apk",
+      "androidTest/" + flavor + "/debug/app-" + flavor + "-debug-androidTest.apk",
+    ]) assert.match(await adb("install", "-r", root + apk), /Success/);
+    assert.equal(await version(), "13");
+    console.log("Updated debug pair in place from code 12 to 13 while offline");
   };
   const run = async (stage: string) => {
     await adb("shell", "am", "force-stop", pkg);
@@ -163,7 +178,12 @@ async function main() {
       assert.match(await adb("emu", "sms", "send", "5550", sms), /OK/);
       await delay(6000);
       await run("approve");
+      if (upgrade) await upgradeDebug();
     } else await run("offline");
+    if (capture && upgrade) {
+      await run("mask");
+      await run("maskedRestart");
+    }
     await run("restart");
     const requestId = await adb("shell", "run-as", pkg, "cat", "files/journey-id");
     assert.match(requestId, /^[a-f0-9-]{36}$/);
@@ -288,6 +308,7 @@ async function main() {
       console.log("Web ledger confirmed one split, balance 400, owed 300 and spending 300.01", bill.hash);
       await disconnect();
       await run("edit");
+      if (upgrade) await upgradeDebug();
       await web("transactions/" + bill.id, { revision: bill.revision, categoryId: "system-1" });
       await connect();
       await run("conflict");

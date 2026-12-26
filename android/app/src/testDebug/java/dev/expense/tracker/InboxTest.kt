@@ -104,6 +104,8 @@ class EncryptedInboxTest {
         val db = open()
         val box = PhoneInbox(db) { key }
         val original = Fixture.Dinner.parse()!!
+        val seed = List(250) { original.copy(id = "seed-$it", reference = "SEED-" + (1000 + it)) }
+        box.update(u) { it.copy(drafts = seed) }
         coroutineScope {
             repeat(50) { n -> launch(Dispatchers.IO) {
                 val d = original.copy(id=UUID.randomUUID().toString(), reference="DEMO-00" + n%25)
@@ -121,7 +123,9 @@ class EncryptedInboxTest {
         try {
             val inbox = PhoneInbox(reopened) { key }
             val drafts = inbox.observe(u).first().drafts
-            assertEquals(25,drafts.size)
+            assertEquals(275, drafts.size)
+            assertEquals(seed, drafts.takeLast(250))
+            assertEquals(275, drafts.distinctBy { it.reference }.size)
             val d = drafts.first()
             val payment = PaymentInput(d.id,d.merchant,d.amount,d.date,"bank",null,false,"UPI",d.app,d.reference,listOf("Asha"),true)
             val results = List(4) { async { runCatching { inbox.approve(u,payment) }.isSuccess } }.awaitAll()
@@ -129,10 +133,24 @@ class EncryptedInboxTest {
             val change = reopened.store().waiting(u.id).single()
             assertEquals(d.id,json(change.body).text("requestId"))
             assertFalse(change.body.contains("sources"))
-            assertEquals(24,inbox.observe(u).first().drafts.size)
+            assertEquals(274, inbox.observe(u).first().drafts.size)
+            val restored = PhoneInbox(reopened) { key }.observe(u.copy(generation = "new-login")).first()
+            assertEquals(d, restored.sending.single())
+            assertEquals(seed, restored.drafts.takeLast(250))
+            assertFalse(restored.consent.accepts(u, "HDFC", true))
+            assertFalse(String(reopened.store().readInbox(u.id)!!.sealed).contains("SEED-"))
             assertTrue(inbox.resolve(u,change,false))
             assertTrue(inbox.observe(u).first().drafts.first().review)
             assertTrue(reopened.store().waiting(u.id).isEmpty())
+            val batch = inbox.observe(u).first().drafts.take(3)
+            batch.forEach { row -> inbox.approve(u, payment.copy(id = row.id, reference = row.reference)) }
+            val accepted = reopened.store().waiting(u.id).take(2)
+            assertTrue(runCatching { inbox.confirmAll(other, accepted) }.isFailure)
+            assertTrue(inbox.confirmAll(u, accepted))
+            val after = inbox.observe(u).first()
+            assertEquals(batch.last(), after.sending.single())
+            assertEquals(after, batch.fold(after) { state, row -> state.receive(row) })
+            assertEquals(271, after.drafts.size)
         } finally { reopened.close() }
     }
 }
