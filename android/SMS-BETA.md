@@ -1,33 +1,42 @@
-# Bank SMS beta · 0.4.1
+# Personal payment capture · 0.4.2
 
-Phase 3 covers capture. Phase 4 supplies the connected ledger. SMS access, distribution and physical testing are separate from the emulator results. The SMS release is a candidate for review. No Play approval, install link or production backend rollout is implied by a successful build.
+The personal APK keeps the 0.4.1 package `dev.expense.tracker.sms` and signing identity. Version code 8 targets API 36. Play publication is deferred. Keep Play Protect and all Android restrictions enabled. If installation or special access is blocked, use manual entry and statements. Never uninstall the earlier build as an upgrade workaround. Uninstalling deletes the local Inbox, keys and unsynced changes.
 
-## Install through a Play internal test
+**Server dependency.** This APK does not update the hosted ledger. The HTTPS Worker needs the mobile sessions, revision checks, ledger features and D1 migrations through [0009](../backend/migrations/0009_capture_requests.sql) from this checkout. Verify those separately before using a real account. Testing here uses only synthetic records.
 
-1. Keep Play Protect enabled. [Google explains the installation block](https://developers.google.com/android/play-protect/warning-dev-guidance) for some downloads that declare incoming SMS or notification access. If the warning is different, check its exact text before proceeding.
-2. [Register for Play Console](https://support.google.com/googleplay/android-developer/answer/6112435?hl=en) and complete the requested identity and device checks. Google lists a US$25 one-time registration fee. The account owner must do this.
-3. Verify the HTTPS server has the mobile login, ledger, deduplication and revision endpoints from this checkout, with the corresponding D1 migrations. Test with a dedicated synthetic review account. The bundle cannot update a server. Do not authorize financial data entry until these checks pass.
-4. Create an app for `dev.expense.tracker.sms`. Prepare a privacy policy and the applicable app content, financial features, data safety, reviewer access and deletion details. Explain exactly how incoming transaction SMS helps users track their budget. Include a short review video showing the disclosure, bank selection, permission prompt, draft confirmation and pause controls using synthetic data.
-5. Use Play App Signing and upload the signed **AAB** to **Testing → Internal testing**. A bundle is an upload artifact. Opening it on a phone will not install it. Complete the [permissions declaration](https://support.google.com/googleplay/android-developer/answer/9214102?hl=en) when prompted. Internal testing can also require review. Google lists [SMS-based money management](https://support.google.com/googleplay/android-developer/answer/10208820?hl=en) as a possible exception. Eligibility and approval are Google's decision. If declined, retain manual entry and imports in the permission-free build.
-6. Add your Google account to the tester list, publish the test when allowed, then open the [tester opt-in link](https://support.google.com/googleplay/android-developer/answer/9845334?hl=en) on the phone signed into that account. Join the test and install from Google Play.
+## Choose sources
 
-## How capture works
+1. Sign in, set up an account and open **Activity → Inbox → Manage capture**. Both lists start empty on a new sign-in. An existing 0.4.1 session can retain its bank SMS choices. Notifications require a separate selection and Android grant.
+2. For **App notifications**, choose an app and open **Allow notification access**. Android grants broad access to notifications, including personal content. The listener checks the posting profile and package, ignores grouped summaries, conversations and ongoing items, and processes only selected sources locally. It does not read old notifications or post lock-screen notices.
+3. For **Incoming bank SMS**, choose a bank and tap **Allow incoming SMS**. Android can deliver incoming SMS from all senders. The app checks the sender header against your choices. It cannot read your SMS archive or send messages. It joins up to 12 same-sender parts within one system delivery, with an 800-character total limit.
+4. Once a source is selected, use its channel switch to stop or restart that channel without losing selections. **Pause capture** stops both. Check grant status, listener connection, selection counts and last capture time here. Use **Manage notification access** or **Manage Android permissions** to revoke Android access. Pausing alone leaves the grants in place.
+5. **Clear drafts** removes unapproved items for the current ledger. Approved work, synced payments and the recent decision history stay intact.
 
-Sign in, open **Activity → Inbox → Manage SMS**, select one or more banks and tap **Allow incoming SMS**. Without permission and a selected source, no draft is captured. Pause or clear drafts there. Revoke SMS permission in Android app settings at any time.
+## Review every payment
 
-- Android delivers new SMS from all senders. The protected receiver checks the sender against selected bank headers. It does not query history, send SMS or listen to app notifications. Headers can be spoofed. Check against your bank before confirming.
-- Candidate senders are HDFC, SBI, ICICI, Axis, SBI Card and Amex. Actual carrier headers and bank wording still need verification. This version needs a recognized transaction verb and one clearly labelled rupee amount before any balance. It can miss unfamiliar wording or messages without a currency symbol. It uses receipt date in India. Confirm the date, payee, account, payment method and reference.
-- Parsing runs on the phone. The app discards the body and keeps structured drafts in an encrypted Inbox. Only explicit confirmation queues a ledger entry. Ignoring a draft leaves the ledger unchanged. Check for a match before confirming a payment already entered or imported.
-- Signing out, session expiry, pausing, revocation and a locked biometric session prevent capture. Missed messages are not backfilled. A new sign-in requires fresh source selection. Use manual entry or a statement to reconcile gaps.
+The parser needs a completed debit or credit and one clear rupee amount before any balance. It rejects recognized OTPs, requests, promotions, failures, redactions and conflicting amounts. Source names and masked digits are hints. Bank headers can be spoofed. Android or the provider may omit details or suppress delivery.
 
-## Build locally
+| Candidate source | Notifications | Incoming SMS |
+| --- | --- | --- |
+| Samsung Pay / Samsung Wallet | Samsung Wallet, including separate UPI and card cases | Use the funding bank |
+| Google Pay, PhonePe, Paytm, BHIM | Each selectable separately | Use the funding bank |
+| HDFC, SBI, ICICI, Axis | Each selectable separately | Recognized transactional headers |
+| SBI Card, Amex | Each selectable separately | Recognized transactional headers |
 
-Use the [Android prerequisites](README.md) and a verified HTTPS origin with a trailing slash. From the Android directory in PowerShell, after loading the project's Android tools, run
+Open the draft to check the amount, payee and funding account. Check the method independently of the app. Use **Edit** to correct the reference, app or Indian receipt date. Choose a type explicitly for a credit. **Split equally** can assign a share to Asha. For a later receipt choose **Repayment** and the outstanding share. **Ignore** drops the draft. **Match existing** closes it against a loaded payment without modifying that row. For a statement that arrived first, share or classify the original in **Activity → Edit or share**.
+
+Only **Confirm** queues an approved, structured transaction. The original text, system notification key and broadcast extras are never written to the ledger, Inbox, logs or network. The Inbox is encrypted per owner using Android Keystore and AES-GCM. Approved fields enter the ordinary app-private Room queue. Android can retry that queue after reconnection or restart. If a possible copy returns for review, check Activity before trying again. Distinct purchases can have identical amounts.
+
+Capture stops when the session expires locally, you sign out or biometric lock engages. Remote revocation is detected on the next authenticated request. A locked session needs an unlock before syncing. Reconcile missed alerts manually. No backfill runs on reconnect.
+
+## Local build and device checklist
+
+Load the [Android prerequisites](README.md) and supply a verified HTTPS origin with a trailing slash. The following command uses a placeholder.
 
 ```powershell
-gradle -PincludeSmsBeta=true "-PexpenseServer=https://ledger.example.test/" :app:assembleSmsRelease :app:bundleSmsRelease
+gradle -PincludeSmsBeta=true "-PexpenseServer=https://ledger.example.test/" :app:assembleSmsRelease
 ```
 
-Replace the test origin before distribution. Ordinary builds exclude this flavor. Its target is [API 36](https://support.google.com/googleplay/android-developer/answer/11926878?hl=en). The standard play and personal releases stay free of SMS and notification access. After assembling those variants and the benchmark too, run `python -B tools/check_manifests.py --apks --sms`.
+Sign the unsigned APK with the existing dedicated personal key outside the repository. Keep its password protected. Verify both APKs with `apksigner verify --verbose --print-certs` and compare the signer SHA-256 digests before an upgrade. The Play upload key is separate. Neither standard Play variant has incoming SMS, notification permission or listener access. The synthetic sender and emulator receiver exist only in personalDebug.
 
-Use the existing Play upload key for an established listing. For a new Windows setup only, [Sign-SmsBundle.ps1](tools/Sign-SmsBundle.ps1) accepts `-KeyDirectory` and an unused `-OutputBundle` path. Add `-InitializeUploadKey` once for a new, private key directory outside the checkout. Subsequent uploads must reuse the key. The helper stores a PKCS12 upload key and a DPAPI-protected password tied to the current Windows user and machine. Keep a secure independent backup before relying on the key. Never distribute the key folder or commit credentials.
+On a compatible disposable test setup, check upgrade preservation, Android grants and revocation, denied or restricted access, provider delivery and multipart SMS, biometric lock, background restrictions, restart and offline recovery. Record OS, app version, payment method and result without alert text. Check the [Samsung dinner and physical performance targets](../docs/android-roadmap.md#capture-checks) and [local verification limits](VERIFICATION.md).

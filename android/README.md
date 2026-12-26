@@ -2,11 +2,11 @@
 
 The native app has two separate paths. **Open demo** works without a server in debug builds. It uses sample data dated 30 November 2026 and resets on sign-out or process death. **Sign in to local server** uses a test ledger shared with the web app. Debug builds contact only the device’s loopback address. Use synthetic credentials and transactions.
 
-## Try the SMS workflow · 0.4.1
+## Personal payment capture · 0.4.2
 
 For a phone demo, use **playDebug → Open demo → Activity → Inbox → Paste sample SMS → Use example → Create draft**. Open City Cafe to review ₹42.07, choose a sample funding account and confirm or ignore the draft. The example is fictional. The demo cannot read incoming SMS and resets when the session ends.
 
-For incoming bank messages see the [SMS beta installation and review guide](SMS-BETA.md). This is an opt-in release variant with its own package and no test injection. It needs a compatible HTTPS ledger and distribution approval. Keep Play Protect on.
+See the [personal capture guide](SMS-BETA.md) for opt-in bank SMS and payment notifications on the phone. The personal APK requires the compatible HTTPS ledger and D1 migrations through 0009. Play publication is deferred. Keep Play Protect on.
 
 ## Full ledger · 0.4.0
 
@@ -57,11 +57,11 @@ The Worker accepts the Android header only on specific routes, rejects browser c
 
 Release builds require an explicit HTTPS origin, for example `-PexpenseServer=https://ledger.example.test/`. Without one they show a configuration message. Debug APKs always use loopback. No build here needs live financial data.
 
-## Personal capture beta · 0.3.0
+## Synthetic capture on the emulator
 
 Use **personalDebug only on the disposable emulator**. Its connected controls require an emulator with a local loopback ledger and a synthetic address ending in `@example.test`. The standard playDebug, playRelease and personalRelease builds exclude the listener, SMS receiver and related permission prompts. Keep Play Protect enabled. Use playDebug for manual entry and the offline demo without these permissions.
 
-1. Sign in, set up a bank account, then open **Activity → Inbox → Manage capture**. Capture starts off. Select payment apps and banks for notifications and select bank SMS senders separately. Android grants broad notification access and delivers incoming SMS. The app checks the package or sender and your choices before parsing locally. It never queries SMS history. Android may redact or withhold alerts.
+1. Sign in, set up a bank account, then open **Activity → Inbox → Manage capture**. Capture starts off. Select payment apps and banks for notifications and select bank SMS senders separately. Android grants broad notification access and delivers incoming SMS. The emulator accepts only its own fixture notifications and the fixed test SMS. Both use the same local payment parser as the phone. It never queries SMS history. Android may redact or withhold alerts.
 2. Grant only the channels you want in Android settings. The optional Inbox notice contains no payment details. **Pause capture** stops both paths. Uncheck sources or revoke access in Android settings to stop a channel. Manual entry stays available. Check the last capture time and use **Clear drafts** to remove unapproved items. Clearing leaves queued payments alone.
 3. Review grouped alerts in Inbox. Select the funding account yourself, check the date and method, and use **Edit** for the reference, date or app. A masked suffix is only a hint. **Split equally** accepts names separated by commas. Choose a credit type explicitly. Repayment applies to one synced share, and a refund needs the original expense. For transfers, card payoffs and EMIs, check Activity and Accounts first. Match an existing movement or create the transfer explicitly before dismissing the draft.
 4. **Confirm** queues a structured transaction. **Match existing** closes the draft against a payment with the same amount and direction in the loaded Activity rows. Load more or change filters first if needed. This is a local decision and leaves the web payment untouched. **Ignore** removes the draft. A possible duplicate rejected during sync returns to Inbox for review.
@@ -99,7 +99,7 @@ python -B tools/test_manifests.py
 | --- | --- | --- |
 | personalDebug | dev.expense.tracker.personal.debug | Local emulator capture, source selection, demo replay and test sender |
 | playDebug | dev.expense.tracker.debug | Replay and pasted sample text. No notification listener, notification permission or SMS access |
-| smsRelease | dev.expense.tracker.sms | Opt-in review bundle. Incoming bank SMS only, no history, listener or test sender |
+| smsRelease | dev.expense.tracker.sms | Personal phone APK. Opt-in incoming SMS and protected notification listener, no history or injection |
 | personalRelease / playRelease | dev.expense.tracker.personal / dev.expense.tracker | HTTPS ledger when configured, no injection, listener or SMS |
 | personalBenchmark | dev.expense.tracker.personal.benchmark | Non-debuggable, shell-profileable test target. Fixed burst receiver guarded by DUMP |
 
@@ -117,7 +117,7 @@ The first command includes Room isolation, amount conversion, parser, duplicate 
 
 For the real keyboard check, install playDebug and sign out on the disposable 320 dpi Expense_API_35 emulator. Run `python -B tools/emulator_keyboard.py emulator-5554`. Inspect the four Add screens under `app/build/keyboard`. The script temporarily changes the display size, theme, keyboard visibility and font scale and restores them on exit.
 
-Both instrumentation suites exercise the demo, manual entry, search, privacy, theme selection, split review, credit classification and dismissal. Only personalDebug has a system notification test. It requires optional access. Use a **disposable API 35 AVD without accounts or personal messages**. Android notification access is broad. In the offline demo the listener only accepts this package’s sample channel and a known fixture token. The demo SMS receiver requires sender 5550 and the exact fixture text. Connected capture adds the selected package and bank sender allowlists and rejects group summaries. Neither path logs or stores raw messages. Revoking permissions leaves manual entry and replay available.
+Both instrumentation suites exercise the demo, manual entry, search, privacy, theme selection, split review, credit classification and dismissal. Only personalDebug has a system notification test. It requires optional access. Use a **disposable API 35 AVD without accounts or personal messages**. Android notification access is broad. In the offline demo the listener only accepts this package’s sample channel and a known fixture token. The demo SMS receiver requires sender 5550 and the exact fixture text. Connected emulator capture also checks the synthetic account and selected sources. Neither path logs or stores raw messages. Revoking permissions leaves manual entry and replay available.
 
 ```sh
 sdkmanager "emulator" "platform-tools" "system-images;android-35;default;x86_64"
@@ -198,8 +198,8 @@ adb pull /storage/emulated/0/Android/media/dev.expense.benchmark benchmark/build
 
 - `app/src/main` contains UI and ViewModel, in-memory sample ledger, structured draft and payment identity. Activity uses stable IDs and incremental pages. Chart grouping, sample creation, filtering, parsing and ledger mutations run on background dispatchers.
 - `app/src/testAlerts` holds the synthetic grammar and fixtures shared only by debug and benchmark. The shared replay menu lives in `src/debug`. The test notification controls, sender, listener and emulator SMS receiver live in `src/personalDebug`.
-- `app/src/bankSms` holds the parser used by the paste demo and the SMS beta. Only `src/sms` contains the phone receiver and bank consent screen.
+- `app/src/bankSms` holds the parser used by the paste demo, connected emulator fixtures and phone. Only `src/sms` contains the phone receiver and payment listener. The phone and personalDebug share `src/captureSettings`.
 - `app/src/benchmark` and `benchmark/` contain the fixed burst workload and Macrobenchmark tests.
 - The mark, sunset and Lucide paths follow the existing web app. Geist and Geist Mono are the web font subsets converted from WOFF2 to TrueType. See `licenses/`.
 
-The `sync` package contains the Room cache, Retrofit API, WorkManager retry logic and Keystore session handling. The capture journey imports through the web API. The ledger journey stages and commits from Android. Production capture and Play distribution remain future work.
+The `sync` package contains the Room cache, Retrofit API, WorkManager retry logic and Keystore session handling. The capture journey imports through the web API. The ledger journey stages and commits from Android. Physical delivery, hosted rollout and Play distribution remain unverified.
