@@ -12,7 +12,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "build:cloudflare": "tsc -b && vite build --mode cloudflare",
-    "test:statements": "node --test tests/statement.test.mjs"
+    "test:statements": "node --experimental-strip-types --test tests/statement.test.mjs tests/sharing.test.mjs"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",

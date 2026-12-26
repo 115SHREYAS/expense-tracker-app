@@ -6,6 +6,7 @@ import org.junit.Test
 
 class FullLedgerTest {
     @Test fun customDivisionPreservesPaiseAndGroupsItems() {
+        assertEquals(15L, divide(50, Division.Percentage, listOf(Portion("Bea", "29"))).single().second)
         val rows = listOf(Portion("Asha", "33.33"), Portion("Dev", "66.67"))
         assertEquals(listOf("Asha" to 2000L, "Dev" to 4001L), divide(6001, Division.Percentage, rows))
         assertEquals(listOf("Asha" to 3333L, "Dev" to 6667L), divide(10000, Division.Amount, rows))

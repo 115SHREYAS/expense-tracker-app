@@ -1,47 +1,7 @@
 import { useState } from "react";
 import { Trash2, Plus, Users } from "lucide-react";
 import { cents, money, personKey, type Claim, type Friend, type Transaction } from "../lib/finance";
-
-type Share = { person: string; amount: string };
-type Sharing =
-  | { mode: "own"; own: string; group: string }
-  | { mode: "equal"; names: string[] }
-  | { mode: "custom"; shares: Share[]; unit: "amount" | "percent" | "item" };
-
-function calculate(state: Sharing, total: number) {
-  if (state.mode === "own")
-    return [{ person: state.group.trim() || "Shared bill", amount: (total - cents(state.own)) / 100 }];
-  if (state.mode === "custom") {
-    if (state.unit === "item") {
-      const people = new Map<string, { person: string; paise: number }>();
-      for (const s of state.shares) {
-        const key = personKey(s.person);
-        const entry = people.get(key) ?? { person: s.person, paise: 0 };
-        entry.paise += cents(s.amount);
-        people.set(key, entry);
-      }
-      return [...people.values()].map(({ person, paise }) => ({ person: person.trim(), amount: paise / 100 }));
-    }
-    if (state.unit === "percent") {
-      // Round cumulative shares so a fully allocated bill always totals exactly 100%.
-      let previous = 0,
-        basisPoints = 0;
-      return state.shares.map((s) => {
-        basisPoints += cents(s.amount);
-        const next = Math.round(total * (basisPoints / 10000));
-        const amount = (next - previous) / 100;
-        previous = next;
-        return { person: s.person.trim(), amount };
-      });
-    }
-    return state.shares.map((s) => ({ person: s.person.trim(), amount: Number(s.amount) }));
-  }
-  const count = state.names.length + 1;
-  return state.names.map((name, i) => ({
-    person: name.trim(),
-    amount: (Math.floor(total / count) + (i + 1 < total % count ? 1 : 0)) / 100,
-  }));
-}
+import { calculate, type Sharing } from "../lib/shares";
 
 export function SharingFields({
   amount,

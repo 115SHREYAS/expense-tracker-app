@@ -1,3 +1,4 @@
+export { cents, personKey } from "./shares";
 import api from "./api";
 
 export interface Statement {
@@ -49,7 +50,6 @@ export interface Friend {
   id: string;
   name: string;
 }
-export const personKey = (name: string) => name.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
 export interface Ledger {
   friends: Friend[];
   claims: Bill[];
@@ -89,7 +89,6 @@ export const accountTypes = {
   INVESTMENT: "Investment",
   LOAN: "Loan",
 };
-export const cents = (n: number | string) => Math.round(Number(n) * 100);
 export const currentDay = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 
 export interface Category {
