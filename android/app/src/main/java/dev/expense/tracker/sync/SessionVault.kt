@@ -53,6 +53,9 @@ internal class SessionVault(context: Context) {
         val edit = prefs.edit().putString(slot, Base64.encodeToString(bytes, Base64.NO_WRAP))
             .putString("$slot.iv", Base64.encodeToString(c.iv, Base64.NO_WRAP))
         if (slot == "active") edit.putBoolean("biometric", unlocked != null)
+        // A crash cannot restore a signed-out session between writing the
+        // revocation and removing the active token.
+        if (slot.startsWith("logout-")) edit.remove("active").remove("active.iv").remove("biometric")
         check(edit.commit())
     }
 
@@ -63,6 +66,8 @@ internal class SessionVault(context: Context) {
         return Gson().fromJson(String(c.doFinal(decode(slot))), Session::class.java)
             .takeIf { it.server == BuildConfig.SERVER && it.expires > System.currentTimeMillis() }
     }
+
+    fun pendingLogouts() = prefs.all.keys.filter { it.startsWith("logout-") && !it.endsWith(".iv") }
 
     fun clear(slot: String = "active") {
         val edit = prefs.edit().remove(slot).remove("$slot.iv")

@@ -65,11 +65,18 @@ def check(variant):
                 and r.get(ANDROID + "permission") == "android.permission.BROADCAST_SMS"
                 and r.get(ANDROID + "exported") == "true" for r in sms_receivers), "SMS delivery")
     require(("android.permission.POST_NOTIFICATIONS" in permissions) == personal_debug, "test notification permission")
-    require(("android.service.notification.NotificationListenerService" in actions) == personal_debug, "listener action")
-    require(listeners == (["dev.expense.tracker.capture.TestListener"] if personal_debug else []), "listener binding")
+    action = "android.service.notification.NotificationListenerService"
+    expected = "dev.expense.tracker.capture." + ("PaymentListener" if sms_beta else "TestListener")
+    advertised = [s.get(ANDROID + "name") for s in services
+                  if any(e.get(ANDROID + "name") == action for e in s.iter("action"))]
+    require((action in actions) == receives_sms, "listener action")
+    require(listeners == advertised == ([expected] if receives_sms else []), "listener binding")
+    if receives_sms:
+        require(components[expected].get(ANDROID + "exported") == "true", "system listener binding")
     for name, expected, permission in (
         ("capture.SampleSmsReceiver", personal_debug, "BROADCAST_SMS"),
         ("capture.BankSmsReceiver", sms_beta, "BROADCAST_SMS"),
+        ("capture.PaymentListener", sms_beta, "BIND_NOTIFICATION_LISTENER_SERVICE"),
         ("capture.TestListener", personal_debug, "BIND_NOTIFICATION_LISTENER_SERVICE"),
         ("BurstReceiver", variant == "personalBenchmark", "DUMP"),
     ):
@@ -98,6 +105,8 @@ def check_package(variant, build_type, path, prefix=""):
         "capture/TestListenerKt": variant == "personalDebug",
         "capture/SampleSmsReceiver": variant == "personalDebug",
         "capture/BankSms": variant == "smsRelease" or build_type == "debug",
+        "capture/PaymentListener": variant == "smsRelease",
+        "capture/PaymentAlerts": variant == "smsRelease" or build_type == "debug",
         "capture/BankSmsReceiver": variant == "smsRelease",
         "BurstReceiver": build_type == "benchmark",
     }

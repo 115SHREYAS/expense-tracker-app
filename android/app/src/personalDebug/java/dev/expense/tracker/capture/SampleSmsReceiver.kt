@@ -17,21 +17,19 @@ class SampleSmsReceiver : BroadcastReceiver() {
     @Inject lateinit var mobile: dev.expense.tracker.sync.MobileLedger
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Sms.Intents.SMS_RECEIVED_ACTION) return
+        if (!testEmulator || intent.action != Sms.Intents.SMS_RECEIVED_ACTION) return
+        val recipient = mobile.captureRecipient()
         val result = goAsync()
         CoroutineScope(Dispatchers.Default).launch {
             try {
                 val message = Sms.Intents.getMessagesFromIntent(intent).singleOrNull() ?: return@launch
-                val sender = message.originatingAddress ?: return@launch
+                if (message.originatingAddress != "5550" || message.messageBody != Fixture.Sms.text) return@launch
                 if (ledger.book.value != null) {
-                    if (sender == "5550" && message.messageBody == Fixture.Sms.text) Fixture.Sms.parse()?.let(ledger::capture)
+                    Fixture.Sms.parse()?.let(ledger::capture)
                     return@launch
                 }
-                val user = mobile.captureUser() ?: return@launch
-                val bank = if (sender == "5550") "HDFC" else bankSender(sender) ?: return@launch
-                context.ingest(mobile, user, bank, true, System.currentTimeMillis()) {
-                    message.messageBody?.takeIf { sender != "5550" || it == Fixture.Sms.text }
-                }
+                val user = recipient() ?: return@launch
+                context.ingest(mobile, user, "HDFC", true, System.currentTimeMillis()) { Fixture.Sms.text }
             } catch (_: Exception) {
                 // Drop malformed or unavailable broadcasts without logging their contents.
             } finally {

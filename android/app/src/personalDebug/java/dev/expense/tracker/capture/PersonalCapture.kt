@@ -10,27 +10,9 @@ import android.os.Build
 import dev.expense.tracker.R
 import dev.expense.tracker.sync.MobileLedger
 import dev.expense.tracker.sync.Profile
-import java.time.Instant
-import java.time.ZoneId
-import java.util.UUID
 
-// Candidate identifiers for the emulator beta. Delivery by installed providers is unverified.
-internal val packages = mapOf(
-    "com.samsung.android.spay" to "Samsung Wallet",
-    "com.google.android.apps.nbu.paisa.user" to "Google Pay",
-    "com.phonepe.app" to "PhonePe", "net.one97.paytm" to "Paytm", "in.org.npci.upiapp" to "BHIM",
-    "com.snapwork.hdfc" to "HDFC", "com.sbi.lotusintouch" to "SBI",
-    "com.csam.icici.bank.imobile" to "ICICI", "com.axis.mobile" to "Axis",
-    "com.ge.capital.konysbiapp" to "SBI Card", "com.americanexpress.android.acctsvcs.in" to "Amex",
-)
-private val senders = mapOf("HDFCBK" to "HDFC", "SBIINB" to "SBI", "SBIPSG" to "SBI",
-    "ICICIB" to "ICICI", "AXISBK" to "Axis", "SBICRD" to "SBI Card", "AMEXIN" to "Amex")
-internal fun bankSender(sender: String): String? {
-    val code = Regex("""(?:[A-Z]{2}-)?([A-Z]{6})(?:-[ST])?""").matchEntire(sender)?.groupValues?.get(1)
-    return senders[code]
-}
-
-fun Profile.testLedger() = Build.HARDWARE in setOf("ranchu", "goldfish") &&
+internal val testEmulator = Build.HARDWARE in setOf("ranchu", "goldfish")
+fun Profile.testLedger() = testEmulator &&
     email.endsWith("@example.test") && id.startsWith("http://127.0.0.1:8787/")
 fun Context.smsAllowed() = checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
 
@@ -39,10 +21,9 @@ internal suspend fun Context.ingest(mobile: MobileLedger, user: Profile, source:
     if (!user.testLedger()) return
     val saved = mobile.capture(user, source, sms) {
         if (if (sms) !smsAllowed() else !listenerEnabled(this)) return@capture null
-        val draft = AlertParser.parse(UUID.randomUUID().toString(), source, body() ?: return@capture null, sms)
-        // Demo account labels must never determine the user's funding account.
-        draft?.copy(account = null, receivedAt = time,
-            date = Instant.ofEpochMilli(time).atZone(ZoneId.of("Asia/Kolkata")).toLocalDate())
+        val text = body() ?: return@capture null
+        if (sms) BankSms.parse(source, text, time)
+        else PaymentAlerts.notification(source, null, text, null, time)
     }
     if (!saved || mobile.profile.value != user) return
     val manager = getSystemService(NotificationManager::class.java)

@@ -25,7 +25,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val KEY = "sample_alert"
 private const val CHANNEL = "sample_payments"
-private val connected = MutableStateFlow(false)
+internal val connected = MutableStateFlow(false)
 
 fun listenerEnabled(context: Context): Boolean =
     if (Build.VERSION.SDK_INT >= 27) {
@@ -76,27 +76,18 @@ class TestListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val notice = sbn.notification
         if (notice.flags and Notification.FLAG_GROUP_SUMMARY != 0 || sbn.user != android.os.Process.myUserHandle()) return
-        val fixture = if (sbn.packageName == packageName && notice.channelId == CHANNEL) {
-            val token = notice.extras.getString(KEY)
-            Fixture.entries.find { it.name == token && !it.sms } ?: return
-        } else null
-        val source = when (fixture?.source) {
-            "Samsung Pay" -> "Samsung Wallet"
-            null -> packages[sbn.packageName] ?: return
-            else -> fixture.source
-        }
+        if (!testEmulator || sbn.packageName != packageName || notice.channelId != CHANNEL) return
+        val token = notice.extras.getString(KEY)
+        val fixture = Fixture.entries.find { it.name == token && !it.sms } ?: return
+        val source = if (fixture.source == "Samsung Pay") "Samsung Wallet" else fixture.source
         if (ledger.book.value != null) {
-            if (fixture != null) scope.launch { fixture.parse()?.let(ledger::capture) }
+            scope.launch { fixture.parse()?.let(ledger::capture) }
             return
         }
+        val recipient = mobile.captureRecipient()
         scope.launch {
-            val user = mobile.captureUser() ?: return@launch
-            runCatching {
-                ingest(mobile, user, source, false, sbn.postTime) {
-                    fixture?.text ?: notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
-                        ?: notice.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-                }
-            }
+            val user = recipient() ?: return@launch
+            runCatching { ingest(mobile, user, source, false, sbn.postTime) { fixture.text } }
         }
     }
 

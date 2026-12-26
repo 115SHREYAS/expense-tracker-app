@@ -51,13 +51,19 @@ class PlayPermissions(ManifestCase):
 class SmsPermissions(ManifestCase):
     variant = "smsRelease"
 
-    def test_no_history_sending_or_notifications(self):
+    def test_no_history_sending_or_posting(self):
         root = self.manifest.getroot()
         for name in ("READ_SMS", "SEND_SMS", "POST_NOTIFICATIONS"):
             with self.subTest(name=name):
                 element = ET.SubElement(root, "uses-permission", {manifests.ANDROID + "name": "android.permission." + name})
                 self.rejected()
                 root.remove(element)
+
+    def test_protected_listener_required(self):
+        service = next(s for s in self.manifest.getroot().findall("application/service")
+                       if s.get(manifests.ANDROID + "name").endswith(".PaymentListener"))
+        del service.attrib[manifests.ANDROID + "permission"]
+        self.rejected()
 
     def test_protected_receiver_required(self):
         receiver = next(r for r in self.manifest.getroot().findall("application/receiver")

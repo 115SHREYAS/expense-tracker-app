@@ -44,14 +44,27 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
     val filter = selection.asStateFlow()
     private val range = MutableStateFlow(Period.Month)
 
+    @Volatile private var restoredGeneration: String? = null
     private val initialized = scope.launch {
         if (BuildConfig.SERVER.isEmpty()) return@launch
         try {
             if (vault.locked) locked.value = true
-            else vault.read()?.let { activate(it) }
+            else vault.read()?.let { saved ->
+                restoredGeneration = saved.generation
+                activate(saved)
+            }
         } catch (_: Exception) {
             message.value = "Sign in again to open your ledger."
         } finally { opening.value = false }
+
+        // Repair a process death between the Room commit and WorkManager enqueue.
+        // KEEP avoids extending a chain when it was the worker that started us.
+        runCatching {
+            vault.pendingLogouts().forEach { schedule(it, ExistingWorkPolicy.KEEP) }
+            val saved = session ?: return@runCatching
+            if (dao.waiting(saved.owner).isNotEmpty() && session === saved)
+                schedule(saved.generation, ExistingWorkPolicy.KEEP)
+        }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -71,10 +84,18 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
     private fun eligible(user: Profile) = personalCapture && current.value == user &&
         session?.let { it.generation == user.generation && it.expires > System.currentTimeMillis() } == true
 
-    // Wait for a cold-start session restoration, then bind this event to that session only.
-    suspend fun captureUser(): Profile? {
-        initialized.join()
-        return current.value?.takeIf(::eligible)
+    // Snapshot on delivery, before dispatch. A cold receiver may wait only for the
+    // persisted session. Never reassign queued callbacks to a subsequent login.
+    fun captureRecipient(): suspend () -> Profile? {
+        val atDelivery = current.value
+        val restoring = !initialized.isCompleted && !locked.value
+        return {
+            if (atDelivery == null && restoring) initialized.join()
+            val recipient = atDelivery ?: current.value?.takeIf {
+                restoring && it.generation == restoredGeneration
+            }
+            recipient?.takeIf(::eligible)
+        }
     }
 
     suspend fun capture(user: Profile, source: String, sms: Boolean, parse: () -> Draft?): Boolean =
@@ -190,7 +211,6 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
                 try {
                     val slot = "logout-${prior.generation}"
                     vault.save(prior, slot = slot)
-                    vault.clear()
                     work.cancelUniqueWork(prior.generation)
                     schedule(slot)
                     selection.value = Filter()
@@ -202,12 +222,12 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
         }
     }
 
-    private fun schedule(key: String) {
+    private fun schedule(key: String, policy: ExistingWorkPolicy = ExistingWorkPolicy.APPEND_OR_REPLACE) {
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setInputData(workDataOf("key" to key))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
-        work.enqueueUniqueWork(key, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+        work.enqueueUniqueWork(key, policy, request)
     }
 
     suspend fun retry(key: String): Boolean {

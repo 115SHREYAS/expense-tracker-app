@@ -49,6 +49,11 @@ class CaptureJourneyTest {
                 ui.onNodeWithText("Manage capture").performClick()
                 click("Samsung Wallet")
                 book { "Samsung Wallet" in it.inbox.consent.notifications }
+                click("Capture notifications")
+                book { it.inbox.consent.muteNotifications }
+                assertFalse(runBlocking { mobile.capture(user, "Samsung Wallet", false) { error("Muted") } })
+                click("Capture notifications")
+                book { !it.inbox.consent.muteNotifications }
                 click("Pause capture")
                 book { it.inbox.consent.paused }
                 assertFalse(runBlocking { mobile.capture(user, "Samsung Wallet", false) { error("Paused") } })
