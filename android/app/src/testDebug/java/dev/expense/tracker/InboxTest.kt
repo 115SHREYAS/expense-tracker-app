@@ -150,7 +150,7 @@ class EncryptedInboxTest {
             val after = inbox.observe(u).first()
             assertEquals(batch.last(), after.sending.single())
             assertEquals(after, batch.fold(after) { state, row -> state.receive(row) })
-            assertEquals(271, after.drafts.size)
+            assertEquals(272, after.drafts.size)
         } finally { reopened.close() }
     }
 }

@@ -183,6 +183,24 @@ async function main() {
     if (capture && upgrade) {
       await run("mask");
       await run("maskedRestart");
+      // The dedicated AVD is still disconnected. Verify the original approval
+      // again after a full boot, before giving WorkManager any route to D1.
+      const bootId = () => adb("shell", "cat", "/proc/sys/kernel/random/boot_id");
+      const before = await bootId();
+      await adb("reboot");
+      for (let i = 0; i < 120; i++) {
+        await delay(2000);
+        try {
+          if ((await bootId()) !== before && (await adb("shell", "getprop", "sys.boot_completed")) === "1")
+            break;
+        } catch {
+          // adbd disconnects during boot.
+        }
+      }
+      assert.notEqual(await bootId(), before);
+      assert.equal(await adb("shell", "getprop", "sys.boot_completed"), "1");
+      assert.equal((await adb("emu", "avd", "name")).split(/\s/)[0], "Expense_API_35");
+      console.log("Rebooted offline with the approval still queued");
     }
     await run("restart");
     const requestId = await adb("shell", "run-as", pkg, "cat", "files/journey-id");
@@ -215,6 +233,14 @@ async function main() {
     assert.equal(await db.prepare("SELECT COUNT(*) n FROM transactions").first("n"), 1);
     await checkBackground();
     console.log("WorkManager posted one transaction in the background");
+    // The server commit precedes the cache transaction and WorkManager completion.
+    // Let the worker finish before the next instrumentation force-stop. Otherwise
+    // the next approval can sit behind an interrupted worker's exponential backoff.
+    if (upgrade) {
+      await delay(12000);
+      await checkBackground();
+      assert.equal(await db.prepare("SELECT COUNT(*) n FROM transactions").first("n"), 1);
+    }
     await run(capture ? "repay" : "sync");
     const login = await fetch(url + "auth/login", {
       method: "POST",

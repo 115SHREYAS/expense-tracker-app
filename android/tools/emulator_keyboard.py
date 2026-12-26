@@ -6,7 +6,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-if len(sys.argv) != 2 or not re.fullmatch(r"emulator-\d+", sys.argv[1]):
+if len(sys.argv) < 2 or sys.argv[2:] not in ([], ["--sections"]) or not re.fullmatch(r"emulator-\d+", sys.argv[1]):
     raise SystemExit("Pass the disposable emulator serial")
 
 app = "dev.expense.tracker.debug"
@@ -59,6 +59,14 @@ try:
             shell("cmd", "uimode", "night", mode)
             shell("am", "start", "-W", "-S", "-n", app + "/dev.expense.tracker.MainActivity")
             tap("Open demo")
+            if "--sections" in sys.argv:
+                for tab in ("Overview", "Accounts", "People", "Plan", "Activity", "inbox-link"):
+                    tap(tab if tab == "inbox-link" else "tab-" + tab)
+                    time.sleep(.4)
+                    name = output / f"{tab}-{width}-{theme}.png"
+                    name.write_bytes(adb("exec-out", "screencap", "-p"))
+                    print(name, flush=True)
+                tap("tab-Activity")
             tap("add")
             tap("amount")
             shell("input", "text", "123456.78")
