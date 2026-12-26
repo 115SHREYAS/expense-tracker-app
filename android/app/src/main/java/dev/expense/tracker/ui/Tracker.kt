@@ -5,7 +5,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -132,19 +131,16 @@ private fun Welcome(appearance: Appearance, choose: (Appearance) -> Unit, model:
 
 @Composable
 private fun Header(title: String, appearance: Appearance, choose: (Appearance) -> Unit, privacy: () -> Unit,
-                   model: TrackerViewModel, user: Profile?, add: (() -> Unit)?) {
+                   model: TrackerViewModel, user: Profile?) {
     var menu by remember { mutableStateOf(false) }
     val activity = LocalActivity.current as? FragmentActivity
     val mobile = model.mobile
-    Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = 16.dp, end = 8.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Image(painterResource(R.drawable.mark), null, Modifier.size(26.dp))
         Spacer(Modifier.width(9.dp))
-        if (!largeText || add == null) Text(title, Modifier.weight(1f).semantics { heading() },
+        Text(title, Modifier.weight(1f).semantics { heading() },
             style = MaterialTheme.typography.titleMedium)
-        else Spacer(Modifier.weight(1f))
-        if (add != null) Action("Add", Modifier.testTag("add").semantics { contentDescription = "Add transaction" },
-            R.drawable.ic_plus, click = add)
         val hidden = privateAmounts.current
         IconButton(privacy) {
             if (hidden) Glyph(R.drawable.ic_eye_off, "Show amounts") else Glyph(R.drawable.ic_eye, "Hide amounts")
@@ -176,24 +172,6 @@ private fun Header(title: String, appearance: Appearance, choose: (Appearance) -
         }
     }
     DividerLine()
-}
-
-@Composable
-private fun Navigation(active: Tab, select: (Tab) -> Unit) {
-    DividerLine()
-    Row(Modifier.fillMaxWidth().background(colors.surface)) {
-        Tab.entries.forEach { tab ->
-            val selected = active == tab
-            val color = if (selected) colors.primary else colors.onSurfaceVariant
-            Column(Modifier.weight(1f).testTag("tab-${tab.name}").selectable(selected, role = Role.Tab) { select(tab) }
-                .heightIn(min = 64.dp).padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
-                Icon(painterResource(tab.icon), if (largeText) tab.name else null, Modifier.size(20.dp), color)
-                if (!largeText) Text(tab.name, color = color, fontSize = 12.sp, lineHeight = 16.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
-            }
-        }
-    }
 }
 
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class)
@@ -272,8 +250,7 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
         }
     }
     Column(Modifier.fillMaxSize()) {
-        if (editor == null) Header(if (inbox) "Activity" else tab.name, appearance, choose, privacy, model,
-            user, if (inbox) null else add)
+        if (editor == null) Header(tab.name, appearance, choose, privacy, model, user)
         if (editor == null && online != null && mobile != null) {
             val issue by mobile.message.collectAsStateWithLifecycle()
             val queue = online.waiting
@@ -305,6 +282,6 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
                 }
             }
         }
-        if (editor == null) Navigation(tab) { navigate(it) }
+        if (editor == null) FloatingNavigation(tab, !inbox, online?.accounts?.isEmpty() == true, add) { navigate(it) }
     }
 }

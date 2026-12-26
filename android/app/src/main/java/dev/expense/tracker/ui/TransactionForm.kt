@@ -1,5 +1,7 @@
 package dev.expense.tracker.ui
 
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
@@ -9,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.KeyboardType
@@ -22,6 +25,16 @@ import java.util.UUID
 import kotlinx.coroutines.launch
 
 private val apps = listOf("No app", "Samsung Wallet", "Google Pay", "PhonePe", "Paytm", "BHIM")
+
+@Composable
+private fun onSaved(back: () -> Unit): () -> Unit {
+    val view = LocalView.current
+    return {
+        view.performHapticFeedback(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM
+            else HapticFeedbackConstants.CONTEXT_CLICK)
+        back()
+    }
+}
 
 @Composable
 private fun Field(tag: String, label: String, value: String, max: Int, change: (String) -> Unit) {
@@ -54,6 +67,7 @@ fun TransactionForm(
     online: ConnectedBook?, user: Profile?, mobile: MobileLedger?,
 ) {
     val scope = rememberCoroutineScope()
+    val saved = onSaved(back)
     val id = rememberSaveable { draft?.id ?: UUID.randomUUID().toString() }
     var name by rememberSaveable { mutableStateOf(draft?.merchant.orEmpty()) }
     var input by rememberSaveable { mutableStateOf(draft?.let { money(it.amount).drop(1).replace(",", "") }.orEmpty()) }
@@ -156,7 +170,7 @@ fun TransactionForm(
                         split && type == Kind.Expense, date = draft?.date ?: today, reference = ref)
                     save(entry, draft?.id) { success ->
                         saving = false
-                        if (success) back() else error = "This entry changed. Reopen it and try again."
+                        if (success) saved() else error = "This entry changed. Reopen it and try again."
                     }
                     ""
                 }
@@ -167,7 +181,7 @@ fun TransactionForm(
                         online.categories.find { it.name == category }?.id, type == Kind.Income, mode, provider, ref, participants)
                     saving = true
                     scope.launch {
-                        try { mobile.save(user, payment); back() }
+                        try { mobile.save(user, payment); saved() }
                         catch (_: IllegalArgumentException) { error = "Use distinct names and at least one paisa per person." }
                         catch (_: Exception) { error = "Couldn’t save on this device. Try again." }
                         finally { saving = false }
@@ -189,6 +203,7 @@ fun AccountForm(mobile: MobileLedger, user: Profile, privacy: () -> Unit, back: 
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val saved = onSaved(back)
     Editor("New account", back, privacy) {
         Field("accountName", "Account name", name, 160) { name = it }
         Picker(type, listOf("BANK", "CARD", "CASH", "WALLET", "INVESTMENT", "LOAN")) { type = it }
@@ -205,7 +220,7 @@ fun AccountForm(mobile: MobileLedger, user: Profile, privacy: () -> Unit, back: 
             } else {
                 busy = true
                 scope.launch {
-                    if (mobile.account(user, name.trim(), type, amount, date)) back()
+                    if (mobile.account(user, name.trim(), type, amount, date)) saved()
                     else error = "Check the connection and choose a unique account name."
                     busy = false
                 }

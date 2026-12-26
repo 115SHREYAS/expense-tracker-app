@@ -55,7 +55,8 @@ fun Appearance.darkMode() = this == Appearance.Dark || this == Appearance.System
 
 @Composable
 fun TrackerTheme(isDark: Boolean, hidden: Boolean = false, content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isDark) dark else light, typography = typography) {
+    MaterialTheme(colorScheme = if (isDark) dark else light, typography = typography,
+        shapes = Shapes(extraSmall = corner, small = corner, medium = panel)) {
         CompositionLocalProvider(
             LocalTextStyle provides body,
             LocalContentColor provides colors.onBackground,

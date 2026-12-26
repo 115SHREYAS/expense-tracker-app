@@ -1,5 +1,7 @@
 package dev.expense.tracker.ui
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -45,9 +47,11 @@ fun EntryRow(entry: Entry, choices: List<Option>, choose: (Option) -> Unit) {
         "Income" -> R.drawable.ic_briefcase_business
         else -> R.drawable.ic_receipt_text
     }
-    Column(Modifier.fillMaxWidth().clickable(onClickLabel = if (expanded) "Hide details" else "Show details") {
+    Column(Modifier.fillMaxWidth().animateContentSize(tween(190))
+        .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+        .clickable(onClickLabel = if (expanded) "Hide details" else "Show details") {
         expanded = !expanded
-    }.padding(vertical = 16.dp)) {
+    }.padding(vertical = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
             TileIcon(icon)
             Column(Modifier.weight(1f)) {

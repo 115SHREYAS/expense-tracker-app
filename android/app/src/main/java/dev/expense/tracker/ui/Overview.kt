@@ -26,9 +26,10 @@ import dev.expense.tracker.data.*
 fun Overview(board: Dashboard, count: Int, choose: (Period) -> Unit, inbox: () -> Unit,
              connected: ConnectedBook?, row: @Composable (Entry) -> Unit, go: (Tab) -> Unit) {
     val summary = board.summary
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp)) {
         Trend(summary, board.period, choose)
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(18.dp))
         val stats = listOf("Income" to summary.income, "Bank change" to summary.bank, "Owed to you" to summary.owed)
         if (largeText || stats.any { money(it.second).length > 9 }) {
             stats.forEach { (title, value) -> SummaryRow(title, value) }
@@ -43,7 +44,7 @@ fun Overview(board: Dashboard, count: Int, choose: (Period) -> Unit, inbox: () -
                 }
             }
         }
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(18.dp))
         DividerLine()
         val due = if (connected == null) Due("Internet due 2 Dec", 89900) else connected.upcoming.firstOrNull()
         if (due != null) {
@@ -56,7 +57,7 @@ fun Overview(board: Dashboard, count: Int, choose: (Period) -> Unit, inbox: () -
             }
             DividerLine()
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
         Section("Recent") {
             if (count > 0) InboxLink(count, inbox)
         }
@@ -110,7 +111,7 @@ private fun Trend(summary: Summary, period: Period, choose: (Period) -> Unit) {
     val points = summary.trend
     val min = minOf(0L, points.min())
     val max = maxOf(0L, points.max())
-    Canvas(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp).height(104.dp)
+    Canvas(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp).height(94.dp)
         .semantics { contentDescription = "$label. Highest ${money(max)}" }) {
         val step = size.width / if (bars || points.size == 1) points.size else points.lastIndex
         fun y(value: Long) = size.height * (max - value) / (max - min)

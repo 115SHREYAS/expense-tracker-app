@@ -1,6 +1,12 @@
 package dev.expense.tracker.ui
 
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -8,8 +14,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -19,9 +26,20 @@ import androidx.compose.ui.unit.sp
 import dev.expense.tracker.R
 import dev.expense.tracker.data.money
 
-val corner = RoundedCornerShape(7.dp)
-val panel = RoundedCornerShape(12.dp)
+val corner = RoundedCornerShape(14.dp)
+val panel = RoundedCornerShape(18.dp)
 val largeText: Boolean @Composable get() = LocalDensity.current.fontScale > 1.18f
+
+@Composable
+internal fun Modifier.pressScale(source: MutableInteractionSource, down: Float = .97f): Modifier {
+    val pressed by source.collectIsPressedAsState()
+    val scale = animateFloatAsState(if (pressed) down else 1f,
+        if (pressed) tween(75) else spring(dampingRatio = .65f, stiffness = 650f), label = "Press")
+    return graphicsLayer {
+        scaleX = scale.value
+        scaleY = scale.value
+    }
+}
 
 @Composable
 fun Glyph(id: Int, description: String? = null, size: Int = 19) {
@@ -46,7 +64,9 @@ fun Amount(value: Long, signed: Boolean = false, modifier: Modifier = Modifier, 
 
 @Composable
 fun Action(label: String, modifier: Modifier = Modifier, icon: Int? = null, enabled: Boolean = true, click: () -> Unit) {
-    Button(click, modifier.heightIn(min = 48.dp), shape = corner, enabled = enabled,
+    val presses = remember { MutableInteractionSource() }
+    Button(click, modifier.heightIn(min = 48.dp).pressScale(presses), shape = panel, enabled = enabled,
+        interactionSource = presses,
         colors = ButtonDefaults.buttonColors(containerColor = action, contentColor = actionInk),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
         if (icon != null) {
@@ -59,7 +79,10 @@ fun Action(label: String, modifier: Modifier = Modifier, icon: Int? = null, enab
 
 @Composable
 fun Link(label: String, modifier: Modifier = Modifier, click: () -> Unit) {
-    Box(modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(role = Role.Button, onClick = click).padding(horizontal = 5.dp),
+    val presses = remember { MutableInteractionSource() }
+    Box(modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).pressScale(presses, .95f).clip(corner)
+        .clickable(interactionSource = presses, indication = ripple(), role = Role.Button, onClick = click)
+        .padding(horizontal = 5.dp),
         contentAlignment = Alignment.Center) {
         Text(label, color = colors.primary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
     }
@@ -68,19 +91,26 @@ fun Link(label: String, modifier: Modifier = Modifier, click: () -> Unit) {
 @Composable
 fun Picker(value: String, options: List<String>, modifier: Modifier = Modifier, icon: Int? = null, choose: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
+    val view = LocalView.current
+    val angle = animateFloatAsState(if (expanded) 180f else 0f, tween(180), label = "Picker arrow")
     Box(modifier) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(corner).background(colors.surface)
-            .border(1.dp, colors.outline, corner).clickable(role = Role.Button) { expanded = true }
+            .border(1.dp, if (expanded) colors.primary else colors.outline, corner)
+            .clickable(role = Role.Button) { expanded = true }
             .padding(horizontal = 10.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) Glyph(icon, size = 16)
             Text(value, Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Glyph(R.drawable.ic_chevron_down, size = 16)
+            Box(Modifier.graphicsLayer { rotationZ = angle.value }) { Glyph(R.drawable.ic_chevron_down, size = 16) }
         }
         DropdownMenu(expanded, onDismissRequest = { expanded = false }, containerColor = colors.surface) {
             options.forEach {
                 DropdownMenuItem(text = { Text(it, color = if (it == value) colors.primary else colors.onSurface) },
-                    onClick = { expanded = false; choose(it) })
+                    onClick = {
+                        expanded = false
+                        if (it != value) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        choose(it)
+                    })
             }
         }
     }
