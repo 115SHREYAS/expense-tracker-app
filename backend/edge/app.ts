@@ -38,14 +38,30 @@ export function createApp(deps: Dependencies) {
             "/api/ledger",
             "/api/categories",
             "/api/budgets",
+            "/api/goals",
+            "/api/transactions/export",
           ].includes(req.path)) ||
+        (["GET", "POST"].includes(req.method) &&
+          /^\/api\/ledger\/accounts\/[\w-]+\/reconcile$/.test(req.path)) ||
         (req.method === "POST" &&
           [
             "/api/auth/mobile/login",
             "/api/auth/mobile/logout",
             "/api/transactions",
             "/api/ledger/accounts",
+            "/api/ledger/friends",
+            "/api/ledger/statements",
+            "/api/ledger/schedules",
+            "/api/budgets",
+            "/api/goals",
+            "/api/imports",
           ].includes(req.path)) ||
+        (req.method === "POST" &&
+          /^\/api\/(imports\/[\w-]+\/(rows|commit)|goals\/[\w-]+\/contributions)$/.test(req.path)) ||
+        (req.method === "PUT" && /^\/api\/(ledger\/accounts|budgets|goals)\/[\w-]+$/.test(req.path)) ||
+        (req.method === "DELETE" &&
+          /^\/api\/(ledger\/(friends|schedules)|budgets|goals)\/[\w-]+$/.test(req.path)) ||
+        (["POST", "DELETE"].includes(req.method) && /^\/api\/transactions\/[\w-]+\/split$/.test(req.path)) ||
         (req.method === "PATCH" && /^\/api\/transactions\/[a-zA-Z0-9_-]+$/.test(req.path));
       if (!allowed) throw new Invalid("Unsupported mobile request", 403);
       res.locals.mobile = true;
@@ -68,8 +84,10 @@ export function createApp(deps: Dependencies) {
   });
   app.use("/api/transactions", (req, res, next) => {
     if (res.locals.mobile) {
-      if (req.method === "POST") z.object({ requestId: z.string().uuid() }).parse(req.body);
-      if (req.method === "PATCH") z.object({ revision: z.number().int().positive() }).parse(req.body);
+      if (req.method === "POST" && req.path === "/")
+        z.object({ requestId: z.string().uuid() }).parse(req.body);
+      if (req.method === "PATCH" || req.path.endsWith("/split"))
+        z.object({ revision: z.number().int().positive() }).parse(req.body);
     }
     next();
   });

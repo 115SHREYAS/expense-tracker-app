@@ -246,7 +246,7 @@ transactions.post("/", async (req, res) => {
         await classify(l, queue, t, d.action);
       } catch (error) {
         // A stale settlement is a decision for the owner. Only batch contention should be retried.
-        if (d.captured && error instanceof Invalid && error.status === 409)
+        if ((d.captured || res.locals.mobile) && error instanceof Invalid && error.status === 409)
           throw new Invalid(error.message, 422);
         throw error;
       }
