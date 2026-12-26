@@ -2,6 +2,8 @@
 
 One Cloudflare Worker serves React and the Express API at `expenses.shreyasbuilds.dev`. A fresh installation adds shared categories and merchant rules. Resend delivers verification codes and password reset confirmations from `login@auth.shreyasbuilds.dev`. The target for 2–3 users is ₹0 per month within the free quotas, plus the existing domain renewal at Name.com. Skip Cloudflare Zero Trust and Access enrollment.
 
+For the Android cutover follow the [production hold, preflight, backup and rollback procedure](android-rollout.md) first. Automatic upgrades require an existing ordered migration history through at least 0008.
+
 ## Deploy changes from GitHub
 
 Cloudflare Workers Builds uses [`115SHREYAS/expense-tracker-app`](https://github.com/115SHREYAS/expense-tracker-app) as its source. Push or merge a reviewed commit into `main` to publish it. Other branches and pull requests do not deploy. The Worker serves the previous version if build tests fail. The database is shared across versions, so changes to its schema must remain compatible with the previous Worker until the release is verified.

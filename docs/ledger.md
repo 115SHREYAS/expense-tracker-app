@@ -100,3 +100,7 @@ The Worker requires [D1 migration 0009](../backend/migrations/0009_capture_reque
 [Ledger calculations](../backend/src/services/ledger.ts) derive balanced postings from each stored transaction, category allocation, claim and settlement. Each event balances in integer paise. [Classification](../backend/src/services/classify.ts) enforces ownership, repayment limits, refund limits and matching rules. Writes lock the owning user within a database transaction. New manual requests have a retry ID. Editing a stale version returns a conflict.
 
 This version uses a current-state ledger. It does not retain an immutable audit history of every prior edit. The account view scans the user's recorded history to calculate balances. Measure that query on large histories before adding high-volume feeds. The original [pre-implementation review](./expense-tracker-review.md) describes the previous behaviour and proposed longer-term design.
+
+### Retry links from Android 0.9.0
+
+The existing 0009 table also stores manual match aliases and a digest binding a mobile PATCH request UUID to its target, revision and validated edit. Replays return the current row without reapplying a stale change. Only capture links contribute to weak-alert detection. An alert matching the opposite side of a transfer needs review even when the issuers supply different references. Check the original transfer before adding a payment.

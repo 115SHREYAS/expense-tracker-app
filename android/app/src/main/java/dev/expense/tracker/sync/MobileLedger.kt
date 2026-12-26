@@ -3,10 +3,8 @@ package dev.expense.tracker.sync
 import android.content.Context
 import androidx.fragment.app.FragmentActivity
 import androidx.room.Room
-import androidx.room.withTransaction
 import androidx.work.*
 import com.google.gson.Gson
-import com.google.gson.JsonObject
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.expense.tracker.BuildConfig
 import dev.expense.tracker.TrackerApp
@@ -455,12 +453,12 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
     }
 
     private suspend fun page(s: Session, filter: Filter, number: Int) = execute(s) { client ->
-        if (filter == selection.value) dao.cache(client.fetch(s.owner, filter, number))
-    }
-
-    private suspend fun WorkerApi.fetch(owner: String, filter: Filter, number: Int): Cache {
-        val page = read("transactions", filter.params + mapOf("page" to number.toString(), "limit" to "50"))
-        return Cache(owner, filter.key, number, page.toString())
+        if (filter != selection.value) return@execute
+        val version = dao.home(s.owner)?.let { json(it).text("ledgerVersion")?.toLongOrNull() }
+        val last = dao.lastPage(s.owner, filter.key) ?: 0
+        if (number > 1 && number != last + 1) return@execute
+        val page = client.fetch(s.owner, filter, number, version)
+        if (session === s && filter == selection.value) dao.cache(page)
     }
 
     private suspend fun execute(s: Session, block: suspend (WorkerApi) -> Unit): Boolean = network.withLock {
@@ -480,7 +478,12 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
                 auth.withLock { if (session === s) expire() }
                 true
             } else {
-                if (session === s) message.value = if (e is IOException) "Offline" else "Couldn’t refresh"
+                if (session === s) message.value = when {
+                    e is LedgerChanged || (e is HttpException && e.code() == 409) -> "Activity changed. Refresh to reload."
+                    e is UnsupportedLedger -> "Server update required. Waiting changes are safe."
+                    e is IOException -> "Offline"
+                    else -> "Couldn’t refresh"
+                }
                 false
             }
         }
@@ -490,55 +493,8 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
     // response (including process death after POST) reuses the exact same request body.
     private suspend fun refresh(s: Session, flush: Boolean = false, queueOnly: Boolean = false) = execute(s) { client ->
         val user = current.value?.takeIf { it.generation == s.generation } ?: return@execute
-        val accepted = mutableListOf<Change>()
-        // One worker drains a burst. Followers check inside the network mutex so a
-        // concurrently enqueued change still gets its turn without another full refresh.
-        val pending = if (flush) dao.waiting(s.owner) else emptyList()
-        if (queueOnly && pending.isEmpty()) return@execute
-        for (change in pending) {
-            if (session !== s) return@execute
-            try {
-                val result = client.send("transactions", change.body, change.target)
-                if (change.target != null && json(change.body).has("categoryId") && result.text("kind") == "EXPENSE") {
-                    result.text("description")?.let { name ->
-                        // Optional learning must never strand an accepted revision in the queue.
-                        try { inbox.update(user) { it.correct(name, result.text("categoryId")) } }
-                        catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { /* Keystore unavailable. Keep manual edits working. */ }
-                    }
-                }
-                accepted.add(change)
-            } catch (e: HttpException) {
-                if (e.code() !in listOf(400, 404, 409, 422)) throw e
-                if (e.code() != 409 && json(change.body).has("captured") && inbox.resolve(user, change, false)) continue
-                if (e.code() == 409 && change.target == null) throw e // Concurrent ledger write, safe to retry.
-                val problem = if (e.code() == 409) "Changed on the web. Keep the latest version or reopen the payment."
-                    else e.ledgerMessage()
-                dao.update(change.copy(problem = problem))
-            }
-        }
-        val period = range.value
-        val filter = selection.value
-        val now = indianDay()
-        val (first, last) = period.range(now)
-        val home = JsonObject().apply {
-            addProperty("period", period.name)
-            addProperty("today", now.toString())
-            add("overview", client.read("analytics/overview", mapOf("startDate" to "$first", "endDate" to "$last")))
-            add("ledger", client.read("ledger"))
-            add("categories", client.read("categories"))
-            add("goals", client.read("goals").asJsonObject.get("goals"))
-            add("budgets", client.read("budgets", mapOf("year" to "${now.year}", "month" to "${now.monthValue}")))
-        }
-        val page = client.fetch(s.owner, Filter(), 1)
-        val selected = if (filter.params.isEmpty()) null else client.fetch(s.owner, filter, 1)
-        if (session === s) db.withTransaction {
-            dao.clear(s.owner)
-            dao.cache(Cache(s.owner, "home", 0, home.toString()), page)
-            if (selected != null) dao.cache(selected)
-            val captured = accepted.filter { json(it.body).has("captured") }
-            if (captured.isNotEmpty()) inbox.confirmAll(user, captured)
-            accepted.forEach { dao.remove(it) }
+        syncBatch(client, db, inbox, user, range.value, selection.value, flush, queueOnly) {
+            session === s && active(user)
         }
     }
 }

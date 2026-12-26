@@ -1,5 +1,14 @@
 # Android verification
 
+## 0.9.0 · code 14, local integration
+
+Starting at dc8e592 with the five local 0.6.0 follow-ups preserved. Anonymous checks only on the hosted origin. [Rollout and rollback](../docs/android-rollout.md) and [Galaxy acceptance](GALAXY.md) remain open. No live D1, real account, production backup, push, deployment, signing or phone access.
+
+- Personal debug 54/54 with the opt-in host journey. Real Retrofit and Room in Robolectric connected to loopback Worker Express routes and fresh Miniflare D1. A committed ₹600.01 create survived database reopen before acknowledgement. Wrong-owner sync failed closed. One payment, ₹400 balance, ₹300.01 spending and ₹300 due. Exact PATCH replay succeeded, a different stale edit was held, CSV preserved the reference, logout returned 401 on reuse. Host fixtures use an in-memory AES key. This does not exercise Android Keystore, system process death or scheduling.
+- Three new tests first reproduced duplicate manual match retries, a transfer credit recorded again and an accepted edit replay reported as stale. All passed after fixes. Node 24 isolated builds passed React, type check, dry-run Worker, 9 statement/sharing, 6 migration/recovery, 1 packaged Worker, 43 D1 and 19 PGlite checks. Includes mobile expiry, web reset, browser header rejection, statement orders, card payoff, reconciliation, claims, refunds and plan totals. With 10,000 seeded rows, 50 paired approvals plus retries produced 25 new payments, 50 retry links, 10,025 rows and ₹25,000 total spending.
+- Local Wrangler applied 0001–0009, exported and encrypted a populated test DB, then restored it in memory twice with one user and one payment. Separate 0008 upgrade fixture preserved users, sessions, split, repayment, IDs and balances. Foreign-owner links and corrupt archives were rejected. Mock deployments blocked drift, incomplete history and a missing index. These are isolated tests.
+- Unsigned personal APK SHA-256 `f8d4240dca79334d6932ab0c80c9549ac24a641e746b5ccdefba163bd1a033d0`. Package dev.expense.tracker.sms, min 26, target 36. APK and bundle code, SMS manifest, 16 KB alignment and six ART profile methods passed. Emulator acceleration check returned 3, no KVM. No connected instrumentation, timing or physical claims.
+
 ## 0.6.0 · Linux follow-up to `d0269f51`
 
 **Device verification remains open.** The signed Windows installer below predates the backup and export edits. Build a fresh SMS release on Windows with the intended HTTPS origin and the existing dedicated personal key. Verify its certificate against 0.5.3, repeat the packaging checks and record a new hash. Keep the existing installers. Linux release builds use the CI placeholder `https://ledger.example.test/` and are unsigned.

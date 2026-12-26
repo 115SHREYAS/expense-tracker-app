@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { once } from "node:events";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
@@ -27,19 +28,21 @@ async function main() {
     await adb("shell", "cmd", "notification", "disallow_listener", listener);
     for (const permission of grants) await adb("shell", "pm", "revoke", pkg, permission);
   };
-  // Start with the saved 0.5.3 debug app/test pair on this isolated AVD.
+  // Start with the saved earlier debug app/test pair on this isolated AVD.
   // Replace in place only after a queued create (capture) or a queued edit (manual).
   const upgradeDebug = async () => {
     const version = async () => (await adb("shell", "dumpsys", "package", pkg)).match(/versionCode=(\d+)/)?.[1];
-    assert.equal(await version(), "12");
+    const old = Number(await version());
+    const target = Number(readFileSync("../android/app/build.gradle", "utf8").match(/versionCode (\d+)/)?.[1]);
+    assert.ok(old >= 12 && target > old, "Install the previous debug pair first");
     const flavor = capture ? "personal" : "play";
     const root = "../android/app/build/outputs/apk/";
     for (const apk of [
       flavor + "/debug/app-" + flavor + "-debug.apk",
       "androidTest/" + flavor + "/debug/app-" + flavor + "-debug-androidTest.apk",
     ]) assert.match(await adb("install", "-r", root + apk), /Success/);
-    assert.equal(await version(), "13");
-    console.log("Updated debug pair in place from code 12 to 13 while offline");
+    assert.equal(Number(await version()), target);
+    console.log("Updated debug pair in place from code", old, "to", target, "while offline");
   };
   const run = async (stage: string) => {
     await adb("shell", "am", "force-stop", pkg);

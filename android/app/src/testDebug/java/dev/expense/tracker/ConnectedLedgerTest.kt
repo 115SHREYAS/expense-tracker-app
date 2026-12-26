@@ -90,3 +90,27 @@ class RoomIsolationTest {
         }
     }
 }
+
+class SyncProtocolTest {
+    @Test fun replayUsesOriginalRoomIdAndRevisionWithoutRewritingStoredJson() {
+        val change = Change("one", UUID.randomUUID().toString(), "Dinner",
+            """{"revision":7,"categoryId":null}""", "payment")
+        assertEquals(change.id, json(change.wireBody()).text("requestId"))
+        assertEquals("7", json(change.wireBody()).text("revision"))
+        assertTrue(json(change.wireBody()).get("categoryId").isJsonNull)
+        assertEquals(change.wireBody(), change.copy().wireBody())
+        assertEquals(change.body, change.copy(target = null).wireBody())
+    }
+
+    @Test fun incompatibleServerWrongOwnerAndMixedSnapshotsFailClosed() {
+        val owner = BuildConfig.SERVER + "one"
+        val state = json("""{"syncProtocol":1,"user":{"id":"one"},"ledgerVersion":0}""")
+        val version = state.snapshotVersion(owner)
+        state.requireVersion(version)
+        assertThrows(UnsupportedLedger::class.java) { state.snapshotVersion(BuildConfig.SERVER + "other") }
+        assertThrows(UnsupportedLedger::class.java) { json("{}").snapshotVersion(owner) }
+        assertThrows(LedgerChanged::class.java) { json("{}").requireVersion(version) }
+        assertThrows(LedgerChanged::class.java) { state.requireVersion(version + 1) }
+        assertThrows(LedgerChanged::class.java) { state.requireVersion(null) }
+    }
+}

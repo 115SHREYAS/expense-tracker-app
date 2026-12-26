@@ -46,6 +46,19 @@ fun api(token: String? = null): WorkerApi {
     return Retrofit.Builder().baseUrl(BuildConfig.SERVER + "api/").client(client).build().create(WorkerApi::class.java)
 }
 
+internal class LedgerChanged : IOException()
+internal class UnsupportedLedger : IOException()
+
+internal fun JsonObject.snapshotVersion(owner: String): Long {
+    if (text("syncProtocol") != "1" || BuildConfig.SERVER + getAsJsonObject("user")?.text("id") != owner)
+        throw UnsupportedLedger()
+    return text("ledgerVersion")?.toLongOrNull()?.takeIf { it >= 0 } ?: throw UnsupportedLedger()
+}
+
+internal fun JsonObject.requireVersion(expected: Long?) {
+    if (expected == null || text("ledgerVersion")?.toLongOrNull() != expected) throw LedgerChanged()
+}
+
 fun String.jsonBody() = toRequestBody("application/json".toMediaType())
 fun json(source: String): JsonObject = JsonParser.parseString(source).asJsonObject
 fun JsonObject.text(key: String) = get(key)?.takeUnless { it.isJsonNull }?.asString

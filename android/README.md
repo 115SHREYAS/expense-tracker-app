@@ -2,6 +2,12 @@
 
 The native app has two separate paths. **Open demo** works without a server in debug builds. It uses sample data dated 30 November 2026 and resets on sign-out or process death. **Sign in to local server** uses a test ledger shared with the web app. Debug builds contact only the device’s loopback address. Use synthetic credentials and transactions.
 
+## Hosted integration · 0.9.0
+
+See [verification](VERIFICATION.md), the [Galaxy checklist](GALAXY.md) and [approval and rollback procedure](../docs/android-rollout.md). New mobile clients check protocol 1 and owner before sending queued payments. A ledger revision change during refresh, subsequent paging or rule comparison requires a new snapshot. Reopen or refresh Activity. Existing offline entries keep their Room UUIDs. Use the web sign-in link for password reset.
+
+With Node 24, both npm lockfiles installed and loopback port 8787 free, run `bash gradlew -PhostJourney=true :app:testPersonalDebugUnitTest --tests '*HostJourneyTest' --rerun` from android. This optional host test launches its own disposable Node/Miniflare service and uses no device or real account. The separate emulator journeys exercise Android system services.
+
 ## Personal milestone · 0.6.0
 
 Code 13 retains the 0.5.3 personal package, Room schema and signing identity. [Verification](VERIFICATION.md) records the installer and local checks. The connected ledger remembers Hide amounts on this installation. Show amounts before entering or reviewing a payment. This setting also applies after changing accounts on the same installation. The demo has a separate, temporary setting. Biometric unlock still gates access independently.
@@ -188,7 +194,7 @@ This clears only the emulator’s personalDebug app data, grants temporary acces
 
 ### Local upgrade test
 
-Save the previous **debug** app and instrumentation APKs before building. Install that pair on the disposable AVD. Build both new pairs without installing them. Run the matching command from the backend folder. These tests clear the initial synthetic sandbox, then install code 13 with `adb install -r` while the route is disconnected. The upgrade itself preserves app data.
+Save the previous **debug** app and instrumentation APKs before building. Install that pair on the disposable AVD. Build both new pairs without installing them. Run the matching command from the backend folder. These tests clear the initial synthetic sandbox, then install the current higher code with `adb install -r` while the route is disconnected. The upgrade itself preserves app data.
 
 ```sh
 npx --no-install tsx edge/tests/android-journey.ts emulator-5554 manual upgrade

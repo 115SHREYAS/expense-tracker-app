@@ -120,6 +120,16 @@ private fun Welcome(appearance: Appearance, choose: (Appearance) -> Unit, model:
                     busy = true
                     scope.launch { mobile.login(name, password); password = ""; busy = false }
                 }
+                if (!local && !busy) {
+                    val browser = androidx.compose.ui.platform.LocalUriHandler.current
+                    Note("Sign in with your account at " + android.net.Uri.parse(BuildConfig.SERVER).host)
+                    Link("Forgot password? Open web sign-in") {
+                        password = ""
+                        runCatching { browser.openUri(BuildConfig.SERVER + "login") }.onFailure {
+                            mobile.message.value = "Open " + BuildConfig.SERVER + "login in your browser."
+                        }
+                    }
+                }
                 if (local && !busy) Link("Back to demo") { login = false; password = "" }
             } else if (local) {
                 Text("Explore November’s sample ledger offline. Changes reset when you sign out or the app closes.",

@@ -115,9 +115,12 @@ suspend fun WorkerApi.audit(rules: List<TrialRule>, start: LocalDate, end: Local
     val ids = mutableSetOf<String>()
     var page = 1
     var total: Int? = null
+    var version: Long? = null
     do {
         val result = read("transactions", mapOf("startDate" to "$start", "endDate" to "$end",
             "page" to "$page", "limit" to "200")).asJsonObject
+        if (page == 1) version = result.text("ledgerVersion")?.toLongOrNull()
+        result.requireVersion(version)
         val count = result.get("total").asInt
         require(count <= 10000 && (total == null || count == total)) { "Activity changed or exceeds 10,000 rows." }
         total = count

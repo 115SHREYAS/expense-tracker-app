@@ -54,6 +54,12 @@ interface Store {
     @Delete
     suspend fun remove(change: Change)
 
+    @Query("SELECT json FROM Cache WHERE owner=:owner AND key='home' AND page=0")
+    suspend fun home(owner: String): String?
+
+    @Query("SELECT MAX(page) FROM Cache WHERE owner=:owner AND key=:key")
+    suspend fun lastPage(owner: String, key: String): Int?
+
     @Query("DELETE FROM Cache WHERE owner=:owner")
     suspend fun clear(owner: String)
 }
@@ -62,3 +68,8 @@ interface Store {
 abstract class LedgerDatabase : RoomDatabase() {
     abstract fun store(): Store
 }
+
+// Use the original Room UUID on every PATCH attempt, including pre-upgrade rows.
+// Creates already include their permanent requestId.
+internal fun Change.wireBody() = if (target == null) body else
+    json(body).apply { addProperty("requestId", id) }.toString()
