@@ -128,15 +128,3 @@ suspend fun WorkerApi.preview(source: String, account: String, rows: List<JsonOb
     }
     return Preview(batch, rows.size, imported, duplicates, review, possible, sample, range)
 }
-
-suspend fun WorkerApi.csv(filter: Filter, personal: Boolean, output: java.io.OutputStream) {
-    val params = filter.params.toMutableMap()
-    if (personal) params["basis"] = "personal"
-    while (true) {
-        val response = export(params)
-        if (!response.isSuccessful) throw retrofit2.HttpException(response)
-        requireNotNull(response.body()).use { it.byteStream().copyTo(output) }
-        params["offset"] = response.headers()["X-Next-Offset"] ?: return
-        params["version"] = requireNotNull(response.headers()["X-Ledger-Version"])
-    }
-}

@@ -13,12 +13,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import dev.expense.tracker.sync.*
 import dev.expense.tracker.capture.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.RandomAccessFile
-import java.io.FileOutputStream
-import kotlinx.coroutines.ensureActive
 
 // Keep the result listener alive while the system picker backgrounds a locked
 // ledger. Deliver only to the same unlocked session and never persist the URI.
@@ -134,7 +128,8 @@ internal fun ExportForm(desk: Desk, task: ExportFile, close: () -> Unit) {
     val destination = task.file
     val choices = listOf("All movements", "Personal spending")
     var basis by remember { mutableStateOf(task.basis) }
-    val filter = remember { desk.book.filter }
+    // The Room snapshot can still describe the previous search while typing.
+    val filter = remember { desk.mobile.filter.value }
     Picker(basis, choices) { basis = it }
     Note("Uses the current Activity filters across all pages. The exported file shows amounts. Choose a private location.")
     Link(if (destination == null) "Choose destination" else "Destination selected · Change") {
@@ -143,34 +138,10 @@ internal fun ExportForm(desk: Desk, task: ExportFile, close: () -> Unit) {
     Submit("Write CSV", destination != null, close) {
         val target = requireNotNull(destination)
         require(target.isLocalDocument()) { "Choose a destination in the system picker." }
-        withContext(Dispatchers.IO) {
-            // Finish all version-checked pages before writing to the selected document.
-            val temp = File.createTempFile("export-", ".csv", context.cacheDir)
-            try {
-                RandomAccessFile(temp, "rw").use { spool ->
-                    // Unlink before writing any rows. Process death closes the last descriptor.
-                    check(temp.delete())
-                    desk.mobile.connected(desk.user) {
-                        FileOutputStream(spool.fd).use { csv(filter, basis == choices.last(), it) }
-                    }
-                    spool.seek(0)
-                    check(desk.mobile.active(desk.user))
-                    try {
-                        checkNotNull(context.contentResolver.openOutputStream(target, "wt")).use { out ->
-                            val buffer = ByteArray(32768)
-                            while (true) {
-                                ensureActive()
-                                check(desk.mobile.active(desk.user))
-                                val size = spool.read(buffer)
-                                if (size < 0) break
-                                out.write(buffer, 0, size)
-                            }
-                        }
-                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (_: Exception) { error("Could not complete export.") }
-                }
-            } finally { if (temp.exists()) temp.delete() }
-        }
+        val personal = basis == choices.last()
+        exportDocument({ context.cacheDir }, { desk.mobile.active(desk.user) }, { spool ->
+            desk.mobile.connected(desk.user) { csv(filter, personal, spool) }
+        }) { context.contentResolver.openOutputStream(target, "wt") }
     }
 }
 
