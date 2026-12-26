@@ -1,0 +1,103 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.plugin.compose'
+    id 'com.google.devtools.ksp'
+    id 'com.google.dagger.hilt.android'
+}
+
+android {
+    namespace 'dev.expense.tracker'
+    compileSdk 37
+    defaultConfig {
+        applicationId 'dev.expense.tracker'
+        minSdk 26
+        targetSdk 35
+        versionCode 2
+        versionName '0.2.0'
+        def server = providers.gradleProperty('expenseServer').getOrElse('')
+        if (server && !(server ==~ /https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?\//)) {
+            throw new GradleException("expenseServer must be an HTTPS origin with a trailing slash")
+        }
+        buildConfigField 'String', 'SERVER', '"' + server + '"'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    flavorDimensions += 'distribution'
+    productFlavors {
+        personal {
+            dimension 'distribution'
+            applicationIdSuffix '.personal'
+        }
+        play { dimension 'distribution' }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+            buildConfigField 'String', 'SERVER', '"http://127.0.0.1:8787/"'
+        }
+        benchmark {
+            initWith release
+            applicationIdSuffix '.benchmark'
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+        }
+    }
+    buildFeatures {
+        compose true
+        buildConfig true
+    }
+    sourceSets {
+        debug.kotlin.srcDir 'src/testAlerts/java'
+        benchmark.kotlin.srcDir 'src/testAlerts/java'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    testOptions {
+        animationsDisabled true
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+            systemProperty 'recordScreenshots', project.hasProperty('recordScreenshots')
+            if (project.hasProperty('recordScreenshots')) outputs.upToDateWhen { false }
+            inputs.dir file('src/test/screenshots')
+            maxHeapSize = '1536m'
+        }
+    }
+}
+
+androidComponents {
+    beforeVariants(selector().withBuildType('benchmark')) { variant ->
+        variant.enable = variant.productFlavors.any { it.second == 'personal' }
+    }
+}
+
+dependencies {
+    implementation 'androidx.room:room-ktx:2.8.3'
+    ksp 'androidx.room:room-compiler:2.8.3'
+    implementation 'androidx.work:work-runtime:2.10.5'
+    implementation 'androidx.biometric:biometric:1.1.0'
+    implementation 'com.squareup.retrofit2:retrofit:3.0.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.google.code.gson:gson:2.11.0'
+    def compose = platform('androidx.compose:compose-bom:2025.04.01')
+    implementation compose
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7'
+    implementation 'com.google.dagger:hilt-android:2.59.2'
+    ksp 'com.google.dagger:hilt-compiler:2.59.2'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.15.1'
+    testImplementation compose
+    testImplementation 'androidx.compose.ui:ui-test-junit4'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
+    androidTestImplementation compose
+    androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0'
+}
