@@ -87,8 +87,34 @@ async function main() {
     await run("restart");
     const requestId = await adb("shell", "run-as", pkg, "cat", "files/journey-id");
     assert.match(requestId, /^[a-f0-9-]{36}$/);
+    // Instrumentation force-stops its target. Start normally while still offline so
+    // Android can schedule the pending work, then leave the app in the background.
+    const launch = await adb("shell", "am", "start", "-W", "-n", pkg + "/dev.expense.tracker.MainActivity");
+    assert.match(launch, /Status: ok/);
+    await adb("shell", "input", "keyevent", "KEYCODE_HOME");
+    // Outlast the 25-second HTTP timeout before restoring the route. A foreground
+    // refresh must not be the reason this test sees a transaction in D1.
+    await delay(26000);
+    const checkBackground = async () => {
+      const resumed = (await adb("shell", "dumpsys", "activity", "activities"))
+        .split("\n")
+        .filter((line) => /ResumedActivity[:=]/.test(line));
+      assert.ok(
+        resumed.length && resumed.every((line) => !line.includes(pkg)),
+        "Expected the launcher in front",
+      );
+    };
+    await checkBackground();
     assert.equal(await db.prepare("SELECT COUNT(*) n FROM transactions").first("n"), 0);
     await connect();
+    console.log("Waiting for background retry without reopening the app");
+    for (let i = 0; i < 150; i++) {
+      if (await db.prepare("SELECT COUNT(*) n FROM transactions").first("n")) break;
+      await delay(2000);
+    }
+    assert.equal(await db.prepare("SELECT COUNT(*) n FROM transactions").first("n"), 1);
+    await checkBackground();
+    console.log("WorkManager posted one transaction in the background");
     await run("sync");
     const login = await fetch(url + "auth/login", {
       method: "POST",
