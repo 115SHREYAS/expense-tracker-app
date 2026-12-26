@@ -5,7 +5,7 @@ plugins {
     id 'com.google.dagger.hilt.android'
 }
 
-// Package the same audited statement reader as the web client. No remote scripts.
+// Package the same statement reader as the web client. No remote scripts.
 def frontend = rootProject.file('../frontend')
 def statementAssets = layout.buildDirectory.dir('generated/statementAssets')
 def statementFixtures = layout.buildDirectory.dir('generated/statementFixtures')
@@ -93,6 +93,10 @@ android {
 tasks.configureEach { task ->
     if (task.name.startsWith('merge') && task.name.endsWith('Assets')) {
         task.dependsOn(task.name.endsWith('AndroidTestAssets') ? fixtures : reader)
+    }
+    // Lint builds its own source model independently of the asset merge.
+    if (task.name.toLowerCase(Locale.ROOT).contains('lint')) {
+        task.dependsOn(reader, fixtures)
     }
 }
 
