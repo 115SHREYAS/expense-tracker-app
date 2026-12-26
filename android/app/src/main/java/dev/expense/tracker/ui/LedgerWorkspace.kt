@@ -20,6 +20,8 @@ class CheckBank(val account: Bank) : LedgerTask("Check balance")
 class CardBill(val account: Bank) : LedgerTask("Card statement")
 class Friend(val existing: Option? = null) : LedgerTask(if (existing == null) "Save friend" else "Remove friend")
 class Limit(val existing: Budget? = null) : LedgerTask("Monthly budget")
+class UndoTrial(val row: Entry) : LedgerTask("Undo rule payment")
+class Trials : LedgerTask("Rule previews")
 class Alerts : LedgerTask("Reminders")
 class Recurring(val existing: Forecast? = null, val hint: RepeatBill? = null) : LedgerTask("Monthly forecast")
 class Target(val existing: Goal? = null) : LedgerTask("Savings goal")
@@ -76,6 +78,14 @@ internal fun Select(label: String, options: List<Option>, value: String?, option
 fun LedgerEditor(desk: Desk, task: LedgerTask, close: () -> Unit, privacy: () -> Unit) {
     Editor(task.title, close, privacy) {
         when (task) {
+            is UndoTrial -> {
+                SummaryRow(task.row.merchant, task.row.amount)
+                Note("Move this confirmed payment to Pending. It will leave all totals after sync. Review it again in Activity.")
+                Submit("Move to Pending", done = close) {
+                    desk.mobile.edit(desk.user, task.row, desk.book.inbox.undoFields(task.row))
+                }
+            }
+            is Trials -> RuleForm(desk)
             is Alerts -> ReminderForm(desk, close)
             is CheckBank -> Reconcile(desk, task.account, close)
             is CardBill -> StatementForm(desk, task.account, close)
@@ -162,7 +172,10 @@ fun LedgerTab(tab: Tab, desk: Desk, padding: Dp, setup: () -> Unit) {
                 }
             }
             Tab.Plan -> {
-                item { Insights(desk) }
+                item {
+                    Insights(desk)
+                    if (desk.mobile.personalCapture) Link("Rule previews") { open(Trials()) }
+                }
                 item {
                     Section("This month’s budgets") { Link("Add budget") { open(Limit()) } }
                     if (book.budgets.isEmpty()) Note("Set a spending limit for a category.")

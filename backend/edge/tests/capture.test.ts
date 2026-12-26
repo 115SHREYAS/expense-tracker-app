@@ -216,3 +216,21 @@ test("two concurrent import commits cannot post the same payment twice", async (
   await again.commit().expect(200);
   assert.equal(await db.prepare("SELECT count(*) n FROM transactions").first("n"), 1);
 });
+
+test("rule approval can return its own unchanged expense to Pending once", async (t) => {
+  const { pay, edit, db } = await setup(t);
+  const requestId = crypto.randomUUID();
+  const payment = { requestId, captured: true, action: { kind: "EXPENSE", claims: [] } };
+  const original = (await pay(payment).expect(201)).body;
+  assert.equal(original.hash, "manual:" + requestId);
+  assert.equal(original.revision, 2);
+  const match = (await pay({ ...payment, requestId: crypto.randomUUID() }).expect(201)).body;
+  assert.equal(match.hash, original.hash);
+  const undo = { revision: original.revision, action: { kind: "PENDING" } };
+  const result = (await edit(original.id, undo).expect(200)).body;
+  assert.equal(result.kind, "PENDING");
+  await edit(original.id, undo).expect(409);
+  assert.equal((await pay(payment).expect(201)).body.kind, "PENDING");
+  assert.equal(await db.prepare("SELECT count(*) n FROM transactions").first("n"), 1);
+  assert.equal(await db.prepare("SELECT coalesce(sum(value),0) net FROM movements").first("net"), 0);
+});

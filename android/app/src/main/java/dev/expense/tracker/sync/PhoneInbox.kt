@@ -42,6 +42,7 @@ data class InboxState(
     val reminders: Reminders = Reminders(),
     val notified: Set<String> = emptySet(),
     val corrections: Map<String, String> = emptyMap(),
+    val rules: List<TrialRule> = emptyList(),
 ) {
     fun forUser(user: Profile) = if (consent.generation == user.generation) this
         else copy(consent = Consent(user.generation), reminders = reminders.copy(notify = false))
@@ -55,13 +56,24 @@ data class InboxState(
                 drafts.any { it.mayOverlap(d) || it.reference == d.reference }
             listOf(d.copy(review = uncertain)) + drafts
         } else {
-            val merged = old.copy(sources = old.sources + d.sources, app = old.app ?: d.app,
+            val conflict = old.conflict || personKey(old.merchant) != personKey(d.merchant) ||
+                (old.method != null && d.method != null && old.method != d.method) ||
+                (old.app != null && d.app != null && old.app != d.app) ||
+                d.formats.orEmpty().any { (source, format) -> old.formats?.get(source)?.let { it != format } == true }
+            val merged = old.copy(conflict = conflict, formats = (old.formats.orEmpty() + d.formats.orEmpty()).ifEmpty { null },
+                sources = old.sources + d.sources, app = old.app ?: d.app,
                 method = old.method ?: d.method, suggestion = old.suggestion ?: d.suggestion,
                 review = old.review || (old.method != null && d.method != null && old.method != d.method) ||
                     (old.app != null && d.app != null && old.app != d.app))
             drafts.map { if (it.id == old.id) merged else it }
         }
-        return if (rows == drafts) this else copy(last = maxOf(last ?: 0L, d.receivedAt), drafts = rows)
+        if (rows == drafts) return this
+        val row = rows.first { it.id == (old?.id ?: d.id) }
+        val conflict = row.conflict || rows.any { it.id != row.id && row.reference != null && it.reference == row.reference }
+        val event = d.copy(id = row.id, conflict = conflict)
+        return copy(last = maxOf(last ?: 0L, d.receivedAt), drafts = rows, rules = rules.map {
+            if (conflict && it.source in row.sources) it.observe(row.copy(conflict = true)) else it.observe(event)
+        })
     }
 
     fun finish(d: Draft, decision: String): InboxState {

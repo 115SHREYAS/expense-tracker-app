@@ -81,6 +81,12 @@ internal fun ImportForm(desk: Desk, task: ImportFile, close: () -> Unit) {
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
             Note("Up to 10 MB or 5,000 payments. Preview sends parsed rows to your ledger. The original file and password stay here.")
+            if (uri != null && desk.book.inbox.rules.any { it.account == account && !it.paused }) {
+                CompareCycle(desk, source, requireNotNull(account)) {
+                    try { parseStatement(context, source, password) { context.openGranted(uri) } }
+                    finally { password = "" }
+                }
+            }
             Submit("Preview import", uri != null && account != null) {
                 val file = requireNotNull(uri)
                 require(file.scheme == "content") { "Choose a file using the document picker." }

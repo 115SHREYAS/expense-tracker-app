@@ -17,6 +17,8 @@ internal fun cancelNotice(context: Context, key: String) =
     context.getSystemService(NotificationManager::class.java).cancel(key, 1)
 
 internal fun postNotice(context: Context, key: String): Boolean {
+    if (android.os.Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+        != android.content.pm.PackageManager.PERMISSION_GRANTED) return false
     val manager = context.getSystemService(NotificationManager::class.java)
     if (!manager.areNotificationsEnabled()) return false
     manager.createNotificationChannel(NotificationChannel(channel, "Plan reminders", NotificationManager.IMPORTANCE_DEFAULT))
@@ -25,7 +27,7 @@ internal fun postNotice(context: Context, key: String): Boolean {
         .setAction("dev.expense.PLAN").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
     manager.notify(key, 1, Notification.Builder(context, channel)
         .setSmallIcon(R.drawable.mark).setContentTitle("Expense Tracker").setContentText("Review Plan")
-        .setVisibility(Notification.VISIBILITY_SECRET).setContentIntent(open)
+        .setVisibility(Notification.VISIBILITY_SECRET).setLocalOnly(true).setContentIntent(open)
         .setTimeoutAfter(3600000).setAutoCancel(true).build())
     return true
 }

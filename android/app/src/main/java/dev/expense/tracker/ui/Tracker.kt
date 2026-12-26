@@ -238,6 +238,7 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
             desk.documents.result = null
             if (owner == desk.user.generation) {
                 tab = Tab.Activity
+                inbox = false
                 desk.open(request)
             }
         }
@@ -247,6 +248,7 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
         model.shared = null
         if (desk != null && desk.user.generation == owner && editor == null) {
             tab = Tab.Activity
+            inbox = false
             desk.open(if (file.image) Scan(file.uri) else ImportFile(file = file.uri))
         } else mobile?.message?.value = "Close the editor and share again from your ledger."
     }

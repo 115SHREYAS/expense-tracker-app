@@ -38,7 +38,7 @@ async function main() {
       "class",
       stage === "ledger"
         ? "dev.expense.tracker.LedgerJourneyTest"
-        : ["alerts", "approve", "repay", "review", "revoked"].includes(stage)
+        : ["alerts", "approve", "repay", "review", "trial", "revoked"].includes(stage)
           ? "dev.expense.tracker.CaptureJourneyTest"
           : "dev.expense.tracker.MobileJourneyTest",
       "-e",
@@ -271,6 +271,8 @@ async function main() {
       console.log("Web statement preserved spending 300, bank change -500, owed 200, income 0");
       await run("review");
       await check();
+      await run("trial");
+      assert.equal((await web("analytics/summary")).totalExpense, 300);
       await revoke();
       await run("revoked");
     } else {

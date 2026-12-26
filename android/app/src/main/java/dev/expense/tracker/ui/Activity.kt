@@ -73,6 +73,9 @@ fun EntryRow(entry: Entry, choices: List<Option>, desk: Desk? = null, choose: (O
                 if (remote.editable) Picker("Change category", choices.map { it.name }) { name ->
                     choose(choices.first { it.name == name })
                 }
+                if (desk != null && desk.book.inbox.reversible(entry) && !privateAmounts.current) {
+                    Link("Undo rule payment") { desk.open(UndoTrial(entry)) }
+                }
                 if (desk != null) Link("Edit or share") { desk.open(EditPayment(entry)) }
             } else Note(listOfNotNull(entry.account.label, entry.method.name, entry.app, entry.reference).joinToString(" · "))
             if (entry.split) {

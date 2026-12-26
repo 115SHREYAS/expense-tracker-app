@@ -117,8 +117,16 @@ internal object PaymentAlerts {
             else -> "Check the payee and funding account. This is the alert date."
         }
         val date = Instant.ofEpochMilli(received).atZone(ZoneId.of("Asia/Kolkata")).toLocalDate()
+        val origin = if (sms) "$source SMS" else source
+        // Bind a preview to the wording and field order, without retaining the text.
+        val formats = if (merchant != null && suggestion.startsWith("Check the payee") && !credit &&
+            method != null && hint != null && reference != null) {
+            val shape = text.replace(reference, "#", ignoreCase = true).replace(Regex("[0-9]+"), "0")
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(shape.toByteArray())
+            mapOf(origin to java.util.Base64.getEncoder().encodeToString(digest))
+        } else null
         return Draft(UUID.randomUUID().toString(), merchant ?: "$source $verb", amount, credit,
-            null, method, source.takeIf { it in walletNames }, reference, setOf(if (sms) "$source SMS" else source),
+            null, method, source.takeIf { it in walletNames }, reference, setOf(origin), formats = formats,
             review = true, hint = hint, date = date, receivedAt = received, suggestion = suggestion)
     }
 }

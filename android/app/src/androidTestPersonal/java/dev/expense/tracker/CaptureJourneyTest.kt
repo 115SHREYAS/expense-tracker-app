@@ -64,6 +64,10 @@ class CaptureJourneyTest {
                 book { "HDFC" in it.inbox.consent.sms }
                 send(Fixture.Dinner)
                 val id = book { it.inbox.drafts.isNotEmpty() }.inbox.drafts.single().id
+                val example = book { it.inbox.drafts.isNotEmpty() }.inbox.drafts.single()
+                val rule = example.template("Samsung Wallet", data.accounts.single().choice.id)
+                runBlocking { mobile.changeRules(user) { it.startTrial(rule) } }
+                assertFalse(book { it.inbox.rules.size == 1 }.inbox.rules.single().canSelect)
                 send(Fixture.Bank)
                 val draft = book { it.inbox.drafts.single().sources.size == 2 }.inbox.drafts.single()
                 assertEquals(id, draft.id)
@@ -74,6 +78,7 @@ class CaptureJourneyTest {
             "approve" -> {
                 val d = book { it.inbox.drafts.singleOrNull()?.sources?.size == 3 }.inbox.drafts.single()
                 assertEquals(ui.activity.filesDir.resolve("journey-id").readText(), d.id)
+                assertEquals("Preview", data.inbox.rules.single().observations.single().reason)
                 assertEquals(0L, data.board.summary.spending)
                 assertTrue(data.waiting.isEmpty())
                 open()
@@ -145,13 +150,46 @@ class CaptureJourneyTest {
                 assertEquals(2, cleared.rows.size)
                 assertNotNull(cleared.inbox.last)
             }
+            "trial" -> {
+                mobile.configure(user) { it.copy(notifications = it.notifications + "PhonePe") }
+                book { "PhonePe" in it.inbox.consent.notifications }
+                send(Fixture.Grocery)
+                val draft = book { it.inbox.drafts.isNotEmpty() }.inbox.drafts.single()
+                val rule = draft.template("PhonePe", data.accounts.single().choice.id)
+                runBlocking { mobile.changeRules(user) { it.startTrial(rule) } }
+                val state = book { it.inbox.rules.size == 2 }
+                val preview = requireNotNull(state.inbox.proposal(draft))
+                assertTrue(state.waiting.isEmpty())
+                assertFalse(rule.canSelect)
+                // Explicit synthetic approval. No production receiver calls save.
+                runBlocking { mobile.save(user, preview) }
+                val posted = book { it.waiting.isEmpty() && it.total == 3 }
+                val row = posted.rows.single { it.reference == draft.reference }
+                assertTrue(posted.inbox.reversible(row))
+                val sample = listOf(json("""{"date":"${draft.date}","description":"Fresh Basket","type":"DEBIT","amount":415,"reference":"000000123456"}"""))
+                runBlocking {
+                    val report = mobile.connected(user) { audit(listOf(rule), draft.date, draft.date, sample) }.getValue(rule)
+                    assertEquals(1, report.verified)
+                    assertFalse(report.clean)
+                    mobile.setReminders(user, Reminders(digest = 0, quietStart = 0, quietEnd = 0, notify = true))
+                    mobile.remind(user.generation)
+                    val notified = book { it.inbox.notified.isNotEmpty() }.inbox.notified
+                    mobile.remind(user.generation)
+                    assertEquals(notified, book { true }.inbox.notified)
+                    mobile.setReminders(user, Reminders())
+                    mobile.edit(user, row, posted.inbox.undoFields(row))
+                }
+                val undone = book { it.waiting.isEmpty() && it.rows.any { e -> e.id == row.id && e.remote?.kind == "PENDING" } }
+                assertEquals(30000L, undone.board.summary.spending)
+                assertFalse(undone.inbox.reversible(undone.rows.single { it.id == row.id }))
+            }
             "revoked" -> {
                 assertFalse(listenerEnabled(ui.activity))
                 assertFalse(ui.activity.smsAllowed())
                 waitFor("My spending")
                 ui.onNodeWithTag("add").performClick()
                 ui.onNodeWithTag("merchant").assertExists()
-                assertEquals(2, data.rows.size)
+                assertEquals(3, data.rows.size)
             }
             else -> fail("Unknown capture stage")
         }

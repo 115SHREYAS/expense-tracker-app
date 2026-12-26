@@ -121,6 +121,9 @@ class MobileJourneyTest {
                 val isolated = book { true }
                 assertTrue(isolated.accounts.isEmpty())
                 assertTrue(isolated.inbox.drafts.isEmpty())
+                assertTrue(isolated.inbox.rules.isEmpty())
+                assertTrue(isolated.inbox.notified.isEmpty())
+                assertTrue(isolated.inbox.corrections.isEmpty())
                 assertTrue(isolated.inbox.consent.notifications.isEmpty())
                 assertTrue(isolated.inbox.consent.sms.isEmpty())
                 tab("Activity")

@@ -18,7 +18,9 @@ internal fun Insights(desk: Desk) {
     }
     Link("Reminders and digest") { desk.open(Alerts()) }
     if (!privateAmounts.current) {
-        val alerts = remember(book, now) { book.remindersAt(now) }
+        val alerts by produceState(emptyList<Reminder>(), book, now) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { book.remindersAt(now) }
+        }
         alerts.forEach { SummaryRow(it.title, it.amount) }
         if (alerts.isNotEmpty()) Note("Last synced ledger · ${book.asOf} · IST")
         if (book.inbox.reminders.digest >= 0 && book.daily == null) Note("Choose This month on Overview for today's digest.")

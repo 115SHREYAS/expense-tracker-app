@@ -2,6 +2,10 @@
 
 The native app has two separate paths. **Open demo** works without a server in debug builds. It uses sample data dated 30 November 2026 and resets on sign-out or process death. **Sign in to local server** uses a test ledger shared with the web app. Debug builds contact only the device’s loopback address. Use synthetic credentials and transactions.
 
+## Phase 5 · 0.5.3
+
+See the [Phase 5 guide](PHASE5.md) for local suggestions, Plan alerts, the home widget, Quick Settings, voice, bundled image recognition, sharing and rule previews. Automatic posting stays disabled. Review each payment. The manual queue, five ledger sections, optional personal capture and demo remain available. The personal package now requests optional generic notifications only after the user selects phone notices in Plan. Play keeps reminders in the app.
+
 ## Personal payment capture · 0.4.2
 
 For a phone demo, use **playDebug → Open demo → Activity → Inbox → Paste sample SMS → Use example → Create draft**. Open City Cafe to review ₹42.07, choose a sample funding account and confirm or ignore the draft. The example is fictional. The demo cannot read incoming SMS and resets when the session ends.
@@ -99,7 +103,7 @@ python -B tools/test_manifests.py
 | --- | --- | --- |
 | personalDebug | dev.expense.tracker.personal.debug | Local emulator capture, source selection, demo replay and test sender |
 | playDebug | dev.expense.tracker.debug | Replay and pasted sample text. No notification listener, notification permission or SMS access |
-| smsRelease | dev.expense.tracker.sms | Personal phone APK. Opt-in incoming SMS and protected notification listener, no history or injection |
+| smsRelease | dev.expense.tracker.sms | Personal phone APK. Opt-in incoming SMS and protected notification listener, optional Plan notices, no history or injection |
 | personalRelease / playRelease | dev.expense.tracker.personal / dev.expense.tracker | HTTPS ledger when configured, no injection, listener or SMS |
 | personalBenchmark | dev.expense.tracker.personal.benchmark | Non-debuggable, shell-profileable test target. Fixed burst receiver guarded by DUMP |
 

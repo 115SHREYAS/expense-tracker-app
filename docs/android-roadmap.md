@@ -2,15 +2,15 @@
 
 Build a new **Kotlin + Jetpack Compose** app for personal use first, then release it on Google Play. Start from an empty Android project. Share the hosted Cloudflare Worker, D1 ledger and web design language. Leave the earlier mobile projects retired.
 
-**Status — Phase 4 in local verification.** The [Android app](../android/README.md) includes a demo, a connected ledger and optional capture for synthetic accounts on a disposable emulator. The separate [0.4.2 personal APK](../android/SMS-BETA.md) adds opt-in incoming SMS and payment notifications. Backend rollout and delivery on a physical phone remain pending. Play publication is deferred. See [verification](../android/VERIFICATION.md) for tested journeys and outstanding device checks. The [existing test baseline](#existing-test-baseline) covers the web app and API. Apply the [performance targets](#performance-targets) to each journey as it becomes available.
+**Status — Phase 5 in local verification.** The [Android app](../android/README.md) includes a demo, a connected ledger and optional capture for synthetic accounts on a disposable emulator. The separate [0.5.3 personal APK](../android/SMS-BETA.md) retains opt-in incoming SMS and payment notifications. [Phase 5](../android/PHASE5.md) adds suggestions, reminders, shortcuts, local image recognition and rule previews. No real rule has qualified. Automatic posting remains disabled. Backend rollout and delivery on a physical phone remain pending. Play publication is deferred. See [verification](../android/VERIFICATION.md) for tested journeys and outstanding device checks. The [existing test baseline](#existing-test-baseline) covers the web app and API. Apply the [performance targets](#performance-targets) to each journey as it becomes available.
 
 | Phase | Milestone | What you can try |
 | --- | --- | --- |
 | 1 | Working prototype | Navigate a sample ledger and replay synthetic alerts. |
 | 2 | Connected app | Add and split an expense offline, then see it on the web. |
 | 3 | First personal beta | Review a Samsung Pay purchase once, even if the bank also sends an alert. |
-| **4** | **Full ledger** | **Reconcile statements, settle bills and plan spending from the phone.** |
-| 5 | Optional automation | Preview rules, scan receipts and enable trusted shortcuts. |
+| 4 | Full ledger | Reconcile statements, settle bills and plan spending from the phone. |
+| **5** | **Optional automation** | **Preview rules, scan receipts and enable trusted shortcuts.** |
 | 6 | Play release | Use the app with every capture permission turned off. |
 
 ## Phase 1 — Build the interface and start capture testing

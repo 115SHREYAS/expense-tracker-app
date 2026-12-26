@@ -19,6 +19,7 @@ data class RemoteRow(
     val personal: Long, val claims: List<Pair<String, Long>>, val editable: Boolean,
     val accountId: String?, val categoryId: String?, val scheduleId: String?, val undo: Boolean,
     val externalBill: String?, val counter: String?, val linked: String?, val splits: List<Pair<String, Long>>,
+    val hash: String? = null,
 )
 
 data class Receivable(val id: String, val person: String, val remaining: Long, val bill: String)
@@ -52,7 +53,7 @@ fun JsonObject.entry(): Entry {
         list("claims").map { it.get("person").asString to it.pa("amount") }, !get("isSplit").asBoolean,
         text("accountId"), text("categoryId"), text("scheduleId"), text("previousKind") != null,
         text("externalBill"), nameOf("counter"), get("linked")?.takeIf { it.isJsonObject }?.asJsonObject?.text("description"),
-        list("splits").map { it.nameOf("category").orEmpty() to it.pa("amount") },
+        list("splits").map { it.nameOf("category").orEmpty() to it.pa("amount") }, text("hash"),
     )
     val category = when (treatment) {
         "EXPENSE", "REFUND", "FRIEND" -> nameOf("category") ?: if (remote.editable) "Uncategorized" else "Multiple categories"

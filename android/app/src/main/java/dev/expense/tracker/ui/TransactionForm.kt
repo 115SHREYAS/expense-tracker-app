@@ -115,6 +115,17 @@ fun TransactionForm(
                     java.time.Instant.ofEpochMilli(draft.receivedAt).atZone(java.time.ZoneId.of("Asia/Kolkata"))
                         .toLocalTime().withSecond(0).withNano(0).toString() + " IST").joinToString(" · "))
                 draft.suggestion?.let { Note(it) }
+                val proposal = remember(online.inbox, draft) { online.inbox.proposal(draft) }
+                online.inbox.rules.filterNot { it.paused }.forEach { rule ->
+                    rule.observations.lastOrNull { it.draft == draft.id }?.let { observation ->
+                        Note("${rule.source} · ${observation.reason} · Manual confirmation required")
+                        if (observation.reason == "Preview" && proposal?.accountId == rule.account) {
+                            accounts.find { it.choice.id == rule.account }?.let { suggested ->
+                                Link("Use ${suggested.choice.name}") { bank = rule.account }
+                            }
+                        }
+                    }
+                }
                 val matches = online.rows.filter { it.remote?.credit == draft.credit && it.amount == draft.amount &&
                     it.remote.kind !in listOf("MATCHED", "PENDING", "FRIEND") }
                 var matching by remember { mutableStateOf(false) }

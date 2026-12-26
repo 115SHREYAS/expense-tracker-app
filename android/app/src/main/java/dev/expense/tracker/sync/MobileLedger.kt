@@ -126,6 +126,10 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
         }
     }
 
+    suspend fun changeRules(user: Profile, change: (InboxState) -> InboxState) = withContext(Dispatchers.IO) {
+        inbox.update(user) { check(eligible(user)); change(it) }
+    }
+
     fun configure(user: Profile, change: (Consent) -> Consent) = modify(user) {
         it.copy(consent = change(it.consent))
     }
@@ -347,7 +351,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
         }
 
     private suspend fun enqueue(user: Profile, change: Change) {
-        check(current.value == user)
+        check(active(user))
         dao.enqueue(change)
         schedule(user.generation)
     }

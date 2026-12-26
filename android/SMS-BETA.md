@@ -1,6 +1,6 @@
-# Personal payment capture · 0.4.2
+# Personal payment capture · 0.5.3
 
-The personal APK keeps the 0.4.1 package `dev.expense.tracker.sms` and signing identity. Version code 8 targets API 36. Play publication is deferred. Keep Play Protect and all Android restrictions enabled. If installation or special access is blocked, use manual entry and statements. Never uninstall the earlier build as an upgrade workaround. Uninstalling deletes the local Inbox, keys and unsynced changes.
+The personal APK keeps the 0.4.2 package `dev.expense.tracker.sms` and signing identity. Version code 12 targets API 36. See [Phase 5](PHASE5.md) for optional generic Plan notices, quick entry, image and statement sharing and local rule previews. Automatic posting remains disabled. Play publication is deferred. Keep Play Protect and all Android restrictions enabled. If installation or special access is blocked, use manual entry and statements. Never uninstall the earlier build as an upgrade workaround. Uninstalling deletes the local Inbox, keys and unsynced changes.
 
 **Server dependency.** This APK does not update the hosted ledger. The HTTPS Worker needs the mobile sessions, revision checks, ledger features and D1 migrations through [0009](../backend/migrations/0009_capture_requests.sql) from this checkout. Verify those separately before using a real account. Testing here uses only synthetic records.
 
@@ -10,7 +10,7 @@ The personal APK keeps the 0.4.1 package `dev.expense.tracker.sms` and signing i
 2. For **App notifications**, choose an app and open **Allow notification access**. Android grants broad access to notifications, including personal content. The listener checks the posting profile and package, ignores grouped summaries, conversations and ongoing items, and processes only selected sources locally. It does not read old notifications or post lock-screen notices.
 3. For **Incoming bank SMS**, choose a bank and tap **Allow incoming SMS**. Android can deliver incoming SMS from all senders. The app checks the sender header against your choices. It cannot read your SMS archive or send messages. It joins up to 12 same-sender parts within one system delivery, with an 800-character total limit.
 4. Once a source is selected, use its channel switch to stop or restart that channel without losing selections. **Pause capture** stops both. Check grant status, listener connection, selection counts and last capture time here. Use **Manage notification access** or **Manage Android permissions** to revoke Android access. Pausing alone leaves the grants in place.
-5. **Clear drafts** removes unapproved items for the current ledger. Approved work, synced payments and the recent decision history stay intact.
+5. **Clear drafts** removes unapproved items for the current ledger. To erase a rule’s preview history remove that rule in Plan. Approved work, synced payments and the recent decision history stay intact.
 
 ## Review every payment
 
