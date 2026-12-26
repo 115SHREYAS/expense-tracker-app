@@ -4,6 +4,7 @@ import android.view.WindowManager
 import androidx.activity.viewModels
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -28,6 +29,33 @@ class PrototypeTest {
 
     private fun spending() = ui.onNodeWithTag("spending").fetchSemanticsNode()
         .config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
+
+    @Test fun floatingControlsFollowTheActivePage() {
+        open()
+        val add = ui.onNodeWithTag("add")
+        val dock = ui.onNodeWithTag("navigation")
+        val plus = add.assertHasClickAction().assertContentDescriptionEquals("Add transaction")
+            .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
+        val bar = dock.fetchSemanticsNode().boundsInRoot
+        assertEquals(bar.center.x, plus.center.x, 1f)
+        assertTrue(plus.bottom < bar.top)
+        ui.onNodeWithTag("tab-Overview").assertIsSelected()
+        for (name in listOf("Plan", "Accounts", "People", "Activity")) {
+            ui.onNodeWithTag("tab-$name").assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+                .performClick().assertIsSelected()
+            add.assertIsDisplayed()
+        }
+        add.performClick()
+        dock.assertDoesNotExist()
+        add.assertDoesNotExist()
+        ui.onNodeWithContentDescription("Cancel").performClick()
+        ui.onNodeWithTag("tab-Activity").assertIsSelected()
+        ui.onNodeWithTag("inbox-link").performClick()
+        add.assertDoesNotExist()
+        ui.onNodeWithTag("tab-Activity").assertIsSelected().performClick()
+        add.assertIsDisplayed()
+        ui.onNodeWithTag("search").assertIsDisplayed()
+    }
 
     @Test fun replayReviewSplitAndIgnore() {
         open()

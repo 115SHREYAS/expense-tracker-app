@@ -32,6 +32,42 @@ import org.robolectric.annotation.GraphicsMode
 class ScreenshotTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun selectedTabHighlightTravelsAcrossTheDock() {
+        var tab by mutableStateOf(Tab.Overview)
+        lateinit var root: View
+        compose.setContent {
+            root = LocalView.current
+            TrackerTheme(false) { FloatingNavigation(tab, true, false, {}) { tab = it } }
+        }
+        val dock = compose.onNodeWithTag("navigation").fetchSemanticsNode().boundsInRoot
+        // Sample the actual highlight, independently of the selected semantics, which change immediately.
+        fun highlightCenter(): Double = compose.runOnIdle {
+            val image = Bitmap.createBitmap(dock.width.toInt(), dock.height.toInt(), Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(image)
+            canvas.translate(-dock.left, -dock.top)
+            root.draw(canvas)
+            val pixels = (0 until image.width).filter { image.getPixel(it, image.height / 2) == 0xffffe8d9.toInt() }
+            pixels.average() / image.width
+        }
+        assertTrue(highlightCenter() < .2)
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithTag("tab-Plan").performClick()
+            // On Android the layout pass that subcomposes the dock runs outside the test clock.
+            val positions = List(14) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.waitForIdle()
+                highlightCenter()
+            }
+            compose.mainClock.advanceTimeBy(800)
+            compose.onNodeWithTag("tab-Plan").assertIsSelected()
+            assertTrue("Expected intermediate highlight, got $positions", positions.any { it in 0.2..0.8 })
+            assertTrue(highlightCenter() > .8)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun overview() {
         val model = TrackerViewModel(SampleLedger().apply { open() })
         var ime by mutableStateOf(false)
