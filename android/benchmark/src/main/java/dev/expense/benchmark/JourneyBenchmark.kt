@@ -2,6 +2,8 @@ package dev.expense.benchmark
 
 import androidx.benchmark.macro.*
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
+import androidx.benchmark.macro.junit4.BaselineProfileRule
+import android.content.Intent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import androidx.test.uiautomator.*
@@ -78,6 +80,23 @@ class JourneyBenchmark {
         activity()
     }
 
+    @Test fun burstKeepsAnchor() = journey({ inbox(); scroll("inbox-list") }) {
+        val visible = device.findObjects(By.res(java.util.regex.Pattern.compile("sample-draft-[0-9]+")))
+        val anchor = visible[visible.size / 2]
+        val tag = anchor.resourceName
+        val y = anchor.visibleBounds.top
+        device.executeShellCommand("am broadcast -n $TARGET/dev.expense.tracker.BurstReceiver")
+        node(By.text("Inbox (275)"))
+        device.waitForIdle()
+        check(node(By.res(tag)).visibleBounds.top == y) { "Inbox anchor moved" }
+        activity()
+    }
+
+    @Test fun quickEntry() = journey {
+        startActivityAndWait(Intent("dev.expense.ADD").setClassName(TARGET, "dev.expense.tracker.MainActivity"))
+        node(By.res("merchant"))
+    }
+
     @Test fun openSplit() = journey({ activity() }) {
         node(By.text("Riverside Kitchen")).click()
         node(By.text("Split with Asha"))
@@ -109,5 +128,31 @@ class JourneyBenchmark {
     }) {
         node(By.res("confirm")).click()
         node(By.text("Inbox (249)"))
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+@LargeTest
+class LedgerProfile {
+    @get:Rule val profile = BaselineProfileRule()
+
+    @Test fun startupActivityReviewAndQuickEntry() = profile.collect(
+        packageName = TARGET,
+        filterPredicate = { it.contains("Ldev/expense/tracker/") },
+    ) {
+        fun find(tag: String) = checkNotNull(device.wait(Until.findObject(By.res(tag)), 10000)) { tag }
+        pressHome()
+        startActivityAndWait()
+        find("spending")
+        find("tab-Activity").click()
+        find("activity-list")
+        find("inbox-link").click()
+        find("sample-draft-0").click()
+        find("merchant")
+        device.pressBack()
+        find("inbox-list")
+        startActivityAndWait(Intent("dev.expense.ADD").setClassName(TARGET, "dev.expense.tracker.MainActivity"))
+        find("merchant")
+        check(device.wait(Until.hasObject(By.text("Voice entry")), 5000))
     }
 }
