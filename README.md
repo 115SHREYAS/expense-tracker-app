@@ -1,14 +1,26 @@
-# Personal Expense Tracker
+# <img src="frontend/public/mark.svg" width="30" height="30" alt=""> Expense Tracker
 
-A web-based tracker for personal spending, bank and card activity, shared bills, repayments, budgets and savings goals. See the [ledger guide](docs/ledger.md) for upgrades, imports and examples.
+Track personal spending, shared bills and account balances in Indian rupees. Import a bank statement or enter a payment by hand, then split it with friends, match repayments and see how much of your monthly budget is left.
 
-## Cloudflare hosting
+[Open the app](https://expenses.shreyasbuilds.dev) · [Run locally](#run-locally) · [Try a shared bill](#try-a-shared-bill) · [Ledger guide](docs/ledger.md) · [Deployment and recovery](docs/cloudflare-setup.md)
 
-[Workers Builds](docs/cloudflare-setup.md#deploy-changes-from-github) runs the Cloudflare test suite and deploys pushes to `main` to [expenses.shreyasbuilds.dev](https://expenses.shreyasbuilds.dev). Changes on other branches stay out of production.
+## How the ledger works
 
-One Cloudflare Worker serves React and the Express API with D1 storage. Verify your email with a six-digit code, then choose a username and password to create a private ledger. Sign in with your email or username and password. If you used email codes before, select **Set up your password** with your existing email to keep the same ledger. **Forgot password?** sends a fresh recovery code. The [setup and recovery guide](docs/cloudflare-setup.md) covers the sender domain, free plan limits, deployment, backups and rollback.
+If you pay ₹600 for dinner and split it equally with a friend, your bank balance falls by ₹600. Only **₹300 counts as your spending**. The other ₹300 is money your friend owes you. Repayments reduce that balance without adding income. Paying off a credit card works as a transfer, so the purchase counts just once.
 
-For a separate local demo, run these commands from the repository root with Node 24.
+| View | What you can do |
+| --- | --- |
+| **Overview** | Compare spending, income and changes in bank balances. Check upcoming card bills and outstanding shares. |
+| **Activity** | Add or import payments, review suggested categories, match duplicates and export personal spending or all movements as CSV. |
+| **Accounts** | Track bank accounts, cards, cash and wallets. Set opening balances, record transfers and check unbilled card activity. |
+| **People** | Split bills equally, by amount, percentage or item. Track partial repayments and settle multiple bills at once. |
+| **Plan** | Set monthly category budgets, forecast recurring payments and EMIs, and track savings goals. |
+
+## Run locally
+
+The quickest way to try the app is the local Cloudflare Worker. It runs the React frontend and Express API together using a local D1 database. You only need **Node.js 24 and npm**. No Cloudflare account, email service or PostgreSQL server is required.
+
+Run these commands from the repository root.
 
 ```sh
 npm ci --prefix frontend
@@ -18,82 +30,84 @@ npm run prisma:generate
 npm run cloud:demo
 ```
 
-Visit [the local demo](http://127.0.0.1:8787) and select **Set up your password** for `demo@local.invalid`, or **Create account** with a new synthetic email. The local page displays a test code without sending email. Use a disposable test password. Run `npm run cloud:test` in the backend for the Cloudflare suite.
+1. Open [http://127.0.0.1:8787](http://127.0.0.1:8787). Use this exact address because the demo only accepts this origin.
+2. Choose **Set up your password** and enter `demo@local.invalid`. To start a separate ledger, choose **Create account** with another made-up email address.
+3. Enter the six-digit code shown on the page, then choose a username and a disposable password. The demo sends no email.
 
-## Project Structure
+Stop the demo with `Ctrl+C`. Wrangler keeps the database locally. Run `npm run cloud:demo` again from `backend/` and choose **Sign in** with your saved credentials.
 
-```
-expense-tracker/
-├── backend/
-│   ├── edge/                   # Express, D1 and email sign-in
-│   ├── migrations/             # D1 schema and import staging
-│   ├── cloud/                  # Conversion, deployment and backups
-│   ├── prisma/
-│   │   ├── schema.prisma      # Database schema
-│   │   └── seed.ts            # Default categories & rules
-│   └── src/
-│       ├── index.ts            # Express server entry
-│       ├── middleware/auth.ts   # JWT auth middleware
-│       ├── routes/             # API routes
-│       ├── parsers/            # Bank statement parsers
-│       ├── services/           # Business logic
-│       └── utils/              # Shared utilities
-├── frontend/
-│   └── src/
-│       ├── components/         # Reusable components
-│       ├── context/            # Auth context
-│       ├── lib/                # API client
-│       └── pages/              # Page components
-└── README.md
-```
+## Try a shared bill
 
-## Local PostgreSQL setup
+Use the two sample payments in [upi.csv](frontend/public/upi.csv) to try the dinner example in an empty demo ledger.
 
-### Prerequisites
+1. In **Accounts → Add account**, create a bank account. Leave the opening balance and date blank to track the change in balance.
+2. Go to **Activity → Import → Manual UPI CSV**. Select the account and choose **Download CSV template**. Upload the file unchanged.
+3. Choose **Preview import**. Expect two new payments, with the credit marked **Needs review**. Select **Confirm import → Review transactions**.
+4. Open the ₹600 **Kaveri Restaurant** debit. Choose **Edit or share → Share with people**, select **Equal**, enter `Asha` as the only other person and save.
+5. Open the ₹100 **From Asha** credit. Choose **Edit payment**, set **Treatment** to **Repayment**, select Asha’s dinner share and save the ₹100 allocation.
 
-- Node.js 22.12+ or 24
-- PostgreSQL database (or use Neon.tech free tier)
+Check **People** to see that Asha still owes ₹200. **Accounts** shows a net decrease of ₹500, while the dinner in **Activity** counts as ₹300 of personal spending. The sample payments are dated 29–30 November 2026.
 
-### Backend
+## Import your own statements
 
-```bash
+Use one file per funding account, up to 10 MB. If Google Pay and PhonePe both draw from the same HDFC account, import the HDFC statement once. You can tag the payment app separately in **Activity**.
+
+| Statement source | Accepted file | Account to select |
+| --- | --- | --- |
+| HDFC Bank | XLS or XLSX | Bank account |
+| SBI | XLSX, with a password if needed | Bank account |
+| Credit card CSV | [Card template](frontend/public/payments.csv) | Credit card, including RuPay UPI purchases |
+| Manual UPI CSV | [UPI template](frontend/public/upi.csv) for missing payments | Bank account, card or wallet |
+
+For CSV imports, keep the headers and replace the sample rows. Use `YYYY-MM-DD` dates, positive rupee amounts and `DEBIT` or `CREDIT`. The app skips exact repeats from the same source and account. **Pending** payments affect no totals until you resolve them. **Needs review** payments already affect the account balance.
+
+See the [ledger guide](docs/ledger.md#reviewing-imports-and-planning) for matching, refunds, card payments and recurring expenses.
+
+## Develop with PostgreSQL
+
+Use this setup for the standalone Node.js API with Prisma and the Vite development server. It has its own database and email/password accounts. For an existing database, read the [upgrade instructions](docs/ledger.md#first-run-and-upgrades) before applying migrations.
+
+Start with Node.js 24, npm and an empty PostgreSQL database. Copy [backend/.env.example](backend/.env.example) to `backend/.env.des`. Set `DATABASE_URL` to the development database and replace `JWT_SECRET` with a private random value. Prisma defaults to `.env.des` when `NODE_ENV` is unset.
+
+**Terminal 1** — Start the API from the repository root.
+
+```sh
 cd backend
-cp .env.example .env.des
-# Set DATABASE_URL and JWT_SECRET in .env.des for local development
-
-npm install
-npx prisma generate
+npm ci
+npm run prisma:generate
 npx prisma migrate deploy
 npm run prisma:seed
 npm run dev
 ```
 
-The backend runs on `http://localhost:3001`.
+**Terminal 2** — Start the frontend from the repository root.
 
-### Frontend
-
-```bash
+```sh
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-The frontend runs on `http://localhost:5173` and proxies API requests to the backend.
+Open [http://localhost:5173](http://localhost:5173) and choose **Create an account**. Vite proxies `/api` to port 3001. Check the [API health endpoint](http://localhost:3001/api/health) if the frontend cannot connect.
 
-## Features
+## Development checks
 
-- **Statement upload** supports HDFC and SBI spreadsheets, a credit card CSV template and a manual UPI template for missing payments.
-- **Auto-Categorization**: Rule-based keyword matching with confidence scores
-- **Learning** remembers merchant categories for the signed-in user when selected.
-- **Manual Entry**: Add cash and other transactions manually
-- **Overview** separates personal expenses, income, bank changes, bills due and open shares.
-- **People** saves friends, filters bills by friend and tracks shares, partial receipts and net settlements.
-- **Accounts** tracks transfers, opening balances, card statements and unbilled activity.
-- **Plan** combines category budgets, recurring forecasts and savings goals.
-- **Filters**: Filter by date range, category, payment mode, and type
+Install the frontend and backend dependencies and generate the Prisma client before running these checks.
 
-## Statement formats
+| Directory | Command | What it checks |
+| --- | --- | --- |
+| `backend/` | `npm run cloud:test` | Cloudflare build, statement parsing, Worker smoke tests, migrations and D1 API tests |
+| `backend/` | `npm test` | Ledger scenarios against temporary PGlite databases |
+| `backend/` | `npm run build` | TypeScript compilation for the Node.js API |
+| `frontend/` | `npm run lint` | ESLint rules |
+| `frontend/` | `npm run build` | TypeScript and the production Vite build |
 
-Import the statement for the account that paid. Google Pay, Samsung Wallet and PhonePe can all use the same account. You only need its statement once. See [which file to use](docs/ledger.md#which-file-to-use) for supported formats and matching.
+Both backends use the [shared ledger logic](backend/src/services/). The [Cloudflare Worker](backend/edge/) receives payment rows parsed by a [browser worker](frontend/src/lib/statement.worker.ts). The [Node.js API](backend/src/) parses spreadsheets [on the server](backend/src/parsers/).
 
-The Cloudflare build reads spreadsheets in [a browser worker](frontend/src/lib/statement.worker.ts). The [D1 import routes](backend/edge/imports.ts) validate and reconcile normalized payments. The original PostgreSQL server uses [server-side parsers](backend/src/parsers/) for local development.
+## Hosting and account access
+
+[Workers Builds](docs/cloudflare-setup.md#deploy-changes-from-github) runs the Cloudflare checks and deploys successful builds from `main` to [expenses.shreyasbuilds.dev](https://expenses.shreyasbuilds.dev). Other branches stay out of production.
+
+On the hosted app, **Create account** sends a verification code by email. If you previously signed in with email codes, choose **Set up your password** with your original email to keep your ledger. Use **Forgot password?** for recovery.
+
+The Cloudflare guide covers [email delivery](docs/cloudflare-setup.md#set-up-email-delivery), [deployment](docs/cloudflare-setup.md#deploy-and-verify) and [backups and recovery](docs/cloudflare-setup.md#backups-and-recovery).
