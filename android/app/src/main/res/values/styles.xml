@@ -1,0 +1,7 @@
+<resources>
+    <style name="TrackerTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/canvas</item>
+        <item name="android:colorAccent">#FF9148</item>
+    </style>
+    <color name="canvas">#FAFAFA</color>
+</resources>
