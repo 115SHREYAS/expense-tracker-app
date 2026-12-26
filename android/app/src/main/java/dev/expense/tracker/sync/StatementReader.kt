@@ -12,6 +12,18 @@ import kotlin.coroutines.resume
 
 private const val limit = 10 * 1024 * 1024
 
+// Coalesce short reads from document providers before crossing the WebView boundary.
+internal fun InputStream.readNBytesCompat(buffer: ByteArray): Int {
+    var used = 0
+    while (used < buffer.size) {
+        val n = read(buffer, used, buffer.size - used)
+        if (n < 0) break
+        require(n > 0)
+        used += n
+    }
+    return if (used == 0) -1 else used
+}
+
 private suspend fun WebView.eval(script: String): String = suspendCancellableCoroutine { continuation ->
     evaluateJavascript(script) { result -> continuation.resume(result ?: "null") }
 }
@@ -22,20 +34,26 @@ private suspend fun WebView.eval(script: String): String = suspendCancellableCor
 suspend fun parseStatement(context: Context, source: String, password: String, open: () -> InputStream): List<JsonObject> =
     withContext(Dispatchers.IO) {
         require(source in listOf("UPI", "CARD", "SBI", "HDFC"))
-        val chunks = open().use { stream ->
-            val buffer = ByteArray(96 * 1024)
-            val parts = mutableListOf<String>()
-            var total = 0
-            while (true) {
-                ensureActive()
-                val n = stream.read(buffer)
-                if (n == -1) break
-                total += n
-                require(total <= limit) { "Choose a statement up to 10 MB." }
-                parts.add(Base64.encodeToString(buffer, 0, n, Base64.NO_WRAP))
+        val chunks = try {
+            open().use { stream ->
+                val buffer = ByteArray(96 * 1024)
+                val parts = mutableListOf<String>()
+                var total = 0
+                while (true) {
+                    ensureActive()
+                    val n = stream.readNBytesCompat(buffer)
+                    if (n == -1) break
+                    total += n
+                    require(total <= limit) { "Choose a statement up to 10 MB." }
+                    parts.add(Base64.encodeToString(buffer, 0, n, Base64.NO_WRAP))
+                }
+                require(total > 0) { "This file is empty." }
+                parts
             }
-            require(total > 0) { "This file is empty." }
-            parts
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            throw IllegalArgumentException("Choose a readable, non-empty statement up to 10 MB.")
         }
         val bundle = context.assets.open("statement.js").use { Base64.encodeToString(it.readBytes(), Base64.NO_WRAP) }
         val secret = Base64.encodeToString(password.toByteArray(), Base64.NO_WRAP)
@@ -83,7 +101,7 @@ suspend fun parseStatement(context: Context, source: String, password: String, o
             }
         } ?: throw IllegalArgumentException("Reading took too long. Try a shorter statement.")
         val parsed = json(JsonParser.parseString(output).asString)
-        parsed.text("error")?.let { throw IllegalArgumentException(it) }
+        if (parsed.text("error") != null) throw IllegalArgumentException("Check the statement format and password.")
         parsed.list("rows").also { require(it.size in 1..5000) }
     }
 

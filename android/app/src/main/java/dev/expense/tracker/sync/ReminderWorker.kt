@@ -25,10 +25,15 @@ internal fun postNotice(context: Context, key: String): Boolean {
     if (manager.getNotificationChannel(channel).importance == NotificationManager.IMPORTANCE_NONE) return false
     val open = PendingIntent.getActivity(context, 1, Intent(context, MainActivity::class.java)
         .setAction("dev.expense.PLAN").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
-    manager.notify(key, 1, Notification.Builder(context, channel)
-        .setSmallIcon(R.drawable.mark).setContentTitle("Expense Tracker").setContentText("Review Plan")
-        .setVisibility(Notification.VISIBILITY_SECRET).setLocalOnly(true).setContentIntent(open)
-        .setTimeoutAfter(3600000).setAutoCancel(true).build())
+    try {
+        manager.notify(key, 1, Notification.Builder(context, channel)
+            .setSmallIcon(R.drawable.mark).setContentTitle("Expense Tracker").setContentText("Review Plan")
+            .setVisibility(Notification.VISIBILITY_SECRET).setLocalOnly(true).setContentIntent(open)
+            .setTimeoutAfter(3600000).setAutoCancel(true).build())
+    } catch (_: SecurityException) {
+        // A grant can be withdrawn between checking the channel and delivery.
+        return false
+    }
     return true
 }
 

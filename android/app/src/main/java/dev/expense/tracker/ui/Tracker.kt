@@ -162,7 +162,12 @@ private fun Header(title: String, appearance: Appearance, choose: (Appearance) -
                     Themes(appearance, choose)
                     if (user != null && mobile != null) {
                         Link("Refresh") { menu = false; mobile.resume() }
-                        if (!user.biometric && activity != null && supportsUnlock(activity)) {
+                        val supported by produceState(false, activity, user.biometric) {
+                            if (!user.biometric && activity != null) {
+                                value = withContext(Dispatchers.IO) { supportsUnlock(activity) }
+                            }
+                        }
+                        if (supported && activity != null) {
                             Link("Enable biometric unlock") { menu = false; mobile.biometric(activity) }
                         }
                     }
@@ -191,6 +196,7 @@ fun Tracker(model: TrackerViewModel, appearance: Appearance, choose: (Appearance
         val data = book
         val starting = mobile?.opening?.collectAsStateWithLifecycle()?.value == true
         if (user == null && data == null && !opening && !starting) {
+            if (mobile != null) androidx.activity.compose.ReportDrawnWhen { true }
             Welcome(appearance, choose, model)
             return@Box
         }
@@ -203,6 +209,9 @@ fun Tracker(model: TrackerViewModel, appearance: Appearance, choose: (Appearance
                 remember(user) { mobile.books(user) }.collectAsStateWithLifecycle(null).value
             } else null
             val dashboard = if (user != null) online?.board else board
+            if (mobile != null) androidx.activity.compose.ReportDrawnWhen {
+                dashboard != null && (user != null || data != null) && !starting
+            }
             if (dashboard == null || (user == null && data == null)) {
                 Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     val issue = mobile?.message?.collectAsStateWithLifecycle()?.value.orEmpty()

@@ -21,18 +21,21 @@ data class SharedFile(val uri: Uri, val image: Boolean)
 private val documents = setOf("text/csv", "text/comma-separated-values", "application/csv",
     "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
+internal fun Uri.isLocalDocument() = scheme == "content" && !authority.isNullOrBlank() &&
+    userInfo == null && '@' !in authority.orEmpty() && fragment == null
+
 fun sharedFile(intent: Intent): SharedFile? = runCatching {
     val mime = intent.type ?: return null
     if (intent.action != Intent.ACTION_SEND || intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0 ||
         intent.data != null || (!mime.startsWith("image/") && mime !in documents)) return null
     val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) ?: return null
-    intent.clipData?.let { if (it.itemCount != 1 || it.getItemAt(0).uri != uri) return null }
-    if (uri.scheme != "content" || uri.authority.isNullOrBlank() || uri.userInfo != null) return null
+    intent.clipData?.let { if (it.itemCount != 1 || it.getItemAt(0).uri != uri || it.getItemAt(0).intent != null) return null }
+    if (!uri.isLocalDocument()) return null
     SharedFile(uri, mime.startsWith("image/"))
 }.getOrNull()
 
 fun Context.openGranted(uri: Uri): java.io.InputStream {
-    require(uri.scheme == "content" && uri.userInfo == null &&
+    require(uri.isLocalDocument() &&
         checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED) { "File access expired. Choose the file again." }
     return requireNotNull(contentResolver.openInputStream(uri)) { "Could not read this file." }

@@ -35,6 +35,19 @@ class PlayPermissions(ManifestCase):
                 self.rejected()
                 root.remove(element)
 
+    def test_exported_entry_points(self):
+        app = self.manifest.getroot().find("application")
+        for tag in ("provider", "receiver", "activity", "activity-alias", "service"):
+            with self.subTest(tag=tag):
+                component = ET.SubElement(app, tag, {
+                    manifests.ANDROID + "name": "unexpected", manifests.ANDROID + "exported": "true"})
+                self.rejected()
+                app.remove(component)
+
+    def test_backup_disabled(self):
+        self.manifest.getroot().find("application").set(manifests.ANDROID + "allowBackup", "true")
+        self.rejected()
+
     def test_tile_binding(self):
         service = next(s for s in self.manifest.getroot().findall("application/service")
                        if s.get(manifests.ANDROID + "name").endswith(".ExpenseTile"))

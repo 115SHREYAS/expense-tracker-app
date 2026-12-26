@@ -21,7 +21,12 @@ class ImageReaderTest {
         assertEquals(SharedFile(uri, false), sharedFile(send))
         send.clipData = ClipData.newRawUri("", Uri.parse("content://example.test/other"))
         assertNull(sharedFile(send))
+        send.clipData = ClipData.newRawUri("", uri).apply { addItem(ClipData.Item(uri)) }
+        assertNull(sharedFile(send))
         send.clipData = null
+        assertNull(sharedFile(send.putExtra(Intent.EXTRA_STREAM, Uri.parse("content://10%40example.test/one"))))
+        assertNull(sharedFile(send.putExtra(Intent.EXTRA_STREAM, Uri.parse("content:///one"))))
+        assertNull(sharedFile(send.putExtra(Intent.EXTRA_STREAM, Uri.parse("content://example.test/one#part"))))
         assertNull(sharedFile(send.putExtra(Intent.EXTRA_STREAM, Uri.parse("file:///tmp/x"))))
         assertNull(sharedFile(send.putExtra(Intent.EXTRA_STREAM, Uri.parse("content://10@example.test/one"))))
     }

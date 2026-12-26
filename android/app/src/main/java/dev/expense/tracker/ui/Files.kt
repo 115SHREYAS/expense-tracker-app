@@ -16,6 +16,9 @@ import dev.expense.tracker.capture.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.RandomAccessFile
+import java.io.FileOutputStream
+import kotlinx.coroutines.ensureActive
 
 // Keep the result listener alive while the system picker backgrounds a locked
 // ledger. Deliver only to the same unlocked session and never persist the URI.
@@ -131,17 +134,34 @@ internal fun ExportForm(desk: Desk, task: ExportFile, close: () -> Unit) {
     }
     Submit("Write CSV", destination != null, close) {
         val target = requireNotNull(destination)
-        require(target.scheme == "content")
+        require(target.isLocalDocument())
         withContext(Dispatchers.IO) {
             // Finish all version-checked pages before writing to the selected document.
             val temp = File.createTempFile("export-", ".csv", context.cacheDir)
             try {
-                desk.mobile.connected(desk.user) { temp.outputStream().use { csv(filter, basis == choices.last(), it) } }
-                check(desk.mobile.profile.value == desk.user)
-                requireNotNull(context.contentResolver.openOutputStream(target, "wt")).use { out ->
-                    temp.inputStream().use { it.copyTo(out) }
+                RandomAccessFile(temp, "rw").use { spool ->
+                    // Unlink before writing any rows. Process death closes the last descriptor.
+                    check(temp.delete())
+                    desk.mobile.connected(desk.user) {
+                        FileOutputStream(spool.fd).use { csv(filter, basis == choices.last(), it) }
+                    }
+                    spool.seek(0)
+                    check(desk.mobile.active(desk.user))
+                    try {
+                        checkNotNull(context.contentResolver.openOutputStream(target, "wt")).use { out ->
+                            val buffer = ByteArray(32768)
+                            while (true) {
+                                ensureActive()
+                                check(desk.mobile.active(desk.user))
+                                val size = spool.read(buffer)
+                                if (size < 0) break
+                                out.write(buffer, 0, size)
+                            }
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { error("Could not complete export.") }
                 }
-            } finally { temp.delete() }
+            } finally { if (temp.exists()) temp.delete() }
         }
     }
 }

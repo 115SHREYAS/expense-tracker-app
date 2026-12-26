@@ -40,6 +40,21 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
     val locked = MutableStateFlow(false)
     val opening = MutableStateFlow(BuildConfig.SERVER.isNotEmpty())
     val message = MutableStateFlow("")
+    private val privacy by lazy { context.getSharedPreferences("display", Context.MODE_PRIVATE) }
+    private val masked = MutableStateFlow(true)
+    val hidden = masked.asStateFlow()
+    private val displayWrites = Mutex()
+    private var expiry: Job? = null
+
+    fun togglePrivacy() {
+        if (current.value == null) return
+        masked.value = !masked.value
+        scope.launch {
+            displayWrites.withLock {
+                privacy.edit().putBoolean("hidden", masked.value).commit()
+            }
+        }
+    }
     private val selection = MutableStateFlow(Filter())
     val filter = selection.asStateFlow()
     private val range = MutableStateFlow(Period.Month)
@@ -48,6 +63,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
     private val initialized = scope.launch {
         if (BuildConfig.SERVER.isEmpty()) return@launch
         try {
+            masked.value = privacy.getBoolean("hidden", false)
             if (vault.locked) locked.value = true
             else vault.read()?.let { saved ->
                 restoredGeneration = saved.generation
@@ -69,21 +85,27 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun books(user: Profile): Flow<ConnectedBook?> = selection.flatMapLatest { filter ->
-        val content = combine(dao.observe(user.id, filter.key), dao.queue(user.id)) { records, queue ->
-            connectedBook(records, queue, filter)
+        dao.observe(user.id, filter.key).distinctUntilChanged().map { records ->
+            try {
+                connectedBook(records, emptyList(), filter)
+            } catch (_: RuntimeException) {
+                if (active(user)) message.value = "Couldn’t open cached rows. Refresh to reload."
+                null
+            }
         }
-        content.combine(inbox.observe(user).catch {
-            message.value = "Couldn’t unlock Inbox. Manual entry is available."
-            emit(InboxState())
-        }) { book, state -> book?.copy(inbox = state) }
-    }.flowOn(Dispatchers.IO)
+    }.combine(dao.queue(user.id).distinctUntilChanged()) { book, queue ->
+        book?.copy(waiting = queue)
+    }.combine(inbox.observe(user).catch {
+        if (active(user)) message.value = "Couldn’t unlock Inbox. Manual entry is available."
+        emit(InboxState())
+    }) { book, state -> book?.copy(inbox = state) }.flowOn(Dispatchers.IO)
 
     val personalCapture = (BuildConfig.DEBUG && BuildConfig.FLAVOR == "personal") ||
         (BuildConfig.FLAVOR == "sms" && BuildConfig.BUILD_TYPE == "release" && BuildConfig.SERVER.startsWith("https://"))
 
     private fun eligible(user: Profile) = personalCapture && active(user)
 
-    private fun active(user: Profile) = current.value == user &&
+    internal fun active(user: Profile) = current.value == user &&
         session?.let { it.generation == user.generation && it.expires > System.currentTimeMillis() } == true
 
     // Snapshot on delivery, before dispatch. A cold receiver may wait only for the
@@ -187,7 +209,16 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
     }
 
     private fun activate(s: Session) {
+        expiry?.cancel()
         session = s
+        expiry = scope.launch {
+            while (true) {
+                val remaining = s.expires - System.currentTimeMillis()
+                if (remaining <= 0) break
+                delay(remaining)
+            }
+            auth.withLock { if (session === s) expire() }
+        }
         current.value = Profile(s.owner, s.email, vault.locked, s.generation)
         locked.value = false
         message.value = ""
@@ -219,6 +250,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
 
     fun biometric(activity: FragmentActivity) {
         val original = session
+        if (original == null && !locked.value) return
         scope.launch {
             try {
                 val enable = original != null
@@ -226,14 +258,27 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
                 prompt(activity, enable, cipher) { authorized ->
                     scope.launch {
                         auth.withLock {
-                            if (session !== original) return@withLock
+                            if (session !== original || (original == null && !locked.value)) return@withLock
                             try {
-                                if (original != null) {
+                                val restored = if (original != null) {
                                     vault.save(original, authorized)
-                                    activate(original)
-                                } else {
-                                    val restored = vault.read(authorized)
-                                    if (restored != null) activate(restored) else expire()
+                                    original
+                                } else vault.read(authorized)
+                                if (restored == null || restored.expires <= System.currentTimeMillis()) {
+                                    if (session === original) expire()
+                                    return@withLock
+                                }
+                                // Serialize publication with onStop and sign-out, even if Keystore was slow.
+                                withContext(Dispatchers.Main.immediate) {
+                                    if (session === original && (original != null || locked.value)) {
+                                        if (activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                                            activate(restored)
+                                        } else {
+                                            locked.value = true
+                                            current.value = null
+                                            session = null
+                                        }
+                                    }
                                 }
                             } catch (_: Exception) { message.value = "Sign in with your password." }
                         }
@@ -252,35 +297,42 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
     }
 
     private fun expire() {
-        stopReminders()
+        runCatching { stopReminders() }
         session = null
         current.value = null
         locked.value = false
         selection.value = Filter()
         range.value = Period.Month
-        vault.clear()
+        runCatching { vault.clear() }
         message.value = "Session expired. Sign in to resume sync."
     }
 
     fun logout() {
         val prior = session ?: return
-        stopReminders()
+        opening.value = true
+        expiry?.cancel()
         session = null
         current.value = null
-        opening.value = true
         scope.launch {
             auth.withLock {
                 try {
                     val slot = "logout-${prior.generation}"
                     vault.save(prior, slot = slot)
-                    work.cancelUniqueWork(prior.generation)
                     schedule(slot)
+                    work.cancelUniqueWork(prior.generation)
+                    work.cancelUniqueWork("reminders-${prior.generation}")
+                    cancelNotice(context, prior.generation)
                     selection.value = Filter()
                     range.value = Period.Month
                     message.value = ""
+                } catch (_: Exception) {
+                    runCatching { vault.clear() }
+                    message.value = "Couldn’t queue sign-out. Check your session on the web."
                 } finally { opening.value = false }
             }
-            network.withLock { dao.clear(prior.owner) }
+            network.withLock {
+                if (session?.owner != prior.owner) dao.clear(prior.owner)
+            }
         }
     }
 
@@ -373,9 +425,9 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
         scope.launch {
             initialized.join()
             val s = session ?: return@launch
-            if (dao.waiting(s.owner).isNotEmpty()) {
-                if (!refresh(s, flush = true)) schedule(s.generation)
-            } else if (!refresh(s)) schedule(s.generation)
+            if (s.expires <= System.currentTimeMillis()) {
+                auth.withLock { if (session === s) expire() }
+            } else if (!refresh(s, flush = true)) schedule(s.generation)
         }
     }
 

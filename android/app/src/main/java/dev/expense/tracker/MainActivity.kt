@@ -4,7 +4,6 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.SystemBarStyle
-import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -47,22 +46,25 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         setContent {
             var appearance by rememberSaveable { mutableStateOf(Appearance.System) }
-            var hidden by rememberSaveable { mutableStateOf(false) }
+            var demoHidden by rememberSaveable { mutableStateOf(false) }
             val dark = appearance.darkMode()
-            val dashboard by model.dashboard.collectAsStateWithLifecycle()
-            ReportDrawnWhen { BuildConfig.BUILD_TYPE != "benchmark" || dashboard != null }
             DisposableEffect(dark) {
                 val style = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0x66000000)
                 enableEdgeToEdge(style, style)
                 onDispose {}
             }
             val profile = model.mobile?.profile?.collectAsStateWithLifecycle()?.value
+            val connectedHidden = model.mobile?.hidden?.collectAsStateWithLifecycle()?.value == true
+            val hidden = if (profile == null) demoHidden else connectedHidden
+            val locked = model.mobile?.locked?.collectAsStateWithLifecycle()?.value == true
             SideEffect {
                 val secure = WindowManager.LayoutParams.FLAG_SECURE
-                if (hidden || profile?.biometric == true) window.addFlags(secure) else window.clearFlags(secure)
+                if (hidden || locked || profile?.biometric == true) window.addFlags(secure) else window.clearFlags(secure)
             }
             TrackerTheme(dark, hidden) {
-                Tracker(model, appearance, { appearance = it }, { hidden = !hidden }, Modifier.safeDrawingPadding())
+                Tracker(model, appearance, { appearance = it }, {
+                    if (profile == null) demoHidden = !demoHidden else model.mobile?.togglePrivacy()
+                }, Modifier.safeDrawingPadding())
             }
         }
     }

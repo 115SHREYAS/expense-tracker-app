@@ -32,6 +32,19 @@ def check(variant):
 
     require(not any((name or "").startswith("com.google.android.datatransport.") for name in components),
             "offline OCR")
+    app = root.find("application")
+    require(app.get(ANDROID + "allowBackup") == "false", "backup disabled")
+    for component in app:
+        if component.get(ANDROID + "exported") != "true":
+            continue
+        name = component.get(ANDROID + "name")
+        if name == "dev.expense.tracker.MainActivity" and component.tag == "activity":
+            continue
+        require(component.get(ANDROID + "permission") in {
+            "android.permission." + permission for permission in (
+                "DUMP", "BIND_JOB_SERVICE", "BIND_QUICK_SETTINGS_TILE",
+                "BROADCAST_SMS", "BIND_NOTIFICATION_LISTENER_SERVICE")
+        }, "protected exported components")
     widget = components.get("dev.expense.tracker.ExpenseWidget")
     tile = components.get("dev.expense.tracker.ExpenseTile")
     require(widget is not None and widget.get(ANDROID + "exported") == "false", "private widget")
@@ -51,6 +64,7 @@ def check(variant):
     require(all(p in allowed or p == root.get("package") + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
                 for p in permissions), "permission allowlist")
     if variant.endswith("Release"):
+        require(app.get(ANDROID + "debuggable") != "true", "release debugging")
         app = root.find("application")
         require(app.get(ANDROID + "usesCleartextTraffic") == "false" and
                 app.get(ANDROID + "networkSecurityConfig") is None, "release TLS")
