@@ -18,7 +18,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -96,7 +96,8 @@ fun Picker(value: String, options: List<String>, modifier: Modifier = Modifier, 
     Box(modifier) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(corner).background(colors.surface)
             .border(1.dp, if (expanded) colors.primary else colors.outline, corner)
-            .clickable(role = Role.Button) { expanded = true }
+            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+            .clickable(role = Role.Button, onClickLabel = "Choose option") { expanded = true }
             .padding(horizontal = 10.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) Glyph(icon, size = 16)
@@ -105,7 +106,7 @@ fun Picker(value: String, options: List<String>, modifier: Modifier = Modifier, 
         }
         DropdownMenu(expanded, onDismissRequest = { expanded = false }, containerColor = colors.surface) {
             options.forEach {
-                DropdownMenuItem(text = { Text(it, color = if (it == value) colors.primary else colors.onSurface) },
+                DropdownMenuItem(modifier = Modifier.semantics { selected = it == value }, text = { Text(it, color = if (it == value) colors.primary else colors.onSurface) },
                     onClick = {
                         expanded = false
                         if (it != value) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -133,8 +134,14 @@ fun PairRow(first: @Composable (Modifier) -> Unit, second: @Composable (Modifier
 
 @Composable
 fun Section(title: String, trailing: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+    val heading = Modifier.semantics { heading() }
+    if (largeText) {
+        Column(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
+            Text(title, heading, style = MaterialTheme.typography.titleMedium)
+            trailing()
+        }
+    } else Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f).then(heading), style = MaterialTheme.typography.titleMedium)
         trailing()
     }
 }
@@ -144,7 +151,7 @@ fun Empty(title: String, text: String) {
     Column(Modifier.fillMaxWidth().padding(vertical = 34.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(painterResource(R.drawable.ic_inbox), null, Modifier.size(30.dp), colors.primary)
-        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         Text(text, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
     }
 }

@@ -25,6 +25,7 @@ internal fun VoiceEntry(apply: (String, String) -> Unit) {
     var error by remember { mutableStateOf("") }
     var hint by remember { mutableStateOf<SpokenExpense?>(null) }
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (!prompt) return@rememberLauncherForActivityResult
         val item = if (result.resultCode != Activity.RESULT_OK) null else runCatching {
             result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let(::spokenExpense)
         }.getOrNull()

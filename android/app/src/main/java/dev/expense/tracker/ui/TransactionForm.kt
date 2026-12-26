@@ -41,7 +41,10 @@ internal fun Field(tag: String, label: String, value: String, max: Int, change: 
     val numeric = tag in listOf("amount", "minimum", "months") || tag.startsWith("share-") || tag.startsWith("allocation-")
     OutlinedTextField(value, { change(it.take(max)) }, Modifier.fillMaxWidth().testTag(tag),
         label = { Text(label) }, singleLine = true, shape = corner,
-        keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text))
+        keyboardOptions = KeyboardOptions(
+            imeAction = if (tag == "amount") androidx.compose.ui.text.input.ImeAction.Next
+                else androidx.compose.ui.text.input.ImeAction.Done,
+            keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text))
 }
 
 @Composable
@@ -49,7 +52,7 @@ internal fun Editor(title: String, back: () -> Unit, privacy: () -> Unit, fields
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             IconButton(back) { Glyph(R.drawable.ic_x, "Cancel") }
         }
         if (privateAmounts.current) {
@@ -126,13 +129,19 @@ fun TransactionForm(
                         }
                     }
                 }
-                val matches = online.rows.filter { it.remote?.credit == draft.credit && it.amount == draft.amount &&
-                    it.remote.kind !in listOf("MATCHED", "PENDING", "FRIEND") }
                 var matching by remember { mutableStateOf(false) }
                 Link("Match existing") { matching = !matching }
                 if (matching) {
                     Note("Choose a loaded Activity payment to close this draft without changing the ledger. Load more in Activity if needed.")
-                    matches.forEach { row ->
+                    val matches by produceState<List<Entry>?>(null, online.rows, draft) {
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            online.rows.filter { it.remote?.credit == draft.credit && it.amount == draft.amount &&
+                                it.remote.kind !in listOf("MATCHED", "PENDING", "FRIEND") }
+                        }
+                    }
+                    if (matches == null) Note("Checking loaded payments…")
+                    if (matches?.isEmpty() == true) Note("No matching amount and direction in loaded payments.")
+                    matches.orEmpty().forEach { row ->
                         Link(listOfNotNull(row.merchant, row.remote?.account, row.date.toString(), row.reference).joinToString(" · ")) {
                             mobile.dismiss(user, draft.id, row.id)
                             back()
@@ -219,6 +228,7 @@ fun TransactionForm(
         if (error.isNotEmpty()) Text(error, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = colors.error)
         Action(if (saving) "Saving…" else if (draft == null) "Save transaction" else "Confirm",
             Modifier.fillMaxWidth().testTag("confirm"), enabled = !saving) {
+            if (saving) return@Action
             val type = kind
             val selected = account
             val via = method
@@ -290,6 +300,7 @@ fun AccountForm(mobile: MobileLedger, user: Profile, privacy: () -> Unit, back: 
         Field("date", "Date (YYYY-MM-DD)", date, 10) { date = it }
         if (error.isNotEmpty()) Text(error, color = colors.error)
         Action("Save account", Modifier.fillMaxWidth(), enabled = !busy && name.isNotBlank()) {
+            if (busy) return@Action
             val amount = runCatching {
                 require(Regex("-?[0-9]{1,12}([.][0-9]{1,2})?").matches(balance))
                 balance.toBigDecimal().movePointRight(2).longValueExact()

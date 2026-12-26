@@ -110,7 +110,13 @@ private fun Trend(summary: Summary, period: Period, shortPage: Boolean, choose: 
             }
         }
     }
-    Text(title, Modifier.testTag("spending"), fontSize = 36.sp, lineHeight = 43.sp,
+    val totalSize = when {
+        title.length > 15 -> 21
+        title.length > 11 && largeText -> 26
+        title.length > 11 -> 30
+        else -> 36
+    }
+    Text(title, Modifier.testTag("spending"), fontSize = totalSize.sp, lineHeight = (totalSize + 7).sp,
         letterSpacing = (-1.6).sp, fontWeight = FontWeight.SemiBold)
     // Three-button system navigation can take 48 dp on a compact phone.
     val plotHeight = if (shortPage) 76.dp else 94.dp
@@ -163,12 +169,15 @@ fun BudgetRows(summary: Summary, connected: ConnectedBook? = null) {
 }
 
 @Composable
-fun BudgetLine(budget: Budget) {
+fun BudgetLine(budget: Budget, goal: Boolean = false) {
         val (name, spent, limit) = budget
         Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (largeText) Text(name, fontWeight = FontWeight.Medium)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (!largeText) Text(name, Modifier.weight(1f), fontWeight = FontWeight.Medium)
+            if (largeText || money(spent).length + money(limit).length > 21) {
+                Text(name, fontWeight = FontWeight.Medium)
+                SummaryRow(if (goal) "Saved" else "Spent", spent)
+                SummaryRow(if (goal) "Target" else "Limit", limit)
+            } else Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(name, Modifier.weight(1f), fontWeight = FontWeight.Medium)
                 Amount(spent, size = 13)
                 Note(" of ")
                 Amount(limit, size = 13)
@@ -183,7 +192,14 @@ fun BudgetLine(budget: Budget) {
 
 @Composable
 fun SummaryRow(name: String, value: Long) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+    if (largeText || money(value).length > 14) {
+        Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(vertical = 6.dp)) {
+            Text(name)
+            Amount(value, modifier = Modifier.align(Alignment.End))
+        }
+        return
+    }
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween) {
         Text(name, Modifier.weight(1f, fill = false))
         Amount(value, modifier = Modifier.weight(1f, fill = false))

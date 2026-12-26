@@ -117,7 +117,13 @@ fun ActivityPage(model: TrackerViewModel, entries: List<Entry>, count: Int, inbo
     }
     val rows = if (online != null || query.isBlank()) entries else model.results.collectAsStateWithLifecycle().value
     val list = rememberLazyListState()
-    var limit by rememberSaveable(query) { mutableIntStateOf(60) }
+    var priorFilter by remember { mutableStateOf(filter?.key ?: query) }
+    val requested = filter?.key ?: query
+    LaunchedEffect(requested) {
+        if (requested != priorFilter) list.scrollToItem(0)
+        priorFilter = requested
+    }
+    var limit by rememberSaveable(requested) { mutableIntStateOf(60) }
     val needMore by remember {
         derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= list.layoutInfo.totalItemsCount - 10 }
     }
@@ -127,6 +133,9 @@ fun ActivityPage(model: TrackerViewModel, entries: List<Entry>, count: Int, inbo
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(query, ::search, Modifier.fillMaxWidth().testTag("search"), singleLine = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { defaultKeyboardAction(androidx.compose.ui.text.input.ImeAction.Done) }),
             placeholder = { Text("Search activity") }, shape = corner, leadingIcon = { Glyph(R.drawable.ic_search) },
             trailingIcon = if (query.isNotEmpty()) {
                 { IconButton({ search("") }) { Glyph(R.drawable.ic_x, "Clear search") } }
@@ -166,7 +175,9 @@ fun ActivityPage(model: TrackerViewModel, entries: List<Entry>, count: Int, inbo
                 }
             }
             if (rows.isEmpty() && online?.waiting.isNullOrEmpty()) item {
-                Empty("No transactions", if (query.isNotEmpty()) "Try a different merchant or category." else "Add a transaction to get started.")
+                if (online != null && (!online.pageLoaded || online.filter != filter)) {
+                    Empty("No cached results", "Refresh when connected or clear your filters.")
+                } else Empty("No transactions", if (query.isNotEmpty() || filter?.params?.isNotEmpty() == true) "Try a different merchant or category." else "Add a transaction to get started.")
             }
             items(minOf(limit, rows.size), key = { rows[it].id }, contentType = { "entry" }) { row(rows[it]) }
             online?.next?.let { page ->
@@ -182,7 +193,7 @@ fun Inbox(rows: List<Draft>, model: TrackerViewModel, demo: Boolean, back: () ->
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(back) { Glyph(R.drawable.ic_arrow_left, "Back to Activity") }
-            Text("Inbox (${rows.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            Text("Inbox (${rows.size})", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         }
         if (demo) CaptureControls(model)
         else if (user != null && online != null) model.mobile?.let { CaptureSetup(it, user, online.inbox) }
@@ -191,13 +202,16 @@ fun Inbox(rows: List<Draft>, model: TrackerViewModel, demo: Boolean, back: () ->
         LazyColumn(Modifier.fillMaxSize().testTag("inbox-list")) {
             if (rows.isEmpty()) item { Empty("Inbox is clear", "No payments waiting for confirmation.") }
             items(rows, key = { it.id }, contentType = { "draft" }) { draft ->
-                Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Review payment") { review(draft.id) }
+                val marker = if (dev.expense.tracker.BuildConfig.BUILD_TYPE == "benchmark")
+                    Modifier.testTag(draft.id) else Modifier
+                Column(Modifier.fillMaxWidth().then(marker).clickable(onClickLabel = "Review payment") { review(draft.id) }
                     .padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    val stack = largeText || money(draft.amount).length > 13
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(draft.merchant.ifBlank { "Image payment" }, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                        if (!largeText) Amount(if (draft.credit) draft.amount else -draft.amount, true)
+                        if (!stack) Amount(if (draft.credit) draft.amount else -draft.amount, true)
                     }
-                    if (largeText) Amount(if (draft.credit) draft.amount else -draft.amount, true)
+                    if (stack) Amount(if (draft.credit) draft.amount else -draft.amount, true, Modifier.align(Alignment.End))
                     Note(listOfNotNull(draft.app ?: draft.sources.first(), draft.method?.name, draft.account?.label ?: draft.hint?.let { "••$it" }).joinToString(" · "))
                     if (draft.sources.size > 1) Note("${draft.sources.size} alerts grouped")
                     if (draft.review) Text("Check details and possible matches", color = colors.primary, fontSize = 13.sp)

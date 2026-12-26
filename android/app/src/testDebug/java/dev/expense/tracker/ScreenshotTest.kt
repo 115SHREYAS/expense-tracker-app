@@ -131,10 +131,18 @@ class ScreenshotTest {
         compose.onNodeWithTag("tab-Activity").performClick()
         render("activity", 1f)
         render("activity-large", 1.4f)
+        for (tab in listOf("Accounts", "People", "Plan")) {
+            compose.onNodeWithTag("tab-$tab").performClick()
+            render(tab.lowercase() + "-large", 1.4f)
+        }
+        compose.onNodeWithTag("tab-Activity").performClick()
         compose.runOnIdle { scale = 1f }
         compose.onNodeWithTag("inbox-link").performClick()
         render("inbox", 1f)
         render("inbox-large", 1.4f)
+        compose.onNodeWithText("Paper & Ink").performClick()
+        render("review-large", 1.4f)
+        compose.onNodeWithContentDescription("Cancel").performClick()
         compose.onNodeWithContentDescription("Back to Activity").performClick()
         compose.runOnIdle { scale = 1f }
         compose.onNodeWithTag("add").performClick()

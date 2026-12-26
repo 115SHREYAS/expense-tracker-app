@@ -11,13 +11,22 @@ import java.time.LocalDate
 internal fun RuleForm(desk: Desk) {
     val inbox = desk.book.inbox
     Note("Automatic posting is off in this build. Preview one repeated debit using its exact source, merchant, method, format, masked account and amount. Check every payment in Inbox.")
-    val choices = inbox.drafts.filterNot { it.conflict || it.credit || it.method !in listOf(dev.expense.tracker.data.Method.UPI, dev.expense.tracker.data.Method.Card) }.flatMap { d -> d.formats.orEmpty().keys.map { d to it } }
+    val choices = remember(inbox.drafts) {
+        inbox.drafts.filterNot {
+            it.conflict || it.credit || it.reference == null || it.hint == null ||
+                it.method !in listOf(dev.expense.tracker.data.Method.UPI, dev.expense.tracker.data.Method.Card)
+        }.flatMap { d -> d.formats.orEmpty().keys.map { d to it } }
+    }
     if (choices.isEmpty()) Note("A complete new debit from a selected bank or app is needed to start a preview. Images and credits stay manual.")
     else {
         val labels = choices.mapIndexed { i, (d, source) -> "${i + 1}. $source · ${d.merchant} · ${money(d.amount)} · ••${d.hint}" }
-        var choice by remember(choices) { mutableStateOf(-1) }
-        var account by remember(choice) { mutableStateOf<String?>(null) }
-        Picker(labels.getOrNull(choice) ?: "Choose Inbox example", labels) { choice = labels.indexOf(it) }
+        var example by remember { mutableStateOf<Pair<String, String>?>(null) }
+        val choice = choices.indexOfFirst { (draft, source) -> example == (draft.id to source) }
+        var account by remember(example) { mutableStateOf<String?>(null) }
+        Picker(labels.getOrNull(choice) ?: "Choose Inbox example", labels) {
+            val (draft, source) = choices[labels.indexOf(it)]
+            example = draft.id to source
+        }
         Select("Verify funding account", desk.book.accounts.map { it.choice }, account) { account = it }
         Submit("Start preview", choice in choices.indices && account != null) {
             val (draft, source) = choices[choice]

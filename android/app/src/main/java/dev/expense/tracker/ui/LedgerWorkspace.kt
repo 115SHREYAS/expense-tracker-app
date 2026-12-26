@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.expense.tracker.data.Entry
@@ -45,7 +46,7 @@ internal fun Submit(label: String, enabled: Boolean = true, done: () -> Unit = {
     var busy by remember { mutableStateOf(false) }
     var issue by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    if (issue.isNotEmpty()) Text(issue, color = colors.error)
+    if (issue.isNotEmpty()) Text(issue, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = colors.error)
     Action(if (busy) "Working…" else label, Modifier.fillMaxWidth(), enabled = enabled && !busy) {
         if (busy) return@Action
         busy = true
@@ -77,6 +78,12 @@ internal fun Select(label: String, options: List<Option>, value: String?, option
 @Composable
 fun LedgerEditor(desk: Desk, task: LedgerTask, close: () -> Unit, privacy: () -> Unit) {
     Editor(task.title, close, privacy) {
+        if (task is Scan || task is ExportFile || task is ImportFile) {
+            val message by desk.mobile.message.collectAsState()
+            if (message.startsWith("Document picker") || message.startsWith("Choose a document")) {
+                Note(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+        }
         when (task) {
             is UndoTrial -> {
                 SummaryRow(task.row.merchant, task.row.amount)
@@ -145,7 +152,7 @@ fun LedgerTab(tab: Tab, desk: Desk, padding: Dp, setup: () -> Unit) {
                     if (book.settlements.isEmpty()) Note("Split an expense to track outstanding shares.")
                 }
                 items(book.settlements, key = { "group-" + personKey(it.person) }) { group ->
-                    var show by remember { mutableStateOf(false) }
+                    var show by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                     Column {
                         DividerLine()
                         SummaryRow(if (group.net < 0) "You owe ${group.person}" else group.person, kotlin.math.abs(group.net))
@@ -168,7 +175,7 @@ fun LedgerTab(tab: Tab, desk: Desk, padding: Dp, setup: () -> Unit) {
                 }
                 item { Section("Saved friends") }
                 items(book.savedFriends, key = { it.id }) { friend ->
-                    Section(friend.name) { Link("Remove") { open(Friend(friend)) } }
+                    Section(friend.name) { Link("Remove", Modifier.semantics { contentDescription = "Remove ${friend.name}" }) { open(Friend(friend)) } }
                 }
             }
             Tab.Plan -> {
@@ -197,7 +204,7 @@ fun LedgerTab(tab: Tab, desk: Desk, padding: Dp, setup: () -> Unit) {
                 }
                 item { DividerLine(); Section("Savings goals") { Link("Add goal") { open(Target()) } } }
                 items(book.goals, key = { it.choice.id }) { goal ->
-                    BudgetLine(Budget(goal.choice.name, goal.saved, goal.target))
+                    BudgetLine(Budget(goal.choice.name, goal.saved, goal.target), goal = true)
                     goal.date?.let { Note("Target · $it") }
                     PairRow({ Link("Record progress", it) { open(Contribution(goal)) } },
                         { Link("Edit goal", it) { open(Target(goal)) } })

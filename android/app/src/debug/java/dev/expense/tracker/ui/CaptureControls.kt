@@ -1,6 +1,8 @@
 package dev.expense.tracker.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -53,9 +55,11 @@ private fun PasteBankAlert(model: TrackerViewModel) {
     var bank by remember { mutableStateOf(BankSms.banks.first()) }
     var body by remember { mutableStateOf("") }
     var failed by remember { mutableStateOf(false) }
+    var reading by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     AlertDialog(onDismissRequest = { show = false }, title = { Text("Try a bank alert") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Note("Use a fictional message only. This creates an offline demo draft. No SMS access is needed.")
                 Picker(bank, BankSms.banks) { bank = it }
                 OutlinedTextField(body, { body = it; failed = false }, Modifier.fillMaxWidth().testTag("sample-sms"),
@@ -66,10 +70,17 @@ private fun PasteBankAlert(model: TrackerViewModel) {
         },
         confirmButton = {
             Link("Create draft") {
-                val draft = BankSms.parse(bank, body, System.currentTimeMillis())
-                if (draft == null) failed = true else {
-                    model.ledger.capture(draft.copy(date = today))
-                    show = false
+                if (reading) return@Link
+                reading = true
+                val source = bank
+                val sample = body
+                scope.launch {
+                    val draft = withContext(Dispatchers.Default) { BankSms.parse(source, sample, System.currentTimeMillis()) }
+                    reading = false
+                    if (draft == null) failed = true else {
+                        model.ledger.capture(draft.copy(date = today))
+                        show = false
+                    }
                 }
             }
         },

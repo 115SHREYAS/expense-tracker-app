@@ -191,7 +191,7 @@ fun Tracker(model: TrackerViewModel, appearance: Appearance, choose: (Appearance
     val opening by model.opening.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize().background(colors.background).then(modifier).semantics { testTagsAsResourceId = true }) {
         val mobile = model.mobile
-        val documents = if (mobile != null) rememberDocuments() else null
+        val documents = if (mobile != null) rememberDocuments(mobile) else null
         val user = mobile?.profile?.collectAsStateWithLifecycle()?.value
         val data = book
         val starting = mobile?.opening?.collectAsStateWithLifecycle()?.value == true
@@ -215,7 +215,7 @@ fun Tracker(model: TrackerViewModel, appearance: Appearance, choose: (Appearance
             if (dashboard == null || (user == null && data == null)) {
                 Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     val issue = mobile?.message?.collectAsStateWithLifecycle()?.value.orEmpty()
-                    Text(issue.ifEmpty { "Opening ledger…" })
+                    Text(issue.ifEmpty { "Opening ledger…" }, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     if (user != null) {
                         if (issue.isNotEmpty()) Link("Retry") { mobile.resume() }
                         Link("Sign out") { mobile.logout() }
@@ -304,7 +304,8 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
                     if (queue.any { it.problem != null }) "Review changes in Activity" else "${queue.size} waiting to sync",
                     Modifier.padding(start = 12.dp)
                 ) { navigate(Tab.Activity) }
-                issue.isNotBlank() -> Link("$issue · Retry", Modifier.padding(start = 12.dp)) { mobile.resume() }
+                issue.isNotBlank() -> Link("$issue · Retry", Modifier.padding(horizontal = 12.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite }) { mobile.resume() }
             }
         }
         val density = LocalDensity.current

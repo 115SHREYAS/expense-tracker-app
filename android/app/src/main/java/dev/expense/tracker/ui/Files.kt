@@ -30,26 +30,34 @@ class DocumentPicker {
 }
 
 @Composable
-internal fun rememberDocuments(): DocumentPicker {
+internal fun rememberDocuments(mobile: MobileLedger): DocumentPicker {
     val state = remember { DocumentPicker() }
     var receive by remember { mutableStateOf<((Uri) -> Unit)?>(null) }
     val finish: (Uri?) -> Unit = { uri ->
-        if (uri != null) receive?.invoke(uri)
+        if (uri != null && uri.isLocalDocument()) receive?.invoke(uri)
+        else if (uri != null) mobile.message.value = "Choose a document from the system picker."
         receive = null
+    }
+    fun launchPicker(launch: () -> Unit) {
+        try { launch() }
+        catch (_: RuntimeException) {
+            receive = null
+            mobile.message.value = "Document picker unavailable. Check Android settings."
+        }
     }
     val reader = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), finish)
     val writer = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv"), finish)
     state.image = { user ->
         receive = { state.result = user.generation to Scan(it) }
-        reader.launch(arrayOf("image/png", "image/jpeg", "image/webp"))
+        launchPicker { reader.launch(arrayOf("image/png", "image/jpeg", "image/webp")) }
     }
     state.read = { user, source, account ->
         receive = { state.result = user.generation to ImportFile(source, account, it) }
-        reader.launch(arrayOf("*/*"))
+        launchPicker { reader.launch(arrayOf("*/*")) }
     }
     state.write = { user, basis, filename ->
         receive = { state.result = user.generation to ExportFile(basis, it) }
-        writer.launch(filename)
+        launchPicker { writer.launch(filename) }
     }
     return state
 }
@@ -134,7 +142,7 @@ internal fun ExportForm(desk: Desk, task: ExportFile, close: () -> Unit) {
     }
     Submit("Write CSV", destination != null, close) {
         val target = requireNotNull(destination)
-        require(target.isLocalDocument())
+        require(target.isLocalDocument()) { "Choose a destination in the system picker." }
         withContext(Dispatchers.IO) {
             // Finish all version-checked pages before writing to the selected document.
             val temp = File.createTempFile("export-", ".csv", context.cacheDir)

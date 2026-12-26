@@ -39,14 +39,15 @@ internal fun Insights(desk: Desk) {
 internal fun ReminderForm(desk: Desk, close: () -> Unit) {
     var config by remember { mutableStateOf(desk.book.inbox.reminders) }
     var amount by remember { mutableStateOf(config.unusual.takeIf { it > 0 }?.rupees().orEmpty()) }
-    val hours = (0..23).map { "%02d:00".format(java.util.Locale.ROOT, it) }
+    val hours = remember { (0..23).map { "%02d:00".format(java.util.Locale.ROOT, it) } }
     val budgets = listOf(0, 50, 75, 80, 90, 100)
     val labels = budgets.map { if (it == 0) "Off" else "$it%" }
     Text("Monthly budget warning")
     Picker(labels[budgets.indexOf(config.budget)], labels) { config = config.copy(budget = budgets[labels.indexOf(it)]) }
-    Field("amount", "Large payment (₹) · blank for off", amount, 16) { amount = it }
+    Field("amount", "Large payment (₹)", amount, 16) { amount = it }
+    Note("Leave blank to turn off large payment alerts.")
     Text("Bills and EMIs")
-    val leads = listOf("Off", "On due date") + (1..7).map { "$it days ahead" }
+    val leads = listOf("Off", "On due date", "1 day ahead") + (2..7).map { "$it days ahead" }
     Picker(leads[config.leadDays + 1], leads) { config = config.copy(leadDays = leads.indexOf(it) - 1) }
     Text("Daily spending digest · IST")
     Picker(hours.getOrNull(config.digest) ?: "Off", listOf("Off") + hours) { config = config.copy(digest = hours.indexOf(it)) }
@@ -56,7 +57,19 @@ internal fun ReminderForm(desk: Desk, close: () -> Unit) {
         PairRow({ Picker(hours[config.quietStart], hours, it) { h -> config = config.copy(quietStart = hours.indexOf(h)) } },
             { Picker(hours[config.quietEnd], hours, it) { h -> config = config.copy(quietEnd = hours.indexOf(h)) } })
         Note("Optional generic notices contain no amounts. Android may delay delivery. Sign-out stops notices.")
-        val permission = rememberLauncherForActivityResult(RequestPermission()) { config = config.copy(notify = it) }
+        val context = androidx.compose.ui.platform.LocalContext.current
+        var denied by remember { mutableStateOf(false) }
+        androidx.lifecycle.compose.LifecycleResumeEffect(desk.user.generation) {
+            val manager = context.getSystemService(android.app.NotificationManager::class.java)
+            denied = config.notify && (!manager.areNotificationsEnabled() ||
+                manager.getNotificationChannel("plan")?.importance == android.app.NotificationManager.IMPORTANCE_NONE)
+            onPauseOrDispose {}
+        }
+        val permission = rememberLauncherForActivityResult(RequestPermission()) {
+            config = config.copy(notify = it)
+            denied = !it
+        }
+        if (denied) Note("Android blocked phone notices. Check notification settings or review reminders in Plan.")
         Link(if (config.notify) "Turn off phone notices" else "Allow phone notices") {
             if (!config.notify && Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
             else config = config.copy(notify = !config.notify)

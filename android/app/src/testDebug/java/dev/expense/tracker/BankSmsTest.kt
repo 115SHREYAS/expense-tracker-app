@@ -136,11 +136,11 @@ class PasteDemoTest {
         ui.onNodeWithText("Paste sample SMS").performClick()
         ui.onNodeWithTag("sample-sms").performTextInput("OTP 123456")
         ui.onNodeWithText("Create draft").performClick()
-        ui.onNodeWithText("No clear payment", substring = true).assertExists()
+        ui.waitUntil(5000) { ui.onAllNodesWithText("No clear payment", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(before, ledger.book.value)
         ui.onNodeWithText("Use example").performClick()
         ui.onNodeWithText("Create draft").performClick()
-        ui.waitForIdle()
+        ui.waitUntil(5000) { ledger.book.value?.inbox?.size == before.inbox.size + 1 }
         val after = requireNotNull(ledger.book.value)
         assertEquals(before.entries, after.entries)
         assertEquals(4207L, after.inbox.first().amount)
