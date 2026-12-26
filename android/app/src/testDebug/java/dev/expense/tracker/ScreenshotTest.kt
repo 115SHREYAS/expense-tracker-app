@@ -26,11 +26,56 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+// Linux and Windows rasterize a few antialiased glyph edges differently. Keep
+// flat fills, opacity and layout strict, even when comparing across hosts.
+private fun Bitmap.matchesOverview(actual: Bitmap): Boolean {
+    if (sameAs(actual)) return true
+    if (width != actual.width || height != actual.height) return false
+    fun Bitmap.pixels() = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }
+    val expected = pixels()
+    val rendered = actual.pixels()
+    var changed = 0
+    for (i in expected.indices) {
+        val a = expected[i]
+        val b = rendered[i]
+        if (a == b) continue
+        if (++changed > expected.size / 800 || a ushr 24 != b ushr 24) return false
+        for (shift in 0..16 step 8) {
+            if (kotlin.math.abs((a shr shift and 255) - (b shr shift and 255)) > 4) return false
+        }
+        val edge = (i % width > 0 && expected[i - 1] != a) ||
+            (i % width < width - 1 && expected[i + 1] != a) ||
+            (i >= width && expected[i - width] != a) ||
+            (i + width < expected.size && expected[i + width] != a)
+        if (!edge) return false
+    }
+    return true
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34], qualifiers = "w440dp-h960dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScreenshotTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun comparisonRejectsFlatFillOpacityContrastAndWidespreadChanges() {
+        val expected = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888)
+        expected.eraseColor(0xffcccccc.toInt())
+        for (y in 0 until 40) expected.setPixel(0, y, 0xff111111.toInt())
+        val actual = expected.copy(Bitmap.Config.ARGB_8888, true)
+        actual.setPixel(1, 0, 0xffc8cccc.toInt())
+        assertTrue(expected.matchesOverview(actual))
+        actual.setPixel(1, 0, 0xffc7cccc.toInt())
+        assertFalse(expected.matchesOverview(actual))
+        actual.setPixel(1, 0, 0xfecccccc.toInt())
+        assertFalse(expected.matchesOverview(actual))
+        actual.setPixel(1, 0, 0xffcccccc.toInt())
+        actual.setPixel(2, 0, 0xffcbcccc.toInt())
+        assertFalse(expected.matchesOverview(actual))
+        actual.setPixel(2, 0, 0xffcccccc.toInt())
+        repeat(3) { actual.setPixel(1, it, 0xffcbcccc.toInt()) }
+        assertFalse(expected.matchesOverview(actual))
+    }
 
     @Test fun selectedTabHighlightTravelsAcrossTheDock() {
         var tab by mutableStateOf(Tab.Overview)
@@ -115,7 +160,7 @@ class ScreenshotTest {
                 } else {
                     assertTrue("Missing baseline $name", expected.exists())
                     val golden = BitmapFactory.decodeFile(expected.absolutePath)
-                    if (!golden.sameAs(bitmap)) mismatches.add(name)
+                    if (!golden.matchesOverview(bitmap)) mismatches.add(name)
                 }
             }
         }
