@@ -34,9 +34,10 @@ class PrototypeTest {
         open()
         val add = ui.onNodeWithTag("add")
         val dock = ui.onNodeWithTag("navigation")
-        val plus = add.assertHasClickAction().assertContentDescriptionEquals("Add transaction")
+        val plus = add.assertHasClickAction().assertTextEquals("Add transaction")
             .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
         val bar = dock.fetchSemanticsNode().boundsInRoot
+        assertTrue(plus.width > plus.height)
         assertEquals(bar.center.x, plus.center.x, 1f)
         assertTrue(plus.bottom < bar.top)
         ui.onNodeWithTag("tab-Overview").assertIsSelected()
@@ -45,6 +46,14 @@ class PrototypeTest {
                 .performClick().assertIsSelected()
             add.assertIsDisplayed()
         }
+        val list = ui.onNodeWithTag("activity-list")
+        assertTrue(list.fetchSemanticsNode().boundsInRoot.bottom > plus.bottom)
+        val activity = ui.activity
+        val entries = ui.runOnIdle { activity.viewModels<TrackerViewModel>().value.book.value!!.entries }
+        list.performScrollToIndex(entries.lastIndex)
+        val last = ui.onNodeWithText(entries.last().day).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(last.bottom < plus.top)
+        assertEquals(plus, add.fetchSemanticsNode().boundsInRoot)
         add.performClick()
         dock.assertDoesNotExist()
         add.assertDoesNotExist()
