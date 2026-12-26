@@ -4,6 +4,8 @@
         android:usesCleartextTraffic="false"
         android:name=".TrackerApp"
         android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@drawable/mark"
         android:label="Expense Tracker"
         android:theme="@style/TrackerTheme">

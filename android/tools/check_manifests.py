@@ -8,6 +8,7 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 BUILD = Path(__file__).resolve().parents[1] / "app/build"
 ROOT = BUILD / "intermediates/merged_manifests"
 VARIANTS = ("personalDebug", "personalRelease", "playDebug", "playRelease", "personalBenchmark")
+EXTRACTION_RULES = BUILD.parent / "src/main/res/xml/data_extraction_rules.xml"
 
 
 def check(variant):
@@ -33,7 +34,15 @@ def check(variant):
     require(not any((name or "").startswith("com.google.android.datatransport.") for name in components),
             "offline OCR")
     app = root.find("application")
-    require(app.get(ANDROID + "allowBackup") == "false", "backup disabled")
+    require(app.get(ANDROID + "allowBackup") == "false" and app.get(ANDROID + "fullBackupContent") == "false",
+            "backup disabled")
+    require(app.get(ANDROID + "dataExtractionRules") == "@xml/data_extraction_rules", "data extraction rules")
+    rules = ElementTree.parse(EXTRACTION_RULES).getroot()
+    domains = {"root", "file", "database", "sharedpref", "external",
+               "device_root", "device_file", "device_database", "device_sharedpref"}
+    for mode in ("cloud-backup", "device-transfer"):
+        excluded = {e.get("domain") for e in rules.findall(mode + "/exclude") if e.get("path") == "."}
+        require(excluded == domains, mode + " exclusions")
     for component in app:
         if component.get(ANDROID + "exported") != "true":
             continue

@@ -48,6 +48,20 @@ class PlayPermissions(ManifestCase):
         self.manifest.getroot().find("application").set(manifests.ANDROID + "allowBackup", "true")
         self.rejected()
 
+    def test_backup_rules_required(self):
+        del self.manifest.getroot().find("application").attrib[manifests.ANDROID + "dataExtractionRules"]
+        self.rejected()
+
+    def test_partial_exclusions(self):
+        path = self.copy.parent / "rules.xml"
+        for mode in ("cloud-backup", "device-transfer"):
+            with self.subTest(mode=mode):
+                rules = ET.parse(manifests.EXTRACTION_RULES)
+                rules.find(mode + "/exclude[@domain='database']").set("path", "ledger.db")
+                rules.write(path)
+                with patch.object(manifests, "EXTRACTION_RULES", path):
+                    self.rejected()
+
     def test_tile_binding(self):
         service = next(s for s in self.manifest.getroot().findall("application/service")
                        if s.get(manifests.ANDROID + "name").endswith(".ExpenseTile"))
