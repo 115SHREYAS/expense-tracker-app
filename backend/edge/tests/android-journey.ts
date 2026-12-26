@@ -18,7 +18,14 @@ async function main() {
   assert.equal(await adb("shell", "getprop", "ro.kernel.qemu"), "1");
   assert.equal(await adb("emu", "avd", "name").then((s) => s.split(/\s/)[0]), "Expense_API_35");
   assert.doesNotMatch(await adb("reverse", "--list"), /tcp:8787/);
-  const pkg = "dev.expense.tracker.debug";
+  const capture = process.argv[3] === "capture";
+  const pkg = capture ? "dev.expense.tracker.personal.debug" : "dev.expense.tracker.debug";
+  const listener = pkg + "/dev.expense.tracker.capture.TestListener";
+  const grants = ["android.permission.POST_NOTIFICATIONS", "android.permission.RECEIVE_SMS"];
+  const revoke = async () => {
+    await adb("shell", "cmd", "notification", "disallow_listener", listener);
+    for (const permission of grants) await adb("shell", "pm", "revoke", pkg, permission);
+  };
   const run = async (stage: string) => {
     await adb("shell", "am", "force-stop", pkg);
     console.log("Starting", stage);
@@ -29,7 +36,9 @@ async function main() {
       "-w",
       "-e",
       "class",
-      "dev.expense.tracker.MobileJourneyTest",
+      ["alerts", "approve", "repay", "review", "revoked"].includes(stage)
+        ? "dev.expense.tracker.CaptureJourneyTest"
+        : "dev.expense.tracker.MobileJourneyTest",
       "-e",
       "journey",
       stage,
@@ -83,7 +92,16 @@ async function main() {
     await connect();
     await run("setup");
     await disconnect();
-    await run("offline");
+    if (capture) {
+      for (const permission of grants) await adb("shell", "pm", "grant", pkg, permission);
+      await adb("shell", "cmd", "notification", "allow_listener", listener);
+      await run("alerts");
+      await adb("shell", "am", "start", "-W", "-n", pkg + "/dev.expense.tracker.MainActivity");
+      const sms = "INR 600 debited A/c XX4321 at Kaveri Restaurant via UPI Ref DEMO-001";
+      assert.match(await adb("emu", "sms", "send", "5550", sms), /OK/);
+      await delay(6000);
+      await run("approve");
+    } else await run("offline");
     await run("restart");
     const requestId = await adb("shell", "run-as", pkg, "cat", "files/journey-id");
     assert.match(requestId, /^[a-f0-9-]{36}$/);
@@ -115,7 +133,7 @@ async function main() {
     assert.equal(await db.prepare("SELECT COUNT(*) n FROM transactions").first("n"), 1);
     await checkBackground();
     console.log("WorkManager posted one transaction in the background");
-    await run("sync");
+    await run(capture ? "repay" : "sync");
     const login = await fetch(url + "auth/login", {
       method: "POST",
       headers: { origin, "Content-Type": "application/json" },
@@ -126,11 +144,21 @@ async function main() {
       .find((c) => c.startsWith("expense_demo_session="))!
       .split(";")[0];
     type WebResults = {
-      ledger: { accounts: { balance: number }[]; toCollect: number };
-      "analytics/summary": { totalExpense: number };
+      ledger: { accounts: { id: string; balance: number }[]; toCollect: number };
+      "analytics/summary": { totalExpense: number; totalIncome: number };
       transactions: {
         total: number;
-        transactions: { id: string; revision: number; categoryId: string; hash: string; reference: string }[];
+        transactions: {
+          id: string;
+          date: string;
+          description: string;
+          amount: number;
+          type: string;
+          revision: number;
+          categoryId: string;
+          hash: string;
+          reference: string;
+        }[];
       };
     };
     const web = async <P extends string>(path: P, patch?: object) => {
@@ -142,22 +170,65 @@ async function main() {
       assert.equal(response.status, 200);
       return response.json() as Promise<P extends keyof WebResults ? WebResults[P] : unknown>;
     };
-    const { accounts, toCollect } = await web("ledger");
-    assert.equal(accounts[0].balance, 400);
-    assert.equal(toCollect, 300);
-    assert.equal((await web("analytics/summary")).totalExpense, 300.01);
-    const { transactions, total } = await web("transactions");
-    assert.equal(total, 1);
-    const bill = transactions[0];
-    assert.equal(bill.reference, "00075918");
-    assert.equal(bill.hash, "manual:" + requestId);
-    console.log("Web ledger confirmed one split, balance 400, owed 300 and spending 300.01", bill.hash);
-    await disconnect();
-    await run("edit");
-    await web("transactions/" + bill.id, { revision: bill.revision, categoryId: "system-1" });
-    await connect();
-    await run("conflict");
-    assert.equal((await web("transactions")).transactions[0].categoryId, "system-1");
+    if (capture) {
+      const check = async () => {
+        const ledger = await web("ledger");
+        assert.equal(ledger.accounts[0].balance, 500.01);
+        assert.equal(ledger.toCollect, 200);
+        const summary = await web("analytics/summary");
+        assert.equal(summary.totalExpense, 300);
+        assert.equal(summary.totalIncome, 0);
+        const { total, transactions } = await web("transactions");
+        assert.equal(total, 2);
+        const bill = transactions.find((t) => t.reference === "DEMO-001")!;
+        assert.equal(bill.hash, "manual:" + requestId);
+        assert.equal(transactions.find((t) => t.reference === "DEMO-002")?.amount, 100);
+        return { transactions, accountId: ledger.accounts[0].id };
+      };
+      const { transactions, accountId } = await check();
+      const post = async (path: string, data: object) => {
+        const response = await fetch(url + "imports" + path, {
+          method: "POST",
+          headers: { origin, cookie, "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        });
+        assert.equal(response.status, 200);
+        return response.json() as Promise<{ batch: string; duplicates: number }>;
+      };
+      const { batch } = await post("", { source: "HDFC", accountId, total: 2 });
+      const rows = transactions.map(({ amount, type, date, reference }) => ({
+        amount,
+        type,
+        date: date.slice(0, 10),
+        reference,
+        description: "UPI/" + reference,
+      }));
+      assert.equal((await post("/" + batch + "/rows", { offset: 0, rows })).duplicates, 2);
+      await post("/" + batch + "/commit", {});
+      await check();
+      console.log("Web statement preserved spending 300, bank change -500, owed 200, income 0");
+      await run("review");
+      await check();
+      await revoke();
+      await run("revoked");
+    } else {
+      const { accounts, toCollect } = await web("ledger");
+      assert.equal(accounts[0].balance, 400);
+      assert.equal(toCollect, 300);
+      assert.equal((await web("analytics/summary")).totalExpense, 300.01);
+      const { transactions, total } = await web("transactions");
+      assert.equal(total, 1);
+      const bill = transactions[0];
+      assert.equal(bill.reference, "00075918");
+      assert.equal(bill.hash, "manual:" + requestId);
+      console.log("Web ledger confirmed one split, balance 400, owed 300 and spending 300.01", bill.hash);
+      await disconnect();
+      await run("edit");
+      await web("transactions/" + bill.id, { revision: bill.revision, categoryId: "system-1" });
+      await connect();
+      await run("conflict");
+      assert.equal((await web("transactions")).transactions[0].categoryId, "system-1");
+    }
     await db.prepare("UPDATE login_sessions SET expiresAt=unixepoch()-1").run();
     await run("expired");
     await run("logout");
@@ -169,9 +240,10 @@ async function main() {
       await db.prepare("SELECT COUNT(*) n FROM login_sessions WHERE userId='other'").first("n"),
       0,
     );
-    console.log("Passed process death, offline retry, conflict, expiry, switching users and logout");
+    console.log("Passed process death, offline retry, expiry, switching users and logout");
   } finally {
     server.close();
+    if (capture) await revoke();
     if (connected) await adb("reverse", "--remove", "tcp:8787");
     await close();
   }

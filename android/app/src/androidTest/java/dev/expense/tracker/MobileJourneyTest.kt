@@ -118,7 +118,11 @@ class MobileJourneyTest {
             "expired" -> {
                 waitFor("Session expired. Sign in to resume sync.")
                 login("other")
-                assertTrue(book { true }.accounts.isEmpty())
+                val isolated = book { true }
+                assertTrue(isolated.accounts.isEmpty())
+                assertTrue(isolated.inbox.drafts.isEmpty())
+                assertTrue(isolated.inbox.consent.notifications.isEmpty())
+                assertTrue(isolated.inbox.consent.sms.isEmpty())
                 tab("Activity")
                 waitFor("No transactions")
                 ui.onNodeWithText("Kaveri Restaurant").assertDoesNotExist()

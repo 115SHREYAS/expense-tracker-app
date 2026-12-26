@@ -63,6 +63,26 @@ class CaptureTest {
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
 class EncryptedInboxTest {
+    @Test fun migrationKeepsPhaseTwoQueueAndCache() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val file = "phase-two.db"
+        context.openOrCreateDatabase(file, 0, null).use { old ->
+            old.execSQL("""CREATE TABLE Cache (owner TEXT NOT NULL, `key` TEXT NOT NULL, page INTEGER NOT NULL,
+                json TEXT NOT NULL, PRIMARY KEY(owner, `key`, page))""")
+            old.execSQL("""CREATE TABLE Change (owner TEXT NOT NULL, id TEXT NOT NULL, description TEXT NOT NULL,
+                body TEXT NOT NULL, target TEXT, problem TEXT, PRIMARY KEY(owner, id))""")
+            old.execSQL("INSERT INTO Cache VALUES ('one', 'home', 0, 'snapshot')")
+            old.execSQL("INSERT INTO Change VALUES ('one', 'request', 'Dinner', '{}', NULL, NULL)")
+            old.version = 1
+        }
+        val db = Room.databaseBuilder(context, LedgerDatabase::class.java, file).addMigrations(inboxMigration).build()
+        try {
+            assertEquals("request", db.store().waiting("one").single().id)
+            assertEquals("snapshot", db.store().observe("one", "{}").first().single().json)
+            assertNull(db.store().readInbox("one"))
+        } finally { db.close() }
+    }
+
     @Test fun encryptedBurstRestartAndAtomicApproval() = runBlocking {
         val key = KeyGenerator.getInstance("AES").generateKey()
         val u = Profile("one","a@example.test",false,"active")
