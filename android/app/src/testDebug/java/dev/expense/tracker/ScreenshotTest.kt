@@ -132,6 +132,11 @@ class ScreenshotTest {
         render("activity", 1f)
         render("activity-large", 1.4f)
         compose.runOnIdle { scale = 1f }
+        compose.onNodeWithTag("inbox-link").performClick()
+        render("inbox", 1f)
+        render("inbox-large", 1.4f)
+        compose.onNodeWithContentDescription("Back to Activity").performClick()
+        compose.runOnIdle { scale = 1f }
         compose.onNodeWithTag("add").performClick()
         render("add", 1f)
         compose.onNodeWithTag("amount").performTextInput("123456.78")

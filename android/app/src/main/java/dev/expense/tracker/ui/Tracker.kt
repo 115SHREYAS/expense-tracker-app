@@ -228,7 +228,7 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
     val pages = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
-    val drafts = if (user == null) data?.inbox.orEmpty() else emptyList()
+    val drafts = if (user == null) data?.inbox.orEmpty() else online?.inbox?.drafts.orEmpty()
     val entries = online?.rows ?: data?.entries.orEmpty()
     fun navigate(next: Tab, showInbox: Boolean = false) {
         tab = next
@@ -286,7 +286,7 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
                         Overview(dashboard, drafts.size, maxHeight - endPadding < 550.dp, endPadding,
                             { if (online != null) mobile?.choose(it) else model.choose(it) }, openInbox, online, row) { navigate(it) }
                     }
-                    Tab.Activity -> if (inbox) Inbox(drafts, model, user == null, back) { editor = it }
+                    Tab.Activity -> if (inbox) Inbox(drafts, model, user == null, back, user, online) { editor = it }
                         else ActivityPage(model, entries, drafts.size, openInbox, online, row, endPadding)
                     else -> Secondary(tab, dashboard, entries, online, row, endPadding) { editor = "account" }
                 }

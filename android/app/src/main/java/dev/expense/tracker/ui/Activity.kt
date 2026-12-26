@@ -164,7 +164,7 @@ fun ActivityPage(model: TrackerViewModel, entries: List<Entry>, count: Int, inbo
 }
 
 @Composable
-fun Inbox(rows: List<Draft>, model: TrackerViewModel, demo: Boolean, back: () -> Unit, review: (String) -> Unit) {
+fun Inbox(rows: List<Draft>, model: TrackerViewModel, demo: Boolean, back: () -> Unit, user: Profile?, online: ConnectedBook?, review: (String) -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -172,6 +172,7 @@ fun Inbox(rows: List<Draft>, model: TrackerViewModel, demo: Boolean, back: () ->
             Text("Inbox (${rows.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
         }
         if (demo) CaptureControls(model)
+        else if (user != null && online != null) model.mobile?.let { CaptureSetup(it, user, online.inbox) }
         Spacer(Modifier.height(10.dp))
         DividerLine()
         LazyColumn(Modifier.fillMaxSize().testTag("inbox-list")) {
@@ -184,7 +185,7 @@ fun Inbox(rows: List<Draft>, model: TrackerViewModel, demo: Boolean, back: () ->
                         if (!largeText) Amount(if (draft.credit) draft.amount else -draft.amount, true)
                     }
                     if (largeText) Amount(if (draft.credit) draft.amount else -draft.amount, true)
-                    Note(listOfNotNull(draft.app ?: draft.sources.first(), draft.method?.name, draft.account?.label).joinToString(" · "))
+                    Note(listOfNotNull(draft.app ?: draft.sources.first(), draft.method?.name, draft.account?.label ?: draft.hint?.let { "••$it" }).joinToString(" · "))
                     if (draft.sources.size > 1) Note("${draft.sources.size} alerts grouped")
                     if (draft.review) Text("Check details and possible matches", color = colors.primary, fontSize = 13.sp)
                 }

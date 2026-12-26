@@ -79,6 +79,7 @@ def check_apk(variant):
         "MainActivity": True,
         "capture/Fixture": build_type != "release",
         "capture/AlertParser": build_type != "release",
+        "capture/PersonalCaptureKt": variant == "personalDebug",
         "capture/TestListener": variant == "personalDebug",
         "capture/TestListenerKt": variant == "personalDebug",
         "capture/SampleSmsReceiver": variant == "personalDebug",

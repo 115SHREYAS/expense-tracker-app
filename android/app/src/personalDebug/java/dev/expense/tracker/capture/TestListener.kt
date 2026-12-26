@@ -62,6 +62,7 @@ suspend fun sendTestNotification(context: Context, fixture: Fixture): Boolean {
 @AndroidEntryPoint
 class TestListener : NotificationListenerService() {
     @Inject lateinit var ledger: SampleLedger
+    @Inject lateinit var mobile: dev.expense.tracker.sync.MobileLedger
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onListenerConnected() {
@@ -73,12 +74,30 @@ class TestListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        // Reject other apps before touching even the notification extras.
-        if (sbn.packageName != packageName || sbn.notification.channelId != CHANNEL ||
-            sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
-        val token = sbn.notification.extras.getString(KEY) ?: return
-        val fixture = Fixture.entries.find { it.name == token && !it.sms } ?: return
-        scope.launch { fixture.parse()?.let(ledger::capture) }
+        val notice = sbn.notification
+        if (notice.flags and Notification.FLAG_GROUP_SUMMARY != 0 || sbn.user != android.os.Process.myUserHandle()) return
+        val fixture = if (sbn.packageName == packageName && notice.channelId == CHANNEL) {
+            val token = notice.extras.getString(KEY)
+            Fixture.entries.find { it.name == token && !it.sms } ?: return
+        } else null
+        val source = when (fixture?.source) {
+            "Samsung Pay" -> "Samsung Wallet"
+            null -> packages[sbn.packageName] ?: return
+            else -> fixture.source
+        }
+        if (ledger.book.value != null) {
+            if (fixture != null) scope.launch { fixture.parse()?.let(ledger::capture) }
+            return
+        }
+        scope.launch {
+            val user = mobile.captureUser() ?: return@launch
+            runCatching {
+                ingest(mobile, user, source, false, sbn.postTime) {
+                    fixture?.text ?: notice.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+                        ?: notice.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
