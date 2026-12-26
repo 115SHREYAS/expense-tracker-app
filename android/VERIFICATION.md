@@ -1,5 +1,19 @@
 # Android verification
 
+## Floating controls · 0.2.1 · 26 December 2026
+
+The phone build is `ExpenseTracker-0.2.1-PlayDebug.apk` (version code 3). It updates the same playDebug app. Both previous installers remain unchanged. Android's `apksigner` verified its v2 signature and the copy matched the build output. SHA-256 is `0502C9F7BFE8B894A7D24953EF140002F96FFF5BDD2C45050FA847A4B52BD2FC`.
+
+The 52 dp Add button sits above the rounded bottom bar. The layout reserves space for both controls. The current [360 dp](app/src/test/screenshots/overview-360-light.png) and [412 dp](app/src/test/screenshots/overview-412-dark.png) examples show the new placement. Checked light and dark renders at both widths before updating the four Overview baselines. Also reviewed Activity, large text, the long split payment and Add with a simulated keyboard inset.
+
+The full-height renders omit system bars. On a 360 × 800 dp emulator the system bars took 72 dp, cutting through the second payment's date. Overview now shortens the chart by 18 dp when the remaining page height is below 550 dp. Four extra renders under `app/build/screenshots/system-bars-*.png` reserve the 72 dp. Two complete payments fit at 360 dp and three at 412 dp with the default font size.
+
+All 17 host tests passed. The animation test taps Plan from Overview and samples the selection highlight across successive frames. It checks the start, an intermediate position and the destination. PersonalDebug lint finished with zero errors and eight warnings. The manifest and packaged-code checks passed, including the six negative permission cases. Only playDebug and its instrumentation APK were rebuilt for this UI revision.
+
+The final playDebug installed on the disposable API 35 emulator and passed all five shared UI tests. Checked the centered button, 48 dp minimum targets, selected states, editor return and Inbox navigation. The emulator's System UI briefly stopped responding during startup and recovered after choosing Wait. A separate check confirmed that the actual search keyboard hid Add, closing it restored Add and Plan and Add worked with animator duration scale set to zero. The 360 dp emulator showed both recent payments in full. Physical haptic feedback and frame timing still need a phone.
+
+The earlier Phase 2 results below cover 0.2.0. Its screenshots are in commit `5fc370f3`. The screenshot links below point to the latest baselines.
+
 ## Phase 2 · 0.2.0 · 26 December 2026
 
 All checks used synthetic records. The Android journey ran against the Worker’s Express routes and a temporary Miniflare D1 instance. The separate Worker suite used a local bundle. No production deployment or live ledger access took place. See [the Android guide](README.md) for the local setup, build and test commands.
