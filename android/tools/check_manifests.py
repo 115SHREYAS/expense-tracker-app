@@ -37,7 +37,7 @@ def check(variant):
     if personal_debug:
         allowed.update({"android.permission.POST_NOTIFICATIONS", "android.permission.RECEIVE_SMS"})
     if sms_beta:
-        allowed.add("android.permission.RECEIVE_SMS")
+        allowed.update({"android.permission.RECEIVE_SMS", "android.permission.POST_NOTIFICATIONS"})
         require(root.get("package") == "dev.expense.tracker.sms", "separate SMS package")
         require(root.find("application").get(ANDROID + "debuggable") != "true", "non-debuggable SMS build")
         require(root.find("uses-sdk").get(ANDROID + "targetSdkVersion") == "36", "SMS target SDK")
@@ -64,7 +64,7 @@ def check(variant):
             all(r.get(ANDROID + "name") == "dev.expense.tracker.capture." + expected_receiver
                 and r.get(ANDROID + "permission") == "android.permission.BROADCAST_SMS"
                 and r.get(ANDROID + "exported") == "true" for r in sms_receivers), "SMS delivery")
-    require(("android.permission.POST_NOTIFICATIONS" in permissions) == personal_debug, "test notification permission")
+    require(("android.permission.POST_NOTIFICATIONS" in permissions) == receives_sms, "personal reminder permission")
     action = "android.service.notification.NotificationListenerService"
     expected = "dev.expense.tracker.capture." + ("PaymentListener" if sms_beta else "TestListener")
     advertised = [s.get(ANDROID + "name") for s in services

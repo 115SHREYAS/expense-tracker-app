@@ -1,5 +1,7 @@
 package dev.expense.tracker
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -16,6 +18,7 @@ class TrackerViewModel @Inject constructor(
     val ledger: SampleLedger,
     val mobile: dev.expense.tracker.sync.MobileLedger? = null,
 ) : ViewModel() {
+    var shortcut by androidx.compose.runtime.mutableStateOf<String?>(null)
     val book = ledger.book
     private val period = MutableStateFlow(Period.Month)
     private val query = MutableStateFlow("")

@@ -50,6 +50,10 @@ class LedgerJourneyTest {
         wait("Record receipt")
         wait("₹200")
         ui.onNodeWithTag("tab-Plan").performClick()
+        click("Reminders and digest")
+        fill("amount", "500")
+        click("Save reminders")
+        wait("Large payment · Dinner")
         click("Add bill or EMI")
         fill("name", "Instalment")
         fill("amount", "6000")
@@ -68,6 +72,8 @@ class LedgerJourneyTest {
                 }
             }
             val start = book { it.total == 2 }
+            assertEquals(listOf("Asha"), start.tips("Dinner", null).friends)
+            assertEquals(50000L, start.inbox.reminders.unusual)
             val bank = start.accounts.single().choice.id
             assertEquals(30000L, start.board.summary.spending)
             assertEquals(20000L, start.board.summary.owed)

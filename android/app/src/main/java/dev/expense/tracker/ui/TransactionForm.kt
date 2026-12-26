@@ -131,6 +131,13 @@ fun TransactionForm(
             }
             if (draft.review) Text("Check Activity for a match before confirming.", color = colors.primary)
         }
+        val tips by produceState<Tips?>(null, online, name, amount) {
+            value = null
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { online?.tips(name, amount) }
+        }
+        if (draft?.credit == true && kind == null) tips?.repayment?.let {
+            Link("Possible repayment · ${it.person} · ${it.bill}") { claim = it; kind = Kind.Repayment }
+        }
         if (kinds.size > 1) Picker(kind?.name ?: "Choose credit type", kinds.map { it.name }) { kind = Kind.valueOf(it) }
         if (online != null && kind == Kind.Repayment) {
             val choices = online.claims.mapIndexed { i, c -> "${i+1}. ${c.person} · ${c.bill} · ${money(c.remaining)}" }
@@ -171,7 +178,11 @@ fun TransactionForm(
                 Spacer(Modifier.width(12.dp))
                 Text(if (online == null) "Split equally with Asha" else "Split equally")
             }
+            if (category == "Auto category") tips?.category?.let { Link("Use $it") { category = it } }
             if (split && online != null) {
+                tips?.friends?.filter { f -> participants.none { personKey(it) == personKey(f) } }?.forEach { f ->
+                    Link("Split again with $f") { names = listOf(names, f).filter(String::isNotBlank).joinToString(", ") }
+                }
                 Field("names", "Names, separated by commas", names, 16100) { names = it }
                 if (online.friends.isNotEmpty()) Picker("Add a friend", online.friends) {
                     names = listOf(names, it).filter(String::isNotBlank).joinToString(", ")

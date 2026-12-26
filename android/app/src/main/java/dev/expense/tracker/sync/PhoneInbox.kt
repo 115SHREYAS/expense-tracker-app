@@ -39,9 +39,12 @@ data class InboxState(
     // Retain only identities after a decision. Approved drafts stay encrypted until sync succeeds.
     val handled: Map<String, String> = emptyMap(),
     val sending: List<Draft> = emptyList(),
+    val reminders: Reminders = Reminders(),
+    val notified: Set<String> = emptySet(),
+    val corrections: Map<String, String> = emptyMap(),
 ) {
     fun forUser(user: Profile) = if (consent.generation == user.generation) this
-        else copy(consent = Consent(user.generation))
+        else copy(consent = Consent(user.generation), reminders = reminders.copy(notify = false))
 
     fun receive(d: Draft): InboxState {
         val key = d.identity()

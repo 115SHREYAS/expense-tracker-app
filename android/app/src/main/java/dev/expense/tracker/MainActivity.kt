@@ -20,6 +20,15 @@ import dev.expense.tracker.ui.*
 class MainActivity : FragmentActivity() {
     private val model: TrackerViewModel by viewModels()
 
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        accept(intent)
+    }
+
+    private fun accept(intent: android.content.Intent) {
+        if (intent.action == "dev.expense.PLAN") model.shortcut = "plan"
+    }
+
     override fun onStop() {
         if (!isChangingConfigurations) model.mobile?.lock()
         super.onStop()
@@ -27,6 +36,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) accept(intent)
         enableEdgeToEdge()
         setContent {
             var appearance by rememberSaveable { mutableStateOf(Appearance.System) }

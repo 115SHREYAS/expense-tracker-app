@@ -31,6 +31,7 @@ data class ConnectedBook(
     val savedFriends: List<Option>, val settlements: List<Settlement>, val forecasts: List<Forecast>,
     val goals: List<Goal>, val asOf: LocalDate,
     val claims: List<Receivable> = emptyList(), val inbox: InboxState = InboxState(),
+    val history: List<Entry> = rows, val daily: Long? = null,
 )
 
 fun Period.range(now: LocalDate): Pair<LocalDate, LocalDate> = when (this) {
@@ -125,5 +126,9 @@ fun connectedBook(records: List<Cache>, changes: List<Change>, filter: Filter): 
         (pages.size + 1).takeIf { pages.size < (pages.lastOrNull()?.get("totalPages")?.asInt ?: 0) }, changes, filter,
         ledger.list("friends").map { it.choice() }, settlements, forecasts, goals, LocalDate.parse(home.text("today")),
         ledger.list("claims").filter { it.text("id") != null && it.get("receivable").asBoolean && it.pa("remaining") > 0 }
-            .map { Receivable(it.get("id").asString, it.get("person").asString, it.pa("remaining"), it.text("bill").orEmpty()) })
+            .map { Receivable(it.get("id").asString, it.get("person").asString, it.pa("remaining"), it.text("bill").orEmpty()) },
+        history = if (filter.params.isEmpty()) rows else records.filter { it.key == Filter().key }
+            .flatMap { json(it.json).list("transactions") }.map { it.entry() },
+        daily = if (period == Period.Previous) null else overview.list("days")
+            .filter { it.text("date") == last.toString() }.sumOf { it.pa("amount") })
 }

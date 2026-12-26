@@ -8,11 +8,12 @@ import dev.expense.tracker.sync.*
 
 @Composable
 internal fun SetupForm(desk: Desk, task: LedgerTask, close: () -> Unit) {
+    val hint = (task as? Recurring)?.hint
     val goal = (task as? Target)?.existing
     val budget = (task as? Limit)?.existing
-    var name by remember { mutableStateOf(goal?.choice?.name.orEmpty()) }
-    var amount by remember { mutableStateOf((goal?.target ?: budget?.limit)?.rupees().orEmpty()) }
-    var date by remember { mutableStateOf(if (task is Target) goal?.date.orEmpty() else indianDay().toString()) }
+    var name by remember { mutableStateOf((goal?.choice?.name ?: hint?.name).orEmpty()) }
+    var amount by remember { mutableStateOf((goal?.target ?: budget?.limit ?: hint?.amount)?.rupees().orEmpty()) }
+    var date by remember { mutableStateOf(if (task is Target) goal?.date.orEmpty() else (hint?.next ?: indianDay()).toString()) }
     var months by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(budget?.categoryId) }
     fun value() = requireNotNull(paise(amount)) { "Enter a positive amount with up to two decimal places." }.rupees()

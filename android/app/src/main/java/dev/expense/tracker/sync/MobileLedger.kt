@@ -72,7 +72,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
         val content = combine(dao.observe(user.id, filter.key), dao.queue(user.id)) { records, queue ->
             connectedBook(records, queue, filter)
         }
-        if (!personalCapture) content else content.combine(inbox.observe(user).catch {
+        content.combine(inbox.observe(user).catch {
             message.value = "Couldn’t unlock Inbox. Manual entry is available."
             emit(InboxState())
         }) { book, state -> book?.copy(inbox = state) }
@@ -81,7 +81,9 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
     val personalCapture = (BuildConfig.DEBUG && BuildConfig.FLAVOR == "personal") ||
         (BuildConfig.FLAVOR == "sms" && BuildConfig.BUILD_TYPE == "release" && BuildConfig.SERVER.startsWith("https://"))
 
-    private fun eligible(user: Profile) = personalCapture && current.value == user &&
+    private fun eligible(user: Profile) = personalCapture && active(user)
+
+    private fun active(user: Profile) = current.value == user &&
         session?.let { it.generation == user.generation && it.expires > System.currentTimeMillis() } == true
 
     // Snapshot on delivery, before dispatch. A cold receiver may wait only for the
@@ -121,8 +123,46 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
 
     private fun modify(user: Profile, change: (InboxState) -> InboxState) {
         scope.launch {
-            try { inbox.update(user) { if (eligible(user)) change(it) else it } }
+            try { inbox.update(user) { if (active(user)) change(it) else it } }
             catch (_: Exception) { message.value = "Couldn’t update Inbox. Check access and try again." }
+        }
+    }
+
+    suspend fun setReminders(user: Profile, settings: Reminders) = withContext(Dispatchers.IO) {
+        check(active(user) && (!settings.notify || personalCapture))
+        inbox.update(user) { check(active(user)); it.copy(reminders = settings) }
+        val name = "reminders-" + user.generation
+        if (settings.notify && active(user)) {
+            val job = PeriodicWorkRequestBuilder<ReminderWorker>(30, java.util.concurrent.TimeUnit.MINUTES)
+                .setInputData(workDataOf("key" to user.generation)).build()
+            work.enqueueUniquePeriodicWork(name, ExistingPeriodicWorkPolicy.UPDATE, job)
+        } else {
+            work.cancelUniqueWork(name)
+            cancelNotice(context, user.generation)
+        }
+    }
+
+    suspend fun remind(key: String): Boolean {
+        initialized.join()
+        val user = current.value?.takeIf { it.generation == key && eligible(it) } ?: return locked.value
+        val book = connectedBook(dao.observe(user.id, Filter().key).first(), emptyList(), Filter()) ?: return true
+        var enabled = false
+        inbox.update(user) { state ->
+            enabled = state.reminders.notify
+            val now = indiaNow()
+            if (!enabled || state.reminders.quiet(now.hour)) return@update state
+            val fresh = book.copy(inbox = state).remindersAt(now).map { it.key }.filterNot { it in state.notified }
+            if (fresh.isEmpty() || !eligible(user) || !postNotice(context, key)) state
+            else state.copy(notified = (state.notified + fresh).toList().takeLast(1024).toSet())
+        }
+        if (!eligible(user)) cancelNotice(context, key)
+        return enabled
+    }
+
+    private fun stopReminders() {
+        session?.generation?.let {
+            work.cancelUniqueWork("reminders-$it")
+            cancelNotice(context, it)
         }
     }
 
@@ -192,6 +232,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
     }
 
     private fun expire() {
+        stopReminders()
         session = null
         current.value = null
         locked.value = false
@@ -203,6 +244,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
 
     fun logout() {
         val prior = session ?: return
+        stopReminders()
         session = null
         current.value = null
         opening.value = true
@@ -374,7 +416,15 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
         if (flush) for (change in dao.waiting(s.owner)) {
             if (session !== s) return@execute
             try {
-                client.send("transactions", change.body, change.target)
+                val result = client.send("transactions", change.body, change.target)
+                if (change.target != null && json(change.body).has("categoryId") && result.text("kind") == "EXPENSE") {
+                    result.text("description")?.let { name ->
+                        // Optional learning must never strand an accepted revision in the queue.
+                        try { inbox.update(user) { it.correct(name, result.text("categoryId")) } }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { /* Keystore unavailable. Keep manual edits working. */ }
+                    }
+                }
                 accepted.add(change)
             } catch (e: HttpException) {
                 if (e.code() !in listOf(400, 404, 409, 422)) throw e

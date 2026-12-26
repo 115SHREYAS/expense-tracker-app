@@ -51,9 +51,9 @@ class PlayPermissions(ManifestCase):
 class SmsPermissions(ManifestCase):
     variant = "smsRelease"
 
-    def test_no_history_sending_or_posting(self):
+    def test_no_history_sending_or_exact_alarm(self):
         root = self.manifest.getroot()
-        for name in ("READ_SMS", "SEND_SMS", "POST_NOTIFICATIONS"):
+        for name in ("READ_SMS", "SEND_SMS", "SCHEDULE_EXACT_ALARM"):
             with self.subTest(name=name):
                 element = ET.SubElement(root, "uses-permission", {manifests.ANDROID + "name": "android.permission." + name})
                 self.rejected()

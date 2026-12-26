@@ -260,6 +260,10 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
     }
     BackHandler(editor != null || tab != Tab.Overview, onBack = back)
     val add = { editor = if (online?.accounts?.isEmpty() == true) "account" else "new" }
+    LaunchedEffect(model.shortcut) {
+        if (model.shortcut == "plan" && editor == null) navigate(Tab.Plan)
+        model.shortcut = null
+    }
     val openInbox = { navigate(Tab.Activity, true) }
     val row: @Composable (Entry) -> Unit = { entry ->
         EntryRow(entry, online?.categories.orEmpty(), desk) { category ->

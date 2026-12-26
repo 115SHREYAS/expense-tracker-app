@@ -33,7 +33,7 @@ interface Store {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun writeInbox(record: InboxRecord)
 
-    @Query("SELECT * FROM Cache WHERE owner=:owner AND (key='home' OR key=:filter) ORDER BY page")
+    @Query("SELECT * FROM Cache WHERE owner=:owner AND (key='home' OR key='{}' OR key=:filter) ORDER BY page")
     fun observe(owner: String, filter: String): Flow<List<Cache>>
 
     @Query("SELECT * FROM Change WHERE owner=:owner ORDER BY rowid")
