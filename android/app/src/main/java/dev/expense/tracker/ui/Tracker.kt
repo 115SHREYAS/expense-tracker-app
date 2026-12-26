@@ -2,6 +2,7 @@ package dev.expense.tracker.ui
 
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -92,7 +93,7 @@ private fun Welcome(appearance: Appearance, choose: (Appearance) -> Unit, model:
         val mobile = model.mobile
         val local = BuildConfig.DEBUG
         val scope = rememberCoroutineScope()
-        val activity = LocalContext.current as? FragmentActivity
+        val activity = LocalActivity.current as? FragmentActivity
         val locked = mobile?.locked?.collectAsStateWithLifecycle()?.value == true
         var login by remember { mutableStateOf(!local) }
         var name by remember { mutableStateOf("") }
@@ -133,7 +134,7 @@ private fun Welcome(appearance: Appearance, choose: (Appearance) -> Unit, model:
 private fun Header(title: String, appearance: Appearance, choose: (Appearance) -> Unit, privacy: () -> Unit,
                    model: TrackerViewModel, user: Profile?, add: (() -> Unit)?) {
     var menu by remember { mutableStateOf(false) }
-    val activity = LocalContext.current as? FragmentActivity
+    val activity = LocalActivity.current as? FragmentActivity
     val mobile = model.mobile
     Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
