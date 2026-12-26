@@ -122,6 +122,17 @@ test("Android and web agree on shares, payoff, reversal, matching, verification 
   assert.equal((await get("ledger", web)).schedules[0].next, null);
   await edit(linked, { scheduleId: null });
   assert.equal((await get("ledger")).schedules[0].next.slice(0, 10), date);
+  const splitPath = "transactions/" + dinner.id + "/split";
+  const splits = [
+    { categoryId: "system-0", amount: "999.99" },
+    { categoryId: "system-1", amount: "0.01" },
+  ];
+  const divided = await post(splitPath, { revision: dinner.revision, splits }, 200);
+  assert.equal(divided.personalAmount, 1000);
+  assert.deepEqual(divided.claims, dinner.claims);
+  await post(splitPath, { revision: dinner.revision, splits }, 409);
+  await api.delete("/api/" + splitPath).set(phone).send({ revision: dinner.revision }).expect(409);
+  await api.delete("/api/" + splitPath).set(phone).send({ revision: divided.revision }).expect(200);
   const [year, month] = date.split("-");
   await post("budgets", { year, month, amount: 1100, categoryId: "system-1" });
   assert.equal((await get("budgets?year=" + year + "&month=" + month)).budgets[0].spent, 1000);
@@ -144,6 +155,14 @@ test("Android and web agree on shares, payoff, reversal, matching, verification 
   );
   await post(path, { date, token, balance: 4899.99 }, 409);
   assert.deepEqual(await get("ledger"), await get("ledger", web));
+  const fund = await post("goals/" + goal.id + "/contributions", { amount: "0.01", date });
+  assert.equal(fund.savedAmount, 100.02);
+  const other = { ...phone, "X-Test-User": "other" };
+  await api.put("/api/ledger/accounts/" + bank).set(other)
+    .send({ name: "Wrong", opening: "25", openedOn: date }).expect(400);
+  await api.delete("/api/goals/" + goal.id).set(other).expect(404);
+  await api.delete("/api/ledger/friends/" + (await get("ledger")).friends[0].id).set(phone).expect(204);
+  assert.equal((await get("ledger", web)).toCollect, 5000);
   await api
     .get("/api/transactions/export?basis=personal")
     .set(phone)

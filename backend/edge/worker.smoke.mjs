@@ -251,6 +251,33 @@ test("packaged Worker uses private password RPC, scoped email codes, isolated le
     assert.equal((await patch({ app: "PhonePe" })).status, 400);
     assert.equal((await patch({ revision: bill.revision, app: "PhonePe" })).status, 200);
     assert.equal((await patch({ revision: bill.revision, app: "Google Pay" })).status, 409);
+    const upload = { source: "HDFC", accountId: dinner.accountId, total: 1 };
+    assert.equal((await mobile("imports", token, upload, { origin })).status, 403);
+    assert.equal((await mobile("imports", token, upload, { cookie: returning.cookie })).status, 403);
+    assert.equal((await mobile("imports", token, upload, { "Sec-Fetch-Site": "same-origin" })).status, 403);
+    assert.equal((await mobile("transactions/export", null)).status, 401);
+    const { batch } = await (await mobile("imports", token, upload)).json();
+    const chunk = {
+      offset: 0,
+      rows: [
+        {
+          description: "Bank posting",
+          date: dinner.date,
+          amount: 600.01,
+          type: dinner.type,
+          reference: dinner.reference,
+        },
+      ],
+    };
+    assert.equal((await api("imports/" + batch + "/rows", chunk, second.cookie)).status, 404);
+    const preview = await (await mobile("imports/" + batch + "/rows", token, chunk)).json();
+    assert.equal(preview.duplicates, 1);
+    assert.equal((await mobile("imports/" + batch + "/commit", token, {})).status, 200);
+    const after = await (await api("ledger", null, returning.cookie)).json();
+    assert.equal(after.toCollect, ledger.toCollect);
+    assert.equal(after.accounts[0].balance, 400);
+    assert.match(await (await mobile("transactions/export", token)).text(), /00075918/);
+    assert.doesNotMatch(await (await api("transactions/export", null, second.cookie)).text(), /00075918/);
     const revoked = await signIn();
     assert.equal((await mobile("auth/mobile/logout", revoked, {})).status, 204);
     assert.equal((await mobile("ledger", revoked)).status, 401);
