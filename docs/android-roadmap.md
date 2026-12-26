@@ -2,7 +2,7 @@
 
 Build a new **Kotlin + Jetpack Compose** app for personal use first, then release it on Google Play. Start from an empty Android project. Share the hosted Cloudflare Worker, D1 ledger and web design language. Leave the earlier mobile projects retired.
 
-**Status — Planning.** The [existing test baseline](#existing-test-baseline) covers the web app and API. Apply the [performance targets](#performance-targets) to each journey as it becomes available.
+**Status — Phase 2 in local verification.** The [Android app](../android/README.md) includes a demo and a connected ledger. See [verification](../android/VERIFICATION.md) for tested journeys and outstanding device checks. The [existing test baseline](#existing-test-baseline) covers the web app and API. Apply the [performance targets](#performance-targets) to each journey as it becomes available.
 
 | Phase | Milestone | What you can try |
 | --- | --- | --- |

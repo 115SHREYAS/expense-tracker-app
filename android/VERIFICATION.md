@@ -1,4 +1,49 @@
-# Android prototype verification
+# Android verification
+
+## Phase 2 · 0.2.0 · 26 December 2026
+
+All checks used synthetic records. The Android journey ran against the Worker’s Express routes and a temporary Miniflare D1 instance. The separate Worker suite used a local bundle. No production deployment or live ledger access took place. See [the Android guide](README.md) for the local setup, build and test commands.
+
+The phone build is `ExpenseTracker-Phase2-PlayDebug.apk` (version code 2). Android's `apksigner` verified the v2 signature. The copy matched the build output byte for byte. Its SHA-256 digest is `18FCEEAA601DBB23C1477136CCE294942533464A42ADF885AC28BDA58677BB1A`. The original offline APK was left intact. Both playDebug versions use the same Android application ID, so installing the new build updates the existing demo.
+
+### Compact screens
+
+Compared 24 before and 24 after renders across 360 × 800 and 412 × 892 dp, light and dark. The set covers Overview, Activity, Add, 140% text, a long merchant, a ₹1,23,456.78 split and a 300 dp keyboard inset. Inspected the renders before replacing the four Overview baselines. The original Overview images are in commit `918ab4e6`.
+
+On the 360 dp sample at default text size, the spending total moved up about 100 dp. Three complete recent payments now fit above the tabs, up from one. Add stays in the header. Chart settings sit with the period, filters open from Activity, and references and payment apps sit under More details. At large sizes amounts stack below the merchant and the five tabs use icons with accessibility labels.
+
+| Overview | Light | Dark |
+| --- | --- | --- |
+| 360 × 800 dp | [Light](app/src/test/screenshots/overview-360-light.png) | [Dark](app/src/test/screenshots/overview-360-dark.png) |
+| 412 × 892 dp | [Light](app/src/test/screenshots/overview-412-light.png) | [Dark](app/src/test/screenshots/overview-412-dark.png) |
+
+Also inspected four screenshots on the API 35 emulator with the actual number keyboard and 140% text. The entered amount and description remained visible in both themes at both widths. Lower fields scroll. The script restored the emulator settings.
+
+### Shared dinner
+
+The [Android journey](../backend/edge/tests/android-journey.ts) created a ₹1,000.01 account and disconnected the local route. A ₹600.01 Samsung Wallet payment to Kaveri Restaurant appeared as waiting in Activity. The request ID survived a force-stop. D1 held zero transactions while offline and one after reconnecting. Its `manual:` identifier matched the saved request ID. The reference remained `00075918`.
+
+For the final run we launched the app again offline, pressed Home and waited longer than the HTTP timeout. We restored the local route and observed the WorkManager retry write one transaction to D1 while the launcher was still in front. Only then did we reopen the app. This checks recovery after losing access to the server. Airplane mode and device-specific battery restrictions remain untested.
+
+Android showed a bank change of −₹600.01. Android and the cookie-authenticated web API agreed on the ₹400 balance, ₹300.01 personal spending and ₹300 due from Asha. A queued Groceries edit could not overwrite a newer Transport edit from the web. Choosing **Keep web version** cleared the conflict. Expiring the session prompted sign-in. A second user saw no accounts or payments and signing out removed their server session.
+
+### Regression checks
+
+- All 16 Android host tests passed, including Room isolation after reopening, exact paise, Indian dates, paging, screenshot comparisons, accounting and duplicate handling.
+- On the disposable Android 15 x86_64 emulator, playDebug passed four shared UI tests without permission grants. PersonalDebug passed five with temporary access. A separate Samsung Pay notification, HDFC test SMS and HDFC replay produced one draft and no spending change. Temporary access was revoked.
+- All 61 backend and statement checks passed across the 8 statement tests, 6 Worker and migration tests, 28 D1 tests and 19 backend tests. Coverage includes mobile expiry, revocation, password reset, cookie and origin restrictions, duplicate creates and user isolation.
+- Built the five app variants, instrumentation APKs and benchmark runner. Checked merged manifests and packaged capture code. The permission checks rejected six forbidden additions. Phase 2 permits network access, WorkManager and biometric permissions. Only personalDebug includes the notification listener, notification permission and SMS receiver. Both releases exclude fixture replay. The connected Inbox has no test controls.
+- After correcting the Compose activity lookup and debug loopback configuration, rebuilt playDebug and its tests and reran the host suite and personalDebug lint. Lint reported zero errors and eight warnings about Gradle, Compose conventions, backup configuration, unused chart icons and preference helpers. The personalDebug emulator tests and the other variant builds preceded those two corrections.
+
+### Checks still needed
+
+Phone installation with Play Protect, biometric enrollment and unlock, TalkBack, a full touch-target audit and physical 60 Hz and 120 Hz measurements remain open. The benchmark uses the sample ledger. Measure startup, input, frame timing and sync on hardware before claiming the [performance targets](../docs/android-roadmap.md#performance-targets). The emulator results establish functionality only.
+
+---
+
+# Phase 1 archive
+
+The findings below describe the earlier offline-only 0.1.0 build. Its permission list and timing data apply to that version. The image links now open the current baselines.
 
 Tested locally on 26 December 2026 with app 0.1.0, JDK 17 and Gradle 9.4.1. The [build and test instructions](README.md) include the install paths, permission setup and benchmark commands. All ledger data came from fixtures. The date in the sample account is 30 November 2026.
 
