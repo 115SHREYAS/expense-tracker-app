@@ -17,11 +17,14 @@ data class RemoteRow(
     val personal: Long, val claims: List<Pair<String, Long>>, val editable: Boolean,
 )
 
+data class Receivable(val id: String, val person: String, val remaining: Long, val bill: String)
+
 data class ConnectedBook(
     val board: Dashboard, val accounts: List<Bank>, val categories: List<Option>,
     val people: Map<String, Long>, val friends: List<String>, val budgets: List<Budget>,
     val upcoming: List<Due>, val rows: List<Entry>, val total: Int, val next: Int?,
     val waiting: List<Change>, val filter: Filter,
+    val claims: List<Receivable> = emptyList(), val inbox: InboxState = InboxState(),
 )
 
 fun Period.range(now: LocalDate): Pair<LocalDate, LocalDate> = when (this) {
@@ -89,5 +92,7 @@ fun connectedBook(records: List<Cache>, changes: List<Change>, filter: Filter): 
     val total = pages.firstOrNull()?.get("total")?.asInt ?: 0
     return ConnectedBook(Dashboard(period, summary, emptyMap()), accounts, home.list("categories").map { it.choice() },
         people, ledger.list("friends").map { it.get("name").asString }, budgets, upcoming, rows, total,
-        (pages.size + 1).takeIf { pages.size < (pages.lastOrNull()?.get("totalPages")?.asInt ?: 0) }, changes, filter)
+        (pages.size + 1).takeIf { pages.size < (pages.lastOrNull()?.get("totalPages")?.asInt ?: 0) }, changes, filter,
+        ledger.list("claims").filter { it.text("id") != null && it.get("receivable").asBoolean && it.pa("remaining") > 0 }
+            .map { Receivable(it.get("id").asString, it.get("person").asString, it.pa("remaining"), it.text("description").orEmpty()) })
 }

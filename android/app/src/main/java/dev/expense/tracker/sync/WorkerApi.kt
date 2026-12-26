@@ -65,6 +65,7 @@ data class PaymentInput(
     val id: String, val name: String, val amount: Long, val date: LocalDate,
     val accountId: String, val categoryId: String?, val income: Boolean,
     val method: String, val app: String?, val reference: String?, val people: List<String>,
+    val captured: Boolean = false, val claimId: String? = null, val refundId: String? = null,
 ) {
     // The web assigns the first spare paise to the payer, then follows participant order.
     fun shares() = people.mapIndexed { index, person ->
@@ -84,7 +85,14 @@ data class PaymentInput(
             "description" to name, "type" to if (income) "CREDIT" else "DEBIT",
             "accountId" to accountId, "categoryId" to categoryId, "paymentMode" to method,
             "app" to app, "reference" to reference,
-            "action" to if (income) null else mapOf("kind" to "EXPENSE", "claims" to claims),
+            "captured" to true.takeIf { captured },
+            "action" to when {
+                claimId != null -> mapOf("kind" to "SETTLEMENT", "allocations" to listOf(
+                    mapOf("claimId" to claimId, "amount" to amount.rupees())))
+                refundId != null -> mapOf("kind" to "REFUND", "linkedId" to refundId)
+                income -> mapOf("kind" to "INCOME")
+                else -> mapOf("kind" to "EXPENSE", "claims" to claims)
+            },
         ))
     }
 }

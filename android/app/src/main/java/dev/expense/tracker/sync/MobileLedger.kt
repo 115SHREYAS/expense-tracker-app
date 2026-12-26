@@ -11,6 +11,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.expense.tracker.BuildConfig
 import dev.expense.tracker.TrackerApp
 import dev.expense.tracker.data.Period
+import dev.expense.tracker.capture.Draft
 import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
@@ -25,7 +26,8 @@ data class Profile(val id: String, val email: String, val biometric: Boolean, va
 
 @Singleton
 class MobileLedger @Inject constructor(@param:ApplicationContext private val context: Context) {
-    private val db by lazy { Room.databaseBuilder(context, LedgerDatabase::class.java, "ledger.db").build() }
+    private val db by lazy { Room.databaseBuilder(context, LedgerDatabase::class.java, "ledger.db").addMigrations(inboxMigration).build() }
+    private val inbox by lazy { PhoneInbox(db) }
     private val dao get() = db.store()
     private val vault by lazy { SessionVault(context) }
     private val work get() = WorkManager.getInstance(context)
@@ -54,10 +56,53 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun books(user: Profile): Flow<ConnectedBook?> = selection.flatMapLatest { filter ->
-        combine(dao.observe(user.id, filter.key), dao.queue(user.id)) { records, queue ->
+        val content = combine(dao.observe(user.id, filter.key), dao.queue(user.id)) { records, queue ->
             connectedBook(records, queue, filter)
         }
+        if (!personalCapture) content else content.combine(inbox.observe(user).catch {
+            message.value = "Couldn’t unlock Inbox. Manual entry is available."
+            emit(InboxState())
+        }) { book, state -> book?.copy(inbox = state) }
     }.flowOn(Dispatchers.IO)
+
+    val personalCapture = BuildConfig.DEBUG && BuildConfig.FLAVOR == "personal"
+
+    private fun eligible(user: Profile) = personalCapture && current.value == user &&
+        session?.let { it.generation == user.generation && it.expires > System.currentTimeMillis() } == true
+
+    // Wait for a cold-start session restoration, then bind this event to that session only.
+    suspend fun captureUser(): Profile? {
+        initialized.join()
+        return current.value?.takeIf(::eligible)
+    }
+
+    suspend fun capture(user: Profile, source: String, sms: Boolean, parse: () -> Draft?): Boolean =
+        withContext(Dispatchers.IO) {
+            if (!eligible(user)) return@withContext false
+            inbox.update(user) { state ->
+                if (!eligible(user) || !state.consent.accepts(user, source, sms)) return@update state
+                val draft = parse() ?: return@update state
+                if (eligible(user)) state.receive(draft) else state
+            }
+        }
+
+    fun configure(user: Profile, change: (Consent) -> Consent) = modify(user) {
+        it.copy(consent = change(it.consent))
+    }
+
+    fun clearDrafts(user: Profile) = modify(user) { it.copy(drafts = emptyList()) }
+
+    fun dismiss(user: Profile, id: String, match: String? = null) = modify(user) { state ->
+        val draft = state.drafts.find { it.id == id } ?: return@modify state
+        state.finish(draft, match ?: "ignored")
+    }
+
+    private fun modify(user: Profile, change: (InboxState) -> InboxState) {
+        scope.launch {
+            try { inbox.update(user) { if (eligible(user)) change(it) else it } }
+            catch (_: Exception) { message.value = "Couldn’t update Inbox. Check access and try again." }
+        }
+    }
 
     private fun activate(s: Session) {
         session = s
@@ -177,7 +222,10 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
     }
 
     suspend fun save(user: Profile, input: PaymentInput) = withContext(Dispatchers.IO) {
-        enqueue(user, Change(user.id, input.id, input.name, input.request()))
+        if (input.captured) {
+            check(eligible(user) && inbox.approve(user, input))
+            schedule(user.generation)
+        } else enqueue(user, Change(user.id, input.id, input.name, input.request()))
     }
 
     suspend fun categorize(user: Profile, id: String, revision: Int, merchant: String, category: Option) =
@@ -272,6 +320,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
     // Keep a create until the refreshed totals and first page commit together. A lost
     // response (including process death after POST) reuses the exact same request body.
     private suspend fun refresh(s: Session, flush: Boolean = false) = execute(s) { client ->
+        val user = current.value?.takeIf { it.generation == s.generation } ?: return@execute
         val accepted = mutableListOf<Change>()
         if (flush) for (change in dao.waiting(s.owner)) {
             if (session !== s) return@execute
@@ -279,7 +328,8 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
                 client.send("transactions", change.body, change.target)
                 accepted.add(change)
             } catch (e: HttpException) {
-                if (e.code() !in listOf(400, 404, 409)) throw e
+                if (e.code() !in listOf(400, 404, 409, 422)) throw e
+                if (personalCapture && e.code() != 409 && inbox.resolve(user, change, false)) continue
                 if (e.code() == 409 && change.target == null) throw e // Concurrent ledger write, safe to retry.
                 val problem = if (e.code() == 409) "Changed on the web. Keep the latest version or review the category."
                     else "Couldn’t save. Check the account and details."
@@ -304,7 +354,9 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
             dao.clear(s.owner)
             dao.cache(Cache(s.owner, "home", 0, home.toString()), page)
             if (selected != null) dao.cache(selected)
-            accepted.forEach { dao.remove(it) }
+            accepted.forEach {
+                if (!personalCapture || !inbox.resolve(user, it, true)) dao.remove(it)
+            }
         }
     }
 }

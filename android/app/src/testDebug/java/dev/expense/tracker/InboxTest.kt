@@ -1,0 +1,105 @@
+package dev.expense.tracker
+
+import android.app.Application
+import androidx.room.Room
+import dev.expense.tracker.capture.*
+import dev.expense.tracker.sync.*
+import java.util.UUID
+import javax.crypto.KeyGenerator
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+class CaptureTest {
+    private fun event(f: Fixture) = f.parse()!!.copy(id = UUID.randomUUID().toString(), receivedAt = 123)
+
+    @Test fun allOrdersHoldOneIdentityAndNeverMergeWeakPurchases() {
+        val alerts = listOf(Fixture.Dinner, Fixture.Bank, Fixture.Sms)
+        for (a in alerts) for (b in alerts - a) {
+            val first = event(a)
+            val state = InboxState().receive(first).receive(event(b)).receive(event((alerts - a - b).single())).receive(event(a))
+            val draft = state.drafts.single()
+            assertEquals(first.id, draft.id)
+            assertEquals(3, draft.sources.size)
+            assertEquals("Samsung Wallet", draft.app)
+            assertEquals(2, state.receive(first.copy(id = "2", reference = "00000023")).drafts.size)
+            assertTrue(state.receive(event(Fixture.Incomplete)).drafts.first().review)
+            assertTrue(state.finish(draft, "ignored").receive(first).drafts.isEmpty())
+        }
+    }
+
+    @Test fun consentIsPerSessionChannelAndSource() {
+        val u = Profile("u", "u@example.test", false, "a")
+        val c = Consent("a", setOf("Samsung Wallet"), setOf("HDFC"))
+        assertTrue(c.accepts(u,"Samsung Wallet",false))
+        assertTrue(c.accepts(u,"HDFC",true))
+        assertFalse(c.accepts(u,"HDFC",false))
+        assertFalse(c.copy(paused=true).accepts(u,"HDFC",true))
+        assertFalse(c.accepts(u.copy(generation="b"),"HDFC",true))
+    }
+
+    @Test fun bankAndCardHintsStayMaskedAndSpecialCasesRequireReview() {
+        for (bank in AlertParser.banks) for (sms in listOf(false, true)) {
+            val draft = AlertParser.parse("id", bank, "Card XX6754 debited INR 600 at City Books Ref 00075918", sms)!!
+            assertEquals("6754",draft.hint)
+            assertEquals("00075918",draft.reference)
+            assertNull(draft.account)
+        }
+        for (rail in listOf("IMPS","NEFT","RTGS","EMI","ATM","Card payment","Salary","Refund","Reversal")) {
+            val d = AlertParser.parse("id", "Axis", "$rail INR 50 credited from Shop A/c XX5544 Ref 000003")!!
+            assertNotNull(d.suggestion)
+            assertTrue(InboxState().receive(d).drafts.single().review)
+        }
+        for (prefix in listOf("One-time password", "OTP", "Do not share PIN", "will be", "declined", "Payment request"))
+            assertNull(AlertParser.parse("id","ICICI","$prefix " + Fixture.Bank.text))
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [34])
+class EncryptedInboxTest {
+    @Test fun encryptedBurstRestartAndAtomicApproval() = runBlocking {
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val u = Profile("one","a@example.test",false,"active")
+        val other = u.copy(id="two", generation="other")
+        fun open() = Room.databaseBuilder(RuntimeEnvironment.getApplication(), LedgerDatabase::class.java, "inbox.db").build()
+        val db = open()
+        val box = PhoneInbox(db) { key }
+        val original = Fixture.Dinner.parse()!!
+        coroutineScope {
+            repeat(50) { n -> launch(Dispatchers.IO) {
+                val d = original.copy(id=UUID.randomUUID().toString(), reference="DEMO-00" + n%25)
+                box.update(u) { it.receive(d) }
+            } }
+        }
+        val bytes = db.store().readInbox(u.id)!!.sealed
+        assertFalse(String(bytes).contains("Kaveri"))
+        assertTrue(box.observe(other).first().drafts.isEmpty())
+        db.store().writeInbox(InboxRecord(other.id,bytes))
+        assertTrue(runCatching { box.observe(other).first() }.isFailure)
+        assertTrue(db.store().waiting(u.id).isEmpty())
+        db.close()
+        val reopened = open()
+        try {
+            val inbox = PhoneInbox(reopened) { key }
+            val drafts = inbox.observe(u).first().drafts
+            assertEquals(25,drafts.size)
+            val d = drafts.first()
+            val payment = PaymentInput(d.id,d.merchant,d.amount,d.date,"bank",null,false,"UPI",d.app,d.reference,listOf("Asha"),true)
+            val results = List(4) { async { runCatching { inbox.approve(u,payment) }.isSuccess } }.awaitAll()
+            assertEquals(1,results.count { it })
+            val change = reopened.store().waiting(u.id).single()
+            assertEquals(d.id,json(change.body).text("requestId"))
+            assertFalse(change.body.contains("sources"))
+            assertEquals(24,inbox.observe(u).first().drafts.size)
+            assertTrue(inbox.resolve(u,change,false))
+            assertTrue(inbox.observe(u).first().drafts.first().review)
+            assertTrue(reopened.store().waiting(u.id).isEmpty())
+        } finally { reopened.close() }
+    }
+}

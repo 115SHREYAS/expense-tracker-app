@@ -19,8 +19,11 @@ data class Draft(
     val sources: Set<String>,
     val review: Boolean = false,
     val date: LocalDate = today,
+    val hint: String? = account?.digits,
+    val receivedAt: Long = 0,
+    val suggestion: String? = null,
 ) {
-    val key = if (account != null && reference != null) PaymentKey(account, credit, amount, reference) else null
+    val key get() = if (account != null && reference != null) PaymentKey(account, credit, amount, reference) else null
     fun mayOverlap(other: Draft) = amount == other.amount && credit == other.credit &&
         (account == null || other.account == null || account == other.account) &&
         (reference == null || other.reference == null || reference == other.reference)

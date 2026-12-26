@@ -1,0 +1,119 @@
+package dev.expense.tracker.sync
+
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties.*
+import androidx.room.withTransaction
+import com.google.gson.*
+import dev.expense.tracker.capture.Draft
+import java.security.KeyStore
+import java.time.LocalDate
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.flow.map
+
+data class Consent(
+    val generation: String = "",
+    val notifications: Set<String> = emptySet(),
+    val sms: Set<String> = emptySet(),
+    val paused: Boolean = false,
+) {
+    fun accepts(user: Profile, source: String, incomingSms: Boolean) =
+        generation == user.generation && !paused && source in (if (incomingSms) sms else notifications)
+}
+
+private fun Draft.identity(): String? {
+    if (hint == null || reference == null) return null
+    return "$hint/$credit/$amount/$reference"
+}
+
+data class InboxState(
+    val consent: Consent = Consent(),
+    val last: Long? = null,
+    val drafts: List<Draft> = emptyList(),
+    // Retain only identities after a decision. Approved drafts stay encrypted until sync succeeds.
+    val handled: Map<String, String> = emptyMap(),
+    val sending: List<Draft> = emptyList(),
+) {
+    fun forUser(user: Profile) = if (consent.generation == user.generation) this
+        else copy(consent = Consent(user.generation))
+
+    fun receive(d: Draft): InboxState {
+        val key = d.identity()
+        if (key != null && key in handled || sending.any { key != null && it.identity() == key }) return this
+        val old = drafts.firstOrNull { key != null && it.identity() == key }
+        val rows = if (old == null) {
+            val uncertain = key == null || d.method == null || d.suggestion != null ||
+                drafts.any { it.mayOverlap(d) || d.reference != null && it.reference == d.reference }
+            listOf(d.copy(review = uncertain)) + drafts
+        } else {
+            val merged = old.copy(sources = old.sources + d.sources, app = old.app ?: d.app,
+                method = old.method ?: d.method, suggestion = old.suggestion ?: d.suggestion,
+                review = old.review || (old.method != null && d.method != null && old.method != d.method) ||
+                    (old.app != null && d.app != null && old.app != d.app))
+            drafts.map { if (it.id == old.id) merged else it }
+        }
+        return copy(last = d.receivedAt, drafts = rows)
+    }
+
+    fun finish(d: Draft, decision: String): InboxState {
+        val key = d.identity()
+        val history = if (key == null) handled else (handled + (key to decision)).toList().takeLast(512).toMap()
+        return copy(drafts = drafts - d, sending = sending - d, handled = history)
+    }
+}
+
+private fun inboxKey(): SecretKey {
+    val alias = "expense-phone-inbox"
+    val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    return store.getKey(alias, null) as? SecretKey ?: KeyGenerator.getInstance(KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+        init(KeyGenParameterSpec.Builder(alias, PURPOSE_ENCRYPT or PURPOSE_DECRYPT)
+            .setBlockModes(BLOCK_MODE_GCM).setEncryptionPaddings(ENCRYPTION_PADDING_NONE).build())
+        generateKey()
+    }
+}
+
+internal class PhoneInbox(private val db: LedgerDatabase, keyProvider: () -> SecretKey = ::inboxKey) {
+    private val key by lazy(keyProvider)
+    private val codec = GsonBuilder()
+        .registerTypeAdapter(LocalDate::class.java, JsonSerializer<LocalDate> { date, _, _ -> JsonPrimitive(date.toString()) })
+        .registerTypeAdapter(LocalDate::class.java, JsonDeserializer<LocalDate> { value, _, _ -> LocalDate.parse(value.asString) })
+        .create()
+    private val dao get() = db.store()
+    private fun open(record: InboxRecord?): InboxState {
+        if (record == null) return InboxState()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, record.sealed, 0, 12))
+        cipher.updateAAD(record.owner.toByteArray())
+        return codec.fromJson(String(cipher.doFinal(record.sealed, 12, record.sealed.size - 12)), InboxState::class.java)
+    }
+
+    fun observe(user: Profile) = dao.inbox(user.id).map { open(it).forUser(user) }
+
+    // Room serializes ingestion, consent changes and the handoff to the existing outbox.
+    suspend fun update(user: Profile, transform: suspend (InboxState) -> InboxState) = db.withTransaction {
+        val old = open(dao.readInbox(user.id)).forUser(user)
+        val next = transform(old)
+        if (old == next) return@withTransaction false
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        cipher.updateAAD(user.id.toByteArray())
+        dao.writeInbox(InboxRecord(user.id, cipher.iv + cipher.doFinal(codec.toJson(next).toByteArray())))
+        true
+    }
+
+    suspend fun approve(user: Profile, input: PaymentInput) = update(user) { state ->
+        val d = state.drafts.single { it.id == input.id }
+        require(input.captured && d.credit == input.income)
+        dao.enqueue(Change(user.id, d.id, input.name, input.request()))
+        state.copy(drafts = state.drafts - d, sending = state.sending + d)
+    }
+
+    suspend fun resolve(user: Profile, change: Change, accepted: Boolean) = update(user) { state ->
+        val d = state.sending.find { it.id == change.id } ?: return@update state
+        dao.remove(change)
+        if (accepted) state.finish(d, "confirmed")
+        else state.copy(sending = state.sending - d, drafts = listOf(d.copy(review = true)) + state.drafts)
+    }
+}

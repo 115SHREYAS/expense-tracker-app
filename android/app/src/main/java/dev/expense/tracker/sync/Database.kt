@@ -13,8 +13,26 @@ data class Change(
     val target: String? = null, val problem: String? = null,
 )
 
+@Entity
+class InboxRecord(@PrimaryKey val owner: String, val sealed: ByteArray)
+
+val inboxMigration = object : androidx.room.migration.Migration(1, 2) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE InboxRecord (owner TEXT NOT NULL PRIMARY KEY, sealed BLOB NOT NULL)")
+    }
+}
+
 @Dao
 interface Store {
+    @Query("SELECT * FROM InboxRecord WHERE owner=:owner")
+    fun inbox(owner: String): Flow<InboxRecord?>
+
+    @Query("SELECT * FROM InboxRecord WHERE owner=:owner")
+    suspend fun readInbox(owner: String): InboxRecord?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun writeInbox(record: InboxRecord)
+
     @Query("SELECT * FROM Cache WHERE owner=:owner AND (key='home' OR key=:filter) ORDER BY page")
     fun observe(owner: String, filter: String): Flow<List<Cache>>
 
@@ -40,7 +58,7 @@ interface Store {
     suspend fun clear(owner: String)
 }
 
-@Database(entities = [Cache::class, Change::class], version = 1, exportSchema = false)
+@Database(entities = [Cache::class, Change::class, InboxRecord::class], version = 2, exportSchema = false)
 abstract class LedgerDatabase : RoomDatabase() {
     abstract fun store(): Store
 }
