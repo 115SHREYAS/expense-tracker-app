@@ -1,6 +1,28 @@
 # Android verification
 
-## 0.6.0 checkpoint · 27 December 2026
+## 0.6.0 · Linux follow-up to `d0269f51`
+
+**Device verification remains open.** The signed Windows installer below predates the backup and export edits. Build a fresh SMS release on Windows with the intended HTTPS origin and the existing dedicated personal key. Verify its certificate against 0.5.3, repeat the packaging checks and record a new hash. Keep the existing installers. Linux release builds use the CI placeholder `https://ledger.example.test/` and are unsigned.
+
+### Local checks
+
+- Fast-forwarded `release/android-0.4.2` from `28e3d91a` to `d0269f51669ccc4b1bf61e16ccc3f76555fc7940`. Debian 13 x86_64, four virtual CPUs, 7.8 GiB RAM. Used Temurin 17, Node 24, locked npm dependencies, the Gradle 9.4.1 wrapper, SDK Platform 37.0 and Build Tools 36.0.0.
+- The original personalDebug host suite passed 41/42, including all three Room tests and dock animation. The Overview comparison failed on all four images. Reviewed all 52 renders covering both widths and themes, the system-bar layout, enlarged text, long merchant and split, Inbox, review, Add and simulated keyboard space. The four reference images are unchanged. Linux differed on 285–332 pixels per Overview, at most four RGB levels per channel. The comparison now bounds edge rounding and tests rejection of changed flat fills, opacity, larger differences and excessive drift.
+- Both updated debug host suites passed 51/51 each, with byte-identical sets of 52 renders. Personal debug lint reported zero errors and ten warnings after the scoped tile exception and backup rules. Both debug apps and instrumentation APKs assembled. Confirmed both test APKs contain `UpgradeStorageTest` and only personalDebug includes `NotificationTest`.
+- Built all six app variants, the benchmark runner and the unsigned SMS bundle. Release vital lint, all six merged manifests, packaged code and 13 negative manifest tests passed. Checked 16 KB alignment and all six required ART profile methods in each release and the benchmark app. Inspected packaged cloud backup and device transfer exclusions. The local unsigned SMS APK from `593c07d` is 53,126,791 bytes, SHA-256 `ae49b0931c64cb5ba70f083b6ea88077eb5ddcad01f0b7f710fbe05eeed254bb`. It is only for build verification.
+- The host CSV tests used synthetic response pages and real temporary files. They covered two pages with matching filters, paise and leading zeros, a stale or missing final version, a repeated offset, cancellation, session loss before opening the destination and stopping mid-copy. The destination can still contain a partial file if interrupted during copying. Real DocumentsUI and provider grants remain untested here.
+- Robolectric exercised the actual tile click with a simulated SystemUI unlock callback on API 33 and 34. Only an explicit Add intent was issued after unlock, with an immutable activity PendingIntent on 34. The 360 dp host check at 140% text verified accessible names and 48 dp targets for all five tabs, hidden amounts, Next from Amount to Description and preserving both fields on repeated quick entry. In the 10,000-entry fixture, a visible draft stayed at the same vertical coordinate through 25 pairs of alerts. The count rose from 250 to 275 with no ledger writes. This checks a stationary, scrolled list.
+- In an isolated checkout of the tracked web and backend files, Prisma generation, the frontend build, Worker type check and dry-run bundle passed. All 73 synthetic checks passed across statements and sharing (9), migrations (5), packaged Worker (1), D1 (39) and PGlite (19). No hosted migration or deployment.
+
+### Resume here
+
+The VM has no `/dev/kvm` or VMX/SVM flags. The installed emulator returned code 3 from `-accel-check` and requires hardware acceleration. No AVD was started, no permissions granted and no ports mapped.
+
+1. On a host with acceleration, build both debug pairs and the benchmark pair before boot. Stop Gradle. Use only a disposable `Expense_API_35` with host graphics, no snapshots and no window. Run [both debug instrumentation suites](README.md#verification), including `UpgradeStorageTest`. Restrict synthetic grants and injection to personalDebug.
+2. Use isolated Miniflare/D1 for the [ledger and documents journeys](README.md#cross-client-acceptance-test). Exercise the system tile and run `python3 -B tools/emulator_keyboard.py emulator-5554 --sections` with Play debug signed out. Inspect 360 and 412 dp, both themes, 140% text, keyboard, focus and accessibility.
+3. Run the [Macrobenchmark dry run](README.md#benchmarks) and inspect Perfetto traces, including scroll anchoring during the burst. Revoke temporary grants, remove mappings and shut down the AVD. No physical performance targets are signed off. Hosted rollout through migration 0009 and phone tests including 60/120 Hz, TalkBack, biometrics and provider delivery remain deferred to 0.9.0. Automatic posting stays disabled.
+
+## 0.6.0 Windows checkpoint · 27 December 2026
 
 **Verification is incomplete.** This is a local handoff after six implementation commits from `8216b9a0` through `69ff2082`, based on `28e3d91a`. No push, publication, live writes or physical device. Keep automatic posting disabled. Hosted deployment including D1 migration 0009 and physical tests remain separate work for 0.9.0.
 
@@ -11,11 +33,7 @@
 - Both [in-place debug upgrade journeys](README.md#local-upgrade-test) passed with synthetic users and temporary Miniflare D1. Personal debug grouped three sources, upgraded an offline approval, retained hidden amounts through process death and recovered the queue after reboot. WorkManager posted one transaction in the background. The first run timed out waiting for repayment after the harness force-stop. The rerun allowed local commit time and passed repayment, statement replay, review, trial and undo, revocation, expiry, account switch and logout. Web totals were ₹300 spending, −₹500 bank movement, ₹200 owed and zero income.
 - Play debug synced the dinner once and updated with a queued category edit. The web client confirmed ₹300.01 spending, ₹400 balance and ₹300 owed. The stale edit could not overwrite a web change. No reverse mapping or listener remained, SMS and notification grants were false, and the emulator was shut down.
 
-### Resume here
-
-1. Two personalDebug host runs reported 37 of 42 passing, including the 10,000-entry and 250-draft burst test. Windows Application Control blocked Robolectric's native DLL. Rerun the three Room tests and two screenshot tests on a supported host. Keep security controls enabled. No screenshot baseline changed. Run personalDebug lint again after the scoped API 26–33 tile exception in `app/lint.xml`. The first pass had one error and 11 warnings.
-2. Use only a disposable Expense_API_35 AVD and isolated synthetic ledgers. Stop Gradle before starting it with host graphics, no snapshots and no window. Run both debug instrumentation suites including UpgradeStorageTest, the connected ledger journey (interrupted after setup), and the documents journey (not started). Verify the Quick Settings tile. Run `python -B tools/emulator_keyboard.py emulator-5554 --sections` with Play debug signed out and inspect both widths, themes and 140% text. Review the new host renders before deciding on any baseline changes.
-3. Run the [Macrobenchmark dry run](README.md#benchmarks), inspect traces and the new scroll anchor assertion. No timing or scroll stability sign-off yet. Rerun the local Worker, migration, D1, web statement and PGlite regressions from the previous record. Remove grants and mappings and stop the AVD when done. Physical 60/120 Hz timing, TalkBack, biometrics and actual provider delivery remain open.
+Two Windows personalDebug host runs passed 37/42. Windows Application Control blocked Robolectric's native DLL. Initial lint reported one error and 11 warnings before the scoped tile exception. The Linux follow-up above covers those checks with security protections enabled.
 
 The original Windows machine has the build environment script under `E:\expense-android-tools` and the previous debug APK pairs and logs in its `temp\phase6` folder. On another machine the matching code 12 debug pair can be rebuilt from `28e3d91a` with the same local debug signing identity used for code 13. The signed personal release uses a separate dedicated identity. Never use a Play upload key for it.
 

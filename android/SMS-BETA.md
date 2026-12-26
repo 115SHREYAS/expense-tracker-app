@@ -6,7 +6,7 @@ The personal APK keeps the 0.5.3 package `dev.expense.tracker.sms` and signing i
 
 ## Upgrading from 0.5.3
 
-Use the signed personal APK from [verification](VERIFICATION.md). Install over the existing app. Keep the earlier installer and signing identity. This version retains Room schema 2, existing queue IDs and the encrypted Inbox. A session change still requires fresh consent. After an upgrade, check any waiting changes and confirm the account and capture settings before approving more payments. A blocked grant leaves manual entry available.
+The signed Windows APK in [verification](VERIFICATION.md) predates the Linux backup and CSV changes. A new build signed with the same dedicated personal key is required to include them. Keep the earlier installer and signing identity. Install the verified update over the existing app. This version retains Room schema 2, existing queue IDs and the encrypted Inbox. A session change still requires fresh consent. After an upgrade, check any waiting changes and confirm the account and capture settings before approving more payments. A blocked grant leaves manual entry available.
 
 ## Choose sources
 
@@ -38,7 +38,7 @@ Capture stops when the session expires locally, you sign out or biometric lock e
 Load the [Android prerequisites](README.md) and supply a verified HTTPS origin with a trailing slash. The following command uses a placeholder.
 
 ```powershell
-gradle -PincludeSmsBeta=true "-PexpenseServer=https://ledger.example.test/" :app:assembleSmsRelease
+.\gradlew.bat -PincludeSmsBeta=true "-PexpenseServer=https://ledger.example.test/" :app:assembleSmsRelease
 ```
 
 Sign the unsigned APK with the existing dedicated personal key outside the repository. Keep its password protected. Verify both APKs with `apksigner verify --verbose --print-certs` and compare the signer SHA-256 digests before an upgrade. The Play upload key is separate. Neither standard Play variant has incoming SMS, notification permission or listener access. The synthetic sender and emulator receiver exist only in personalDebug.
