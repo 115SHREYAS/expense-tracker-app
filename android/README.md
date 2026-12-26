@@ -4,11 +4,12 @@ The native app has two separate paths. **Open demo** works without a server in d
 
 ## Try the compact layout
 
-- Tap **+** just above the bottom tabs. Enter the amount and description, check the account and method, then save. Expand **More details** for the app and reference. Connected accounts can change the date here.
+- Tap **+ Add transaction** above the bottom tabs. The list scrolls behind the button. Scroll to the end to bring the last row fully into view. If you have no accounts, the button says **+ New account** instead.
+- Enter the amount and description, check the account and method, then save. Expand **More details** for the app and reference. Connected accounts can change the date here.
 - Tap the period beside **My spending** to change the range or switch between a line and bars. The figure above the chart is your own spending. Expand a row to see the payment details. A shared payment shows your part above the full amount paid.
 - Search in Activity. A connected ledger also has a **Filters** sheet for account, category and type. Tap **Load more** for the next 50 entries.
 - The eye hides amounts. The profile menu has theme settings and sign-out. Compatible devices can enable biometric unlock for a connected session.
-- The selected tab lifts slightly as the highlight slides into place. Tap Activity again from Inbox to return to the list. The plus button stays out of the way in Inbox and while the keyboard is open. Both floating controls disappear in editors.
+- The selected tab lifts slightly as the highlight slides into place. Tap Activity again from Inbox to return to the list. The Add button hides in Inbox and while the keyboard is open. Both floating controls disappear in editors.
 - Buttons and links compress on press. The phone gives a light tap on tab and picker changes and a confirmation after a successful save, subject to Android's haptic settings. A local save can still be waiting to sync.
 
 ## Run the shared ledger locally

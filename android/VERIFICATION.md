@@ -1,5 +1,19 @@
 # Android verification
 
+## Add transaction overlay · 0.2.2 · 26 December 2026
+
+The phone build is `ExpenseTracker-0.2.2-PlayDebug.apk` (version code 4). Android's `apksigner` verified its v2 signature. The copy matches the build output with SHA-256 `BF7BBC70B5FABE098DA2E52AB1400152B117B9F134E49BE900DB0530D1B55AFC`. The previous installers remain unchanged.
+
+The **+ Add transaction** button floats over Overview, Activity, Accounts, People and Plan. The edges are translucent and the list fades underneath it. The label changes to **+ New account** when initial setup is needed. The button keeps a 48 dp minimum tap target. Each scrollable adds space at the end based on the measured button height, including at larger text sizes.
+
+Reviewed Overview in light and dark at 360 and 412 dp before replacing the four screenshot baselines. Also checked the layout with system bars, Activity and 140% text. All 17 host tests passed, including the tab motion and updated Overview comparisons. PersonalDebug lint reported zero errors and eight warnings. The permission checks, negative cases and packaged capture checks passed. Only playDebug and its test APK were rebuilt for this revision.
+
+The Windows emulator process exited twice with SwiftShader. Running the same API 35 AVD with host graphics and the same APK completed all five UI tests. The Activity test checked that the list extends behind the button, the button stays fixed during a scroll and the last payment clears it. Reviewed the emulator's Overview and Activity at 360 dp. Search hid Add while the keyboard was visible and restored it on dismissal. Tab selection and Add remained usable with animations off. Physical haptics and frame timings remain unverified.
+
+All eight stages of the isolated D1 journey passed. The new button opened account setup on an empty ledger and then opened transaction entry offline. The dinner synced once in the background after restart. Web totals, conflict handling, expiry, account switching and logout passed.
+
+The results below describe earlier builds. The previous square button screenshots are in commit `d7a67458`. Links to the Overview baselines show the current version.
+
 ## Floating controls · 0.2.1 · 26 December 2026
 
 The phone build is `ExpenseTracker-0.2.1-PlayDebug.apk` (version code 3). It updates the same playDebug app. Both previous installers remain unchanged. Android's `apksigner` verified its v2 signature and the copy matched the build output. SHA-256 is `0502C9F7BFE8B894A7D24953EF140002F96FFF5BDD2C45050FA847A4B52BD2FC`.
