@@ -1,0 +1,100 @@
+package dev.expense.tracker
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.view.View
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import dev.expense.tracker.data.*
+import dev.expense.tracker.ui.*
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [34], qualifiers = "w440dp-h960dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class ScreenshotTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun overview() {
+        val model = TrackerViewModel(SampleLedger().apply { open() })
+        var ime by mutableStateOf(false)
+        var width by mutableIntStateOf(360)
+        var scale by mutableFloatStateOf(1f)
+        var dark by mutableStateOf(false)
+        lateinit var root: View
+        compose.setContent {
+            root = LocalView.current
+            CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
+                TrackerTheme(dark) {
+                    Tracker(model, if (dark) Appearance.Dark else Appearance.Light, {}, {},
+                    Modifier.requiredSize(width.dp, ((if (width == 360) 800 else 892) - if (ime) 300 else 0).dp).testTag("fixture"))
+                }
+            }
+        }
+        compose.waitUntil(15000) { model.dashboard.value != null }
+        val mismatches = mutableListOf<String>()
+        fun render(page: String, font: Float, keyboard: Boolean = false) {
+            for (w in listOf(360, 412)) for (night in listOf(false, true)) {
+                compose.runOnIdle { width = w; dark = night; scale = font; ime = keyboard }
+                compose.waitForIdle()
+                val bounds = compose.onNodeWithTag("fixture").fetchSemanticsNode().boundsInRoot
+                // PixelCopy depends on a hardware window. Render the Compose view directly on the host.
+                val bitmap = compose.runOnIdle {
+                    Bitmap.createBitmap(bounds.width.toInt(), bounds.height.toInt(), Bitmap.Config.ARGB_8888).also {
+                        val canvas = Canvas(it)
+                        canvas.translate(-bounds.left, -bounds.top)
+                        root.draw(canvas)
+                    }
+                }
+                assertEquals(w, bitmap.width)
+                assertEquals((if (w == 360) 800 else 892) - if (ime) 300 else 0, bitmap.height)
+                assertEquals(if (night) 0xff131417.toInt() else 0xfffafafa.toInt(), bitmap.getPixel(2, 2))
+                val name = "$page-$w-" + if (night) "dark" else "light"
+                val expected = File("src/test/screenshots/$name.png")
+                val actual = File("build/screenshots/$name.png")
+                actual.parentFile?.mkdirs()
+                actual.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                if (page != "overview") continue
+                if (java.lang.Boolean.getBoolean("recordScreenshots")) {
+                    expected.parentFile?.mkdirs()
+                    actual.copyTo(expected, overwrite = true)
+                } else {
+                    assertTrue("Missing baseline $name", expected.exists())
+                    val golden = BitmapFactory.decodeFile(expected.absolutePath)
+                    if (!golden.sameAs(bitmap)) mismatches.add(name)
+                }
+            }
+        }
+        compose.onNodeWithText("My spending").assertIsDisplayed()
+        render("overview", 1f)
+        model.ledger.post(Entry("long", "The Garden Restaurant and Bakery at Richmond Town", 12345678, categories.first(), split = true))
+        compose.waitUntil(5000) { model.dashboard.value!!.summary.recent.first().id == "long" }
+        render("large", 1.4f)
+        compose.onNodeWithTag("tab-Activity").performClick()
+        render("activity", 1f)
+        render("activity-large", 1.4f)
+        compose.runOnIdle { scale = 1f }
+        compose.onNodeWithTag("add").performClick()
+        render("add", 1f)
+        compose.onNodeWithTag("amount").performTextInput("123456.78")
+        render("ime", 1.4f, true)
+        assertTrue("Inspect changed screenshots $mismatches", mismatches.isEmpty())
+    }
+}

@@ -1,0 +1,309 @@
+package dev.expense.tracker.ui
+
+import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.expense.tracker.R
+import dev.expense.tracker.BuildConfig
+import dev.expense.tracker.sync.*
+import dev.expense.tracker.data.Entry
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.launch
+import dev.expense.tracker.TrackerViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+enum class Tab(val icon: Int) {
+    Overview(R.drawable.ic_layout_dashboard), Activity(R.drawable.ic_arrow_left_right),
+    Accounts(R.drawable.ic_wallet), People(R.drawable.ic_users), Plan(R.drawable.ic_chart_pie)
+}
+
+@Composable
+private fun Brand() {
+    Row(Modifier.heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Image(painterResource(R.drawable.mark), null, Modifier.size(27.dp))
+        Text("Expense Tracker", fontSize = 18.sp, lineHeight = 22.sp, letterSpacing = (-0.9).sp,
+            fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun Themes(value: Appearance, choose: (Appearance) -> Unit) {
+    Row(Modifier.background(colors.surface, corner).border(1.dp, colors.outlineVariant, corner)) {
+        Appearance.entries.forEachIndexed { i, option ->
+            val selected = option == value
+            IconButton({ choose(option) }, Modifier.semantics { this.selected = selected }) {
+                val icon = listOf(R.drawable.ic_monitor, R.drawable.ic_sun, R.drawable.ic_moon)[i]
+                Icon(painterResource(icon), option.name + " theme",
+                    Modifier.size(34.dp).background(if (selected) colors.primaryContainer else colors.surface, corner)
+                        .padding(8.dp), if (selected) colors.primary else colors.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Welcome(appearance: Appearance, choose: (Appearance) -> Unit, model: TrackerViewModel) {
+    val resources = LocalContext.current.resources
+    val sunset by produceState<ImageBitmap?>(null) {
+        value = withContext(Dispatchers.IO) {
+            BitmapFactory.decodeResource(resources, R.drawable.sunset_wide)?.asImageBitmap()
+        }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        if (largeText) {
+            Brand()
+            Themes(appearance, choose)
+        } else Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Brand() }
+            Themes(appearance, choose)
+        }
+        Spacer(Modifier.height(18.dp))
+        Box(Modifier.fillMaxWidth().aspectRatio(2.05f).clip(panel).background(colors.surfaceVariant)) {
+            sunset?.let {
+                Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.32f))
+            }
+        }
+        val mobile = model.mobile
+        val local = BuildConfig.DEBUG
+        val scope = rememberCoroutineScope()
+        val activity = LocalContext.current as? FragmentActivity
+        val locked = mobile?.locked?.collectAsStateWithLifecycle()?.value == true
+        var login by remember { mutableStateOf(!local) }
+        var name by remember { mutableStateOf("") }
+        var password by remember { mutableStateOf("") }
+        var busy by remember { mutableStateOf(false) }
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 26.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Welcome back", style = MaterialTheme.typography.titleLarge)
+            if (locked && activity != null) {
+                Action("Unlock", Modifier.fillMaxWidth()) { mobile.biometric(activity) }
+                Link("Use password") { mobile.locked.value = false; login = true }
+            } else if (login && mobile != null && BuildConfig.SERVER.isNotEmpty()) {
+                if (local) Note("Local test server only. Use sample credentials.")
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth().testTag("identifier"),
+                    label = { Text("Email or username") }, singleLine = true, shape = corner)
+                OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth().testTag("password"),
+                    visualTransformation = PasswordVisualTransformation(), label = { Text("Password") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+                    singleLine = true, shape = corner)
+                Action(if (busy) "Signing in…" else "Sign in", Modifier.fillMaxWidth(),
+                    enabled = name.isNotBlank() && password.isNotEmpty() && !busy) {
+                    busy = true
+                    scope.launch { mobile.login(name, password); password = ""; busy = false }
+                }
+                if (local && !busy) Link("Back to demo") { login = false; password = "" }
+            } else if (local) {
+                Text("Explore November’s sample ledger offline. Changes reset when you sign out or the app closes.",
+                    color = colors.onSurfaceVariant)
+                Action("Open demo", Modifier.fillMaxWidth(), click = model::signIn)
+                Link("Sign in to local server", Modifier.fillMaxWidth()) { login = true }
+            } else Text("No ledger server configured.")
+            mobile?.message?.collectAsStateWithLifecycle()?.value?.takeIf { it.isNotBlank() }?.let { Note(it) }
+        }
+    }
+}
+
+@Composable
+private fun Header(title: String, appearance: Appearance, choose: (Appearance) -> Unit, privacy: () -> Unit,
+                   model: TrackerViewModel, user: Profile?, add: (() -> Unit)?) {
+    var menu by remember { mutableStateOf(false) }
+    val activity = LocalContext.current as? FragmentActivity
+    val mobile = model.mobile
+    Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Image(painterResource(R.drawable.mark), null, Modifier.size(26.dp))
+        Spacer(Modifier.width(9.dp))
+        if (!largeText || add == null) Text(title, Modifier.weight(1f).semantics { heading() },
+            style = MaterialTheme.typography.titleMedium)
+        else Spacer(Modifier.weight(1f))
+        if (add != null) Action("Add", Modifier.testTag("add").semantics { contentDescription = "Add transaction" },
+            R.drawable.ic_plus, click = add)
+        val hidden = privateAmounts.current
+        IconButton(privacy) {
+            if (hidden) Glyph(R.drawable.ic_eye_off, "Show amounts") else Glyph(R.drawable.ic_eye, "Hide amounts")
+        }
+        Box {
+            IconButton({ menu = true }, Modifier.semantics { contentDescription = "Account" }) {
+                Box(Modifier.size(32.dp).background(colors.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+                    Text(user?.email?.take(1)?.uppercase() ?: "D", color = colors.primary, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            DropdownMenu(menu, { menu = false }, containerColor = colors.surface) {
+                Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(user?.email ?: "Offline demo")
+                    DividerLine()
+                    Text("Theme", fontWeight = FontWeight.Medium)
+                    Themes(appearance, choose)
+                    if (user != null && mobile != null) {
+                        Link("Refresh") { menu = false; mobile.resume() }
+                        if (!user.biometric && activity != null && supportsUnlock(activity)) {
+                            Link("Enable biometric unlock") { menu = false; mobile.biometric(activity) }
+                        }
+                    }
+                    Link("Sign out") {
+                        menu = false
+                        if (user == null) model.signOut() else mobile?.logout()
+                    }
+                }
+            }
+        }
+    }
+    DividerLine()
+}
+
+@Composable
+private fun Navigation(active: Tab, select: (Tab) -> Unit) {
+    DividerLine()
+    Row(Modifier.fillMaxWidth().background(colors.surface)) {
+        Tab.entries.forEach { tab ->
+            val selected = active == tab
+            val color = if (selected) colors.primary else colors.onSurfaceVariant
+            Column(Modifier.weight(1f).testTag("tab-${tab.name}").selectable(selected, role = Role.Tab) { select(tab) }
+                .heightIn(min = 64.dp).padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+                Icon(painterResource(tab.icon), if (largeText) tab.name else null, Modifier.size(20.dp), color)
+                if (!largeText) Text(tab.name, color = color, fontSize = 12.sp, lineHeight = 16.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class)
+@Composable
+fun Tracker(model: TrackerViewModel, appearance: Appearance, choose: (Appearance) -> Unit, privacy: () -> Unit,
+            modifier: Modifier = Modifier) {
+    val book by model.book.collectAsStateWithLifecycle()
+    val board by model.dashboard.collectAsStateWithLifecycle()
+    val opening by model.opening.collectAsStateWithLifecycle()
+    Box(Modifier.fillMaxSize().background(colors.background).then(modifier).semantics { testTagsAsResourceId = true }) {
+        val mobile = model.mobile
+        val user = mobile?.profile?.collectAsStateWithLifecycle()?.value
+        val data = book
+        val starting = mobile?.opening?.collectAsStateWithLifecycle()?.value == true
+        if (user == null && data == null && !opening && !starting) {
+            Welcome(appearance, choose, model)
+            return@Box
+        }
+        key(user?.generation ?: "demo") {
+            val online = if (mobile != null && user != null) {
+                LifecycleResumeEffect(user.generation) {
+                    mobile.resume()
+                    onPauseOrDispose {}
+                }
+                remember(user) { mobile.books(user) }.collectAsStateWithLifecycle(null).value
+            } else null
+            val dashboard = if (user != null) online?.board else board
+            if (dashboard == null || (user == null && data == null)) {
+                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val issue = mobile?.message?.collectAsStateWithLifecycle()?.value.orEmpty()
+                    Text(issue.ifEmpty { "Opening ledger…" })
+                    if (user != null) {
+                        if (issue.isNotEmpty()) Link("Retry") { mobile.resume() }
+                        Link("Sign out") { mobile.logout() }
+                    }
+                }
+            } else {
+                LedgerScreens(model, user, dashboard, online, appearance, choose, privacy)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: dev.expense.tracker.Dashboard,
+                          online: ConnectedBook?, appearance: Appearance, choose: (Appearance) -> Unit, privacy: () -> Unit) {
+    val mobile = model.mobile
+    val data by model.book.collectAsStateWithLifecycle()
+    var tab by rememberSaveable { mutableStateOf(Tab.Overview) }
+    var inbox by rememberSaveable { mutableStateOf(false) }
+    var editor by rememberSaveable { mutableStateOf<String?>(null) }
+    val pages = rememberSaveableStateHolder()
+    val scope = rememberCoroutineScope()
+    val drafts = if (user == null) data?.inbox.orEmpty() else emptyList()
+    val entries = online?.rows ?: data?.entries.orEmpty()
+    fun navigate(next: Tab, showInbox: Boolean = false) {
+        tab = next
+        inbox = showInbox
+        editor = null
+    }
+    val back = {
+        when {
+            editor != null -> editor = null
+            inbox -> inbox = false
+            else -> navigate(Tab.Overview)
+        }
+    }
+    BackHandler(editor != null || tab != Tab.Overview, onBack = back)
+    val add = { editor = if (online?.accounts?.isEmpty() == true) "account" else "new" }
+    val openInbox = { navigate(Tab.Activity, true) }
+    val row: @Composable (Entry) -> Unit = { entry ->
+        EntryRow(entry, online?.categories.orEmpty()) { category ->
+            if (mobile != null && user != null && entry.remote != null) scope.launch {
+                mobile.categorize(user, entry.id, entry.remote.revision, entry.merchant, category)
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (editor == null) Header(if (inbox) "Activity" else tab.name, appearance, choose, privacy, model,
+            user, if (inbox) null else add)
+        if (editor == null && online != null && mobile != null) {
+            val issue by mobile.message.collectAsStateWithLifecycle()
+            val queue = online.waiting
+            when {
+                queue.isNotEmpty() && tab != Tab.Activity -> Link(
+                    if (queue.any { it.problem != null }) "Review changes in Activity" else "${queue.size} waiting to sync",
+                    Modifier.padding(start = 12.dp)
+                ) { navigate(Tab.Activity) }
+                issue.isNotBlank() -> Link("$issue · Retry", Modifier.padding(start = 12.dp)) { mobile.resume() }
+            }
+        }
+        Box(Modifier.weight(1f)) {
+            val id = editor
+            if (id == "account" && mobile != null && user != null) {
+                AccountForm(mobile, user, privacy, back)
+            } else if (id != null) {
+                val draft = drafts.find { it.id == id }
+                if (id == "new" || draft != null) {
+                    TransactionForm(draft, dashboard.summary.owed, model::save, model::dismiss, back, privacy,
+                        online, user, mobile)
+                } else LaunchedEffect(id) { editor = null }
+            } else pages.SaveableStateProvider(if (inbox) "inbox" else tab.name) {
+                when (tab) {
+                    Tab.Overview -> Overview(dashboard, drafts.size,
+                        { if (online != null) mobile?.choose(it) else model.choose(it) }, openInbox, online, row) { navigate(it) }
+                    Tab.Activity -> if (inbox) Inbox(drafts, model, user == null, back) { editor = it }
+                        else ActivityPage(model, entries, drafts.size, openInbox, online, row)
+                    else -> Secondary(tab, dashboard, entries, online, row) { editor = "account" }
+                }
+            }
+        }
+        if (editor == null) Navigation(tab) { navigate(it) }
+    }
+}
