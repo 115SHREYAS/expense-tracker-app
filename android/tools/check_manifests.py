@@ -52,8 +52,10 @@ def check(variant):
     widget = components.get("dev.expense.tracker.ExpenseWidget")
     tile = components.get("dev.expense.tracker.ExpenseTile")
     require(widget is not None and widget.get(ANDROID + "exported") == "false", "private widget")
-    require(tile is not None and tile.get(ANDROID + "permission") ==
-            "android.permission.BIND_QUICK_SETTINGS_TILE", "tile binding")
+    require(tile is not None and tile.tag == "service" and tile.get(ANDROID + "exported") == "true"
+            and tile.get(ANDROID + "permission") == "android.permission.BIND_QUICK_SETTINGS_TILE"
+            and any(action.get(ANDROID + "name") == "android.service.quicksettings.action.QS_TILE"
+                    for action in tile.findall("intent-filter/action")), "tile binding")
     # Retrofit, WorkManager and the optional AndroidX biometric prompt.
     allowed = {"android.permission." + p for p in (
         "INTERNET", "ACCESS_NETWORK_STATE", "WAKE_LOCK", "RECEIVE_BOOT_COMPLETED",

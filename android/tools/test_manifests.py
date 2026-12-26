@@ -54,6 +54,15 @@ class PlayPermissions(ManifestCase):
         del service.attrib[manifests.ANDROID + "permission"]
         self.rejected()
 
+    def test_tile_discovery(self):
+        tile = next(s for s in self.manifest.getroot().findall("application/service")
+                    if s.get(manifests.ANDROID + "name").endswith(".ExpenseTile"))
+        tile.set(manifests.ANDROID + "exported", "false")
+        self.rejected()
+        tile.set(manifests.ANDROID + "exported", "true")
+        tile.find("intent-filter/action").set(manifests.ANDROID + "name", "unexpected")
+        self.rejected()
+
     def test_unexpected_service(self):
         for name in ("BIND_ACCESSIBILITY_SERVICE", "BIND_NOTIFICATION_LISTENER_SERVICE"):
             with self.subTest(name=name):
