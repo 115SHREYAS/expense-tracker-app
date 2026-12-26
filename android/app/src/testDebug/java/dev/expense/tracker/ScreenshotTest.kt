@@ -71,6 +71,7 @@ class ScreenshotTest {
     @Test fun overview() {
         val model = TrackerViewModel(SampleLedger().apply { open() })
         var ime by mutableStateOf(false)
+        var systemBars by mutableIntStateOf(0)
         var width by mutableIntStateOf(360)
         var scale by mutableFloatStateOf(1f)
         var dark by mutableStateOf(false)
@@ -80,7 +81,7 @@ class ScreenshotTest {
             CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
                 TrackerTheme(dark) {
                     Tracker(model, if (dark) Appearance.Dark else Appearance.Light, {}, {},
-                    Modifier.requiredSize(width.dp, ((if (width == 360) 800 else 892) - if (ime) 300 else 0).dp).testTag("fixture"))
+                    Modifier.requiredSize(width.dp, ((if (width == 360) 800 else 892) - systemBars - if (ime) 300 else 0).dp).testTag("fixture"))
                 }
             }
         }
@@ -100,7 +101,7 @@ class ScreenshotTest {
                     }
                 }
                 assertEquals(w, bitmap.width)
-                assertEquals((if (w == 360) 800 else 892) - if (ime) 300 else 0, bitmap.height)
+                assertEquals((if (w == 360) 800 else 892) - systemBars - if (ime) 300 else 0, bitmap.height)
                 assertEquals(if (night) 0xff131417.toInt() else 0xfffafafa.toInt(), bitmap.getPixel(2, 2))
                 val name = "$page-$w-" + if (night) "dark" else "light"
                 val expected = File("src/test/screenshots/$name.png")
@@ -120,6 +121,10 @@ class ScreenshotTest {
         }
         compose.onNodeWithText("My spending").assertIsDisplayed()
         render("overview", 1f)
+        // Leave space for the status bar and three-button navigation on an API 35 phone.
+        compose.runOnIdle { systemBars = 72 }
+        render("system-bars", 1f)
+        compose.runOnIdle { systemBars = 0 }
         model.ledger.post(Entry("long", "The Garden Restaurant and Bakery at Richmond Town", 12345678, categories.first(), split = true))
         compose.waitUntil(5000) { model.dashboard.value!!.summary.recent.first().id == "long" }
         render("large", 1.4f)

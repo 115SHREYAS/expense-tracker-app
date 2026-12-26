@@ -274,8 +274,10 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
                 } else LaunchedEffect(id) { editor = null }
             } else pages.SaveableStateProvider(if (inbox) "inbox" else tab.name) {
                 when (tab) {
-                    Tab.Overview -> Overview(dashboard, drafts.size,
-                        { if (online != null) mobile?.choose(it) else model.choose(it) }, openInbox, online, row) { navigate(it) }
+                    Tab.Overview -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                        Overview(dashboard, drafts.size, maxHeight < 550.dp,
+                            { if (online != null) mobile?.choose(it) else model.choose(it) }, openInbox, online, row) { navigate(it) }
+                    }
                     Tab.Activity -> if (inbox) Inbox(drafts, model, user == null, back) { editor = it }
                         else ActivityPage(model, entries, drafts.size, openInbox, online, row)
                     else -> Secondary(tab, dashboard, entries, online, row) { editor = "account" }

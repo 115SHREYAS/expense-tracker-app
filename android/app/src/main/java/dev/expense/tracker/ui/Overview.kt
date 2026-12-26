@@ -23,12 +23,12 @@ import dev.expense.tracker.R
 import dev.expense.tracker.data.*
 
 @Composable
-fun Overview(board: Dashboard, count: Int, choose: (Period) -> Unit, inbox: () -> Unit,
+fun Overview(board: Dashboard, count: Int, shortPage: Boolean, choose: (Period) -> Unit, inbox: () -> Unit,
              connected: ConnectedBook?, row: @Composable (Entry) -> Unit, go: (Tab) -> Unit) {
     val summary = board.summary
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp)) {
-        Trend(summary, board.period, choose)
+        Trend(summary, board.period, shortPage, choose)
         Spacer(Modifier.height(18.dp))
         val stats = listOf("Income" to summary.income, "Bank change" to summary.bank, "Owed to you" to summary.owed)
         if (largeText || stats.any { money(it.second).length > 9 }) {
@@ -72,7 +72,7 @@ fun Overview(board: Dashboard, count: Int, choose: (Period) -> Unit, inbox: () -
 }
 
 @Composable
-private fun Trend(summary: Summary, period: Period, choose: (Period) -> Unit) {
+private fun Trend(summary: Summary, period: Period, shortPage: Boolean, choose: (Period) -> Unit) {
     var bars by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val hidden = privateAmounts.current
@@ -98,12 +98,12 @@ private fun Trend(summary: Summary, period: Period, choose: (Period) -> Unit) {
     }
     Text(title, Modifier.testTag("spending"), fontSize = 36.sp, lineHeight = 43.sp,
         letterSpacing = (-1.6).sp, fontWeight = FontWeight.SemiBold)
-    if (hidden) {
-        Box(Modifier.fillMaxWidth().height(115.dp), contentAlignment = Alignment.Center) { Note("Amounts hidden") }
-        return
-    }
-    if (summary.trend.all { it == 0L }) {
-        Box(Modifier.fillMaxWidth().height(115.dp), contentAlignment = Alignment.Center) { Note("No expenses in this period.") }
+    // Three-button system navigation can take 48 dp on a compact phone.
+    val plotHeight = if (shortPage) 76.dp else 94.dp
+    if (hidden || summary.trend.all { it == 0L }) {
+        Box(Modifier.fillMaxWidth().height(plotHeight + 21.dp), contentAlignment = Alignment.Center) {
+            Note(if (hidden) "Amounts hidden" else "No expenses in this period.")
+        }
         return
     }
     val line = chartColor
@@ -111,7 +111,7 @@ private fun Trend(summary: Summary, period: Period, choose: (Period) -> Unit) {
     val points = summary.trend
     val min = minOf(0L, points.min())
     val max = maxOf(0L, points.max())
-    Canvas(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp).height(94.dp)
+    Canvas(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp).height(plotHeight)
         .semantics { contentDescription = "$label. Highest ${money(max)}" }) {
         val step = size.width / if (bars || points.size == 1) points.size else points.lastIndex
         fun y(value: Long) = size.height * (max - value) / (max - min)
