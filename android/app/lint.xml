@@ -1,0 +1,7 @@
+<lint>
+    <!-- ExpenseTile uses the immutable PendingIntent overload from API 34.
+         The Intent overload is needed only inside the API 26–33 fallback. -->
+    <issue id="StartActivityAndCollapseDeprecated">
+        <ignore path="src/main/java/dev/expense/tracker/QuickEntry.kt" />
+    </issue>
+</lint>

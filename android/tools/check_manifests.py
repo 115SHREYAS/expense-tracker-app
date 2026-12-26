@@ -38,8 +38,12 @@ def check(variant):
         if component.get(ANDROID + "exported") != "true":
             continue
         name = component.get(ANDROID + "name")
-        if name == "dev.expense.tracker.MainActivity" and component.tag == "activity":
-            continue
+        if component.tag == "activity":
+            if name == "dev.expense.tracker.MainActivity":
+                continue
+            # compose.ui:ui-test-manifest contributes the empty host for debug tests.
+            if variant.endswith("Debug") and name == "androidx.activity.ComponentActivity":
+                continue
         require(component.get(ANDROID + "permission") in {
             "android.permission." + permission for permission in (
                 "DUMP", "BIND_JOB_SERVICE", "BIND_QUICK_SETTINGS_TILE",

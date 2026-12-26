@@ -70,6 +70,12 @@ class PlayPermissions(ManifestCase):
 class SmsPermissions(ManifestCase):
     variant = "smsRelease"
 
+    def test_no_compose_test_host(self):
+        ET.SubElement(self.manifest.getroot().find("application"), "activity", {
+            manifests.ANDROID + "name": "androidx.activity.ComponentActivity",
+            manifests.ANDROID + "exported": "true"})
+        self.rejected()
+
     def test_no_history_sending_or_exact_alarm(self):
         root = self.manifest.getroot()
         for name in ("READ_SMS", "SEND_SMS", "SCHEDULE_EXACT_ALARM"):
