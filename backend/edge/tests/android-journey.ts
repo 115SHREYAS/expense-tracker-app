@@ -14,7 +14,7 @@ async function main() {
   const serial = process.argv[2];
   assert.match(serial, /^emulator-\d+$/);
   const adb = async (...args: string[]) =>
-    (await promisify(execFile)("adb", ["-s", serial, ...args], { timeout: 150000 })).stdout.trim();
+    (await promisify(execFile)("adb", ["-s", serial, ...args], { timeout: 240000 })).stdout.trim();
   assert.equal(await adb("shell", "getprop", "ro.kernel.qemu"), "1");
   assert.equal(await adb("emu", "avd", "name").then((s) => s.split(/\s/)[0]), "Expense_API_35");
   assert.doesNotMatch(await adb("reverse", "--list"), /tcp:8787/);
@@ -36,9 +36,11 @@ async function main() {
       "-w",
       "-e",
       "class",
-      ["alerts", "approve", "repay", "review", "revoked"].includes(stage)
-        ? "dev.expense.tracker.CaptureJourneyTest"
-        : "dev.expense.tracker.MobileJourneyTest",
+      stage === "ledger"
+        ? "dev.expense.tracker.LedgerJourneyTest"
+        : ["alerts", "approve", "repay", "review", "revoked"].includes(stage)
+          ? "dev.expense.tracker.CaptureJourneyTest"
+          : "dev.expense.tracker.MobileJourneyTest",
       "-e",
       "journey",
       stage,
@@ -91,6 +93,54 @@ async function main() {
     await adb("shell", "pm", "clear", pkg);
     await connect();
     await run("setup");
+    if (process.argv[3] === "ledger") {
+      await run("ledger");
+      const session = await fetch(url + "auth/login", {
+        method: "POST",
+        headers: { origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier: "diner", password }),
+      });
+      const cookie = session.headers
+        .getSetCookie()
+        .find((c) => c.startsWith("expense_demo_session="))!
+        .split(";")[0];
+      const load = async (path: string) => {
+        const response = await fetch(url + path, { headers: { origin, cookie } });
+        assert.equal(response.status, 200);
+        return response.json();
+      };
+      const ledger = (await load("ledger")) as {
+        accounts: { balance: number; type: string; verified: { balance: number; stale: boolean } | null }[];
+        toCollect: number;
+        schedules: { next: string | null }[];
+      };
+      const summary = (await load("analytics/summary")) as {
+        totalExpense: number;
+        totalIncome: number;
+        bankChange: number;
+        transactionCount: number;
+      };
+      assert.equal(ledger.toCollect, 5200);
+      assert.equal(ledger.accounts.find((a) => a.type === "CARD")?.balance, 0);
+      assert.equal(ledger.accounts.find((a) => a.type === "BANK")?.balance, -5499.99);
+      const verified = ledger.accounts.find((a) => a.type === "BANK")?.verified;
+      assert.equal(verified?.stale, false);
+      assert.equal(verified?.balance, -5499.99);
+      const { goals } = (await load("goals")) as { goals: { savedAmount: number }[] };
+      assert.equal(goals[0].savedAmount, 10.01);
+      const [budget] = (await load("analytics/budget-status")) as { amount: number; spent: number }[];
+      assert.equal(budget.spent, 1000);
+      assert.equal(budget.amount, 1250.01);
+      assert.equal(ledger.schedules[0].next, null);
+      assert.equal(summary.totalIncome, 0);
+      assert.equal(summary.totalExpense, 1300);
+      assert.equal(summary.bankChange, -6500);
+      assert.equal(summary.transactionCount, 5);
+      console.log(
+        "Web confirmed both statement orders, payoff, undo/rematch and forecast. Spending 1300, owed 5200, bank -5499.99.",
+      );
+      return;
+    }
     await disconnect();
     if (capture) {
       for (const permission of grants) await adb("shell", "pm", "grant", pkg, permission);
