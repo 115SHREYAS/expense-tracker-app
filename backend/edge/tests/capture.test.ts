@@ -42,7 +42,11 @@ async function setup(t: import("node:test").TestContext) {
       },
       owner,
     );
-  return { db, post, pay, row };
+  const auth = { origin, "X-Test-User": "me" };
+  const edit = (id: string, body: object) =>
+    api.patch("/api/transactions/" + id).set(auth).send(body);
+  const get = (url: string) => api.get("/api/" + url).set(auth);
+  return { db, post, pay, row, edit, get };
 }
 
 test("two request IDs for one reliable payment return the original split", async (t) => {
@@ -71,6 +75,30 @@ test("concurrent phones, replay, weak evidence, distinct purchases and owners", 
   await pay({ type: "CREDIT" }).expect(201);
   await pay({ requestId, accountId: "else" }, "other").expect(201);
   assert.equal(await db.prepare("SELECT count(*) FROM transactions").first("count(*)"), 5);
+});
+
+test("weak evidence needs review whichever client submitted first", async (t) => {
+  const { pay, db } = await setup(t);
+  const requestId = crypto.randomUUID();
+  const first = (await pay({ captured: true, requestId, reference: null }).expect(201)).body;
+  assert.equal((await pay({ requestId, captured: true, reference: null }).expect(201)).body.id, first.id);
+  await pay({ reference: null }).expect(422);
+  await pay().expect(422);
+  await pay({ accountId: "alt", reference: null }).expect(201);
+  await pay({ accountId: "alt", captured: true }).expect(422);
+  assert.equal(await db.prepare("SELECT count(*) n FROM transactions").first("n"), 2);
+});
+
+test("lost response to a statement match stays bound after changing the account", async (t) => {
+  const { pay, post, row, edit, db } = await setup(t);
+  const { batch } = (await post("imports", { accountId: "bank", source: "HDFC", total: 1 }).expect(200)).body;
+  await post("imports/" + batch + "/rows", { offset: 0, rows: [row] }).expect(200);
+  await post("imports/" + batch + "/commit", {}).expect(200);
+  const approval = { requestId: crypto.randomUUID(), captured: true };
+  const match = (await pay(approval).expect(201)).body;
+  await edit(match.id, { accountId: "alt", revision: match.revision }).expect(200);
+  assert.equal((await pay(approval).expect(201)).body.id, match.id);
+  assert.equal(await db.prepare("SELECT count(*) n FROM transactions").first("n"), 1);
 });
 
 test("statement first, import race and repeated web preview count each payment once", async (t) => {
@@ -104,42 +132,55 @@ test("statement first, import race and repeated web preview count each payment o
   assert.equal(await db.prepare("SELECT count(*) FROM transactions").first("count(*)"), 2);
 });
 
-test("later statements and device retries leave claims and partial repayments intact", async (t) => {
-  const { db, pay, post, row } = await setup(t);
-  const bill = (
-    await pay({
-      captured: true,
-      action: {
-        kind: "EXPENSE",
-        claims: [{ person: "Asha", amount: 300 }],
-      },
-    }).expect(201)
-  ).body;
-  const credit = { ...row, type: "CREDIT", amount: 100, reference: "DEMO-002", description: "Asha" };
-  await pay({ ...credit, captured: true }).expect(422);
-  const receipt = {
-    ...credit,
-    captured: true,
-    action: {
-      kind: "SETTLEMENT",
-      allocations: [{ claimId: bill.claims[0].id, amount: 100 }],
-    },
-  };
-  const payment = (await pay(receipt).expect(201)).body;
-  assert.equal((await pay(receipt).expect(201)).body.id, payment.id);
-  const { batch } = (await post("imports", { accountId: "bank", source: "HDFC", total: 2 }).expect(200)).body;
-  const result = (await post("imports/" + batch + "/rows", { offset: 0, rows: [row, credit] }).expect(200))
-    .body;
-  assert.equal(result.duplicates, 2);
-  await post("imports/" + batch + "/commit", {}).expect(200);
-  const replay = (await pay().expect(201)).body;
-  assert.equal(replay.id, bill.id);
-  assert.equal(replay.claims[0].id, bill.claims[0].id);
-  assert.equal(replay.claims[0].remaining, 200);
-  assert.equal(replay.personalAmount, 300);
-  assert.equal(await db.prepare("SELECT sum(value) AS net FROM movements").first("net"), -50000);
-  assert.equal(await db.prepare("SELECT count(*) AS n FROM transactions").first("n"), 2);
-});
+for (const statementFirst of [false, true]) {
+  test(`Samsung dinner, partial receipt and retries with statement ${statementFirst ? "first" : "last"}`, async (t) => {
+    const { db, pay, post, row, edit, get } = await setup(t);
+    const dinner = { ...row, reference: "DEMO-001" };
+    const credit = { ...row, type: "CREDIT", amount: 100, reference: "DEMO-002", description: "From Asha" };
+    const statement = async (duplicates: number) => {
+      const { batch } = (await post("imports", { accountId: "bank", source: "HDFC", total: 2 }).expect(200)).body;
+      const preview = await post("imports/" + batch + "/rows", { offset: 0, rows: [dinner, credit] }).expect(200);
+      assert.equal(preview.body.duplicates, duplicates);
+      await post("imports/" + batch + "/commit", {}).expect(200);
+    };
+    if (statementFirst) await statement(0);
+    const split = { kind: "EXPENSE", claims: [{ person: "Asha", amount: 300 }] };
+    const purchase = { ...dinner, captured: true, action: split, requestId: crypto.randomUUID() };
+    const found = (await pay(purchase).expect(201)).body;
+    // Returning a statement match must not silently apply a new split or settlement.
+    // Review the original row and use its revision to explicitly classify it.
+    const classify = async (original: typeof found, app: string, action: object) => {
+      if (!statementFirst) return original;
+      assert.equal(original.source, "HDFC");
+      const patch = { revision: original.revision, app, paymentMode: "UPI", action };
+      const changed = (await edit(original.id, patch).expect(200)).body;
+      await edit(original.id, patch).expect(409);
+      return changed;
+    };
+    const bill = await classify(found, "Samsung Wallet", split);
+    assert.equal(bill.app, "Samsung Wallet");
+    await pay({ ...credit, captured: true }).expect(422);
+    const settle = { kind: "SETTLEMENT", allocations: [{ claimId: bill.claims[0].id, amount: 100 }] };
+    const receipt = { ...credit, app: "Google Pay", captured: true, action: settle, requestId: crypto.randomUUID() };
+    const payment = await classify((await pay(receipt).expect(201)).body, "Google Pay", settle);
+    assert.equal(payment.app, "Google Pay");
+    await statement(2);
+    assert.equal((await pay(receipt).expect(201)).body.id, payment.id);
+    assert.equal((await pay(purchase).expect(201)).body.id, bill.id);
+    const replay = (await pay(dinner).expect(201)).body;
+    assert.equal(replay.id, bill.id);
+    assert.equal(replay.claims[0].id, bill.claims[0].id);
+    assert.equal(replay.claims[0].remaining, 200);
+    assert.equal(replay.personalAmount, 300);
+    const summary = (await get("analytics/summary").expect(200)).body;
+    assert.equal(summary.totalExpense, 300);
+    assert.equal(summary.totalIncome, 0);
+    assert.equal(summary.bankChange, -500);
+    assert.equal((await get("ledger").expect(200)).body.toCollect, 200);
+    assert.equal(await db.prepare("SELECT sum(value) AS net FROM movements").first("net"), -50000);
+    assert.equal(await db.prepare("SELECT count(*) AS n FROM transactions").first("n"), 2);
+  });
+}
 
 test("same identity across chunks is skipped, conflicting paise are pending", async (t) => {
   const { post, row, db } = await setup(t);

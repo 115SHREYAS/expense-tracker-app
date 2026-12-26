@@ -87,6 +87,14 @@ For either CSV, keep the headers, replace the examples with completed payments, 
 - **Plan → Recurring** tracks monthly forecasts, including fixed-length EMIs. Link a posted entry to a forecast in Activity to advance the current month. Record loan principal as a transfer and interest or fees as separate expenses. Forecasts do not move money or initiate payments.
 - A goal contribution records progress. You can also associate a transfer with a goal. Use one method for each contribution. **Personal spending** CSV exports signed category allocations, while **All movements** includes original amounts and treatments.
 
+## Reviewing phone alerts
+
+An alert in the [personal Android Inbox](../android/SMS-BETA.md) changes no totals. Review and confirm a payment or match an existing Activity row. If the statement came first, edit that original row to split the bill or classify a repayment. Confirming a matching alert leaves existing allocations intact.
+
+The Worker compares owner, funding account, direction, integer paise and a reliable reference. References are compared as uppercase strings with leading zeros preserved. Distinct reliable references can represent separate purchases. When one side lacks a reliable reference, the same amount and direction on that account within one day of an approved capture requires review, whichever arrived first. A possible copy submitted from the phone stays out of totals. Check the original before retrying. Reconcile missing or delayed alerts against the statement.
+
+The Worker requires [D1 migration 0009](../backend/migrations/0009_capture_requests.sql). Its owner-scoped links bind new approval request IDs to transactions, including pre-existing statement matches, in the same version-checked batch. A retry can recover the same transaction even after a subsequent account correction. Deleting the transaction removes its links. There is no backfill for earlier approvals. No raw messages, notification keys or source settings enter D1.
+
 ## Implementation notes
 
 [Ledger calculations](../backend/src/services/ledger.ts) derive balanced postings from each stored transaction, category allocation, claim and settlement. Each event balances in integer paise. [Classification](../backend/src/services/classify.ts) enforces ownership, repayment limits, refund limits and matching rules. Writes lock the owning user within a database transaction. New manual requests have a retry ID. Editing a stale version returns a conflict.

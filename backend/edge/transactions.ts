@@ -163,11 +163,24 @@ transactions.post("/", async (req, res) => {
   // If another device won the batch, re-read its payment before attempting a new insert.
   const write = () => l.change(async (queue) => {
     const prior = await l.one<{ id: string }>(
-      "SELECT id FROM transactions WHERE userId=? AND hash=?",
+      `SELECT id FROM transactions WHERE userId=? AND hash=?
+       UNION ALL SELECT transactionId FROM capture_requests WHERE userId=? AND hash=? LIMIT 1`,
+      l.user,
+      hash,
       l.user,
       hash,
     );
     if (prior) return prior.id;
+    // A statement may already own this payment. Bind the approval UUID even
+    // then, so a lost response cannot create a new row after an account edit.
+    const confirmed = (paymentId: string) => {
+      if (d.captured) {
+        queue(
+          l.sql("INSERT INTO capture_requests(userId,hash,transactionId) VALUES(?,?,?)", l.user, hash, paymentId),
+        );
+      }
+      return paymentId;
+    };
     await l.category(d.categoryId);
     await l.account(d.accountId);
     if (d.captured && d.type === "CREDIT" && !d.action)
@@ -177,7 +190,7 @@ transactions.post("/", async (req, res) => {
       const existing = await existingPayment(
         l, d.accountId, d.type, paise(d.amount), dateKey(d.date), d.reference, d.captured,
       );
-      if (existing) return existing;
+      if (existing) return confirmed(existing);
     }
     const categoryId = d.categoryId ?? categorize(d.description, await rules(l))?.categoryId ?? null;
     const t: Entry = {
@@ -251,7 +264,7 @@ transactions.post("/", async (req, res) => {
         throw error;
       }
     }
-    return t.id;
+    return confirmed(t.id);
   });
   const key = await write().catch((error: unknown) => {
     if (error instanceof Error && error.message.includes("fresh_revision")) return write();
