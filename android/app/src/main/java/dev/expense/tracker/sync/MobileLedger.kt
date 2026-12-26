@@ -88,7 +88,11 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
 
     // Snapshot on delivery, before dispatch. A cold receiver may wait only for the
     // persisted session. Never reassign queued callbacks to a subsequent login.
-    fun captureRecipient(): suspend () -> Profile? {
+    fun captureRecipient(): suspend () -> Profile? = recipient(true)
+
+    fun shareRecipient(): suspend () -> Profile? = recipient(false)
+
+    private fun recipient(capture: Boolean): suspend () -> Profile? {
         val atDelivery = current.value
         val restoring = !initialized.isCompleted && !locked.value
         return {
@@ -96,7 +100,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
             val recipient = atDelivery ?: current.value?.takeIf {
                 restoring && it.generation == restoredGeneration
             }
-            recipient?.takeIf(::eligible)
+            recipient?.takeIf { active(it) && (!capture || personalCapture) }
         }
     }
 
@@ -109,6 +113,18 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
                 if (eligible(user)) state.receive(draft) else state
             }
         }
+
+    suspend fun saveImage(user: Profile, draft: Draft) = withContext(Dispatchers.IO) {
+        require(draft.sources == setOf("Image") && draft.review && draft.amount > 0)
+        inbox.update(user) {
+            check(active(user))
+            require((it.drafts + it.sending).none { row ->
+                draft.reference != null && row.reference == draft.reference && row.credit == draft.credit &&
+                    row.amount == draft.amount
+            }) { "This payment is already in Inbox or waiting to sync." }
+            it.receive(draft)
+        }
+    }
 
     fun configure(user: Profile, change: (Consent) -> Consent) = modify(user) {
         it.copy(consent = change(it.consent))
@@ -291,7 +307,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
 
     suspend fun save(user: Profile, input: PaymentInput) = withContext(Dispatchers.IO) {
         if (input.captured) {
-            check(eligible(user) && inbox.approve(user, input))
+            check(active(user) && inbox.approve(user, input))
             schedule(user.generation)
         } else enqueue(user, Change(user.id, input.id, input.name, input.request()))
     }
@@ -433,7 +449,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
                 accepted.add(change)
             } catch (e: HttpException) {
                 if (e.code() !in listOf(400, 404, 409, 422)) throw e
-                if (personalCapture && e.code() != 409 && inbox.resolve(user, change, false)) continue
+                if (e.code() != 409 && json(change.body).has("captured") && inbox.resolve(user, change, false)) continue
                 if (e.code() == 409 && change.target == null) throw e // Concurrent ledger write, safe to retry.
                 val problem = if (e.code() == 409) "Changed on the web. Keep the latest version or reopen the payment."
                     else e.ledgerMessage()
@@ -460,7 +476,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
             dao.cache(Cache(s.owner, "home", 0, home.toString()), page)
             if (selected != null) dao.cache(selected)
             accepted.forEach {
-                if (!personalCapture || !inbox.resolve(user, it, true)) dao.remove(it)
+                if (!json(it.body).has("captured") || !inbox.resolve(user, it, true)) dao.remove(it)
             }
         }
     }

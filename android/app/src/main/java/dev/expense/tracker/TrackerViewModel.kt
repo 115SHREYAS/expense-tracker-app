@@ -19,6 +19,18 @@ class TrackerViewModel @Inject constructor(
     val mobile: dev.expense.tracker.sync.MobileLedger? = null,
 ) : ViewModel() {
     var shortcut by androidx.compose.runtime.mutableStateOf<String?>(null)
+    var shared by androidx.compose.runtime.mutableStateOf<Pair<String, dev.expense.tracker.capture.SharedFile>?>(null)
+    fun share(file: dev.expense.tracker.capture.SharedFile?) {
+        val repo = mobile ?: return
+        val recipient = repo.shareRecipient()
+        viewModelScope.launch {
+            val profile = recipient()
+            if (profile == null || file == null) repo.message.value =
+                "Unlock your ledger, then share one image or statement with read access."
+            else shared = profile.generation to file
+        }
+    }
+
     val book = ledger.book
     private val period = MutableStateFlow(Period.Month)
     private val query = MutableStateFlow("")

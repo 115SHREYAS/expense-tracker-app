@@ -17,3 +17,11 @@ Play shows reminders in Plan. In personalDebug and smsRelease, separately allow 
 Place **+ Add expense** from the launcher’s widget picker or drag the tile into Android Quick Settings. Both open the ordinary Add flow after sign-in or unlock. A ledger with no accounts opens setup first. Neither shortcut shows ledger data or replaces an open editor.
 
 In Add → Voice entry, read the speech-provider notice before choosing Start speaking. Try “600 rupees at City Cafe”. The Android speech activity gets no payment context and is asked to prefer offline recognition. A provider may still use the network. No microphone permission is requested by Expense Tracker. Use the keyboard for unavailable recognition, cancellation, unsupported phrasing or interruptions such as biometric relock. Tap the suggestion to apply it, check the funding account and save explicitly. The tracker keeps no recording or transcript. Spoken expenses use the same server duplicate checks as captures.
+
+## 0.5.2 · Receipts, payment images and statements (code 11)
+
+With the connected ledger unlocked, share a single image, CSV or Excel workbook to Expense Tracker, or start in Activity. If the session is locked, unlock first and share again. Use the picker when a sender omits the read grant or supplies an unsupported type. Temporary access may expire. No broad storage permission or permanent file access is requested.
+
+Choose **Receipt or screenshot → Read image**. Use an upright PNG, JPEG or WebP up to 10 MB and 48 megapixels. The bundled Latin OCR model runs on device. The parser looks for one distinct labelled total or currency amount. Check direction, amount, merchant and optional reference, then save the suggestion to Inbox. In Inbox review the payment date (today in India initially), funding account and method, match a copy, ignore or confirm. Only confirmed payment fields enter the sync queue. No original image or OCR transcript is saved by the tracker. Check screenshots for misleading balances, omitted text and recognition errors. Use manual entry for unreadable or ambiguous totals.
+
+For a shared statement choose the actual source and funding account. The existing packaged parser reads the file locally. Preview sends structured rows to staging. Review counts and samples before confirming. The original workbook and password stay out of the queue.

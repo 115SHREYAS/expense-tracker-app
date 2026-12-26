@@ -89,6 +89,15 @@ class LedgerJourneyTest {
             }
             stage("HDFC", bank, bankRows, 2)
             assertEquals(100001L, book { it.accounts.first().ranges.isNotEmpty() }.accounts.first().ranges.single().opening)
+            val scan = requireNotNull(dev.expense.tracker.capture.imagePayment(
+                "Paid to Dinner\nINR 600.01\nUTR 00075918", today, System.currentTimeMillis()))
+            repo.saveImage(user, scan)
+            book { it.inbox.drafts.any { d -> d.id == scan.id } }
+            repo.save(user, PaymentInput(scan.id, "Dinner", scan.amount, today, bank, null, false,
+                "UPI", null, scan.reference, emptyList(), captured = true))
+            val afterScan = book { it.inbox.drafts.isEmpty() && it.inbox.sending.isEmpty() }
+            assertEquals(2, afterScan.total)
+            assertEquals(20000L, afterScan.board.summary.owed)
             assertTrue(repo.account(user, "Card", "CARD", 0, "$today"))
             val card = book { it.accounts.size == 2 }.accounts.first { it.type == "CARD" }.choice.id
             val input = "Date,Description,Amount,Type,Reference\n$today,Shared meal,6000,DEBIT,00123456\n"

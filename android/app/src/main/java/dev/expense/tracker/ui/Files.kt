@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import dev.expense.tracker.sync.*
+import dev.expense.tracker.capture.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -20,6 +21,7 @@ import java.io.File
 // ledger. Deliver only to the same unlocked session and never persist the URI.
 class DocumentPicker {
     var result by mutableStateOf<Pair<String, LedgerTask>?>(null)
+    lateinit var image: (Profile) -> Unit
     lateinit var read: (Profile, String, String?) -> Unit
     lateinit var write: (Profile, String, String) -> Unit
 }
@@ -34,6 +36,10 @@ internal fun rememberDocuments(): DocumentPicker {
     }
     val reader = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), finish)
     val writer = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv"), finish)
+    state.image = { user ->
+        receive = { state.result = user.generation to Scan(it) }
+        reader.launch(arrayOf("image/png", "image/jpeg", "image/webp"))
+    }
     state.read = { user, source, account ->
         receive = { state.result = user.generation to ImportFile(source, account, it) }
         reader.launch(arrayOf("*/*"))
@@ -53,7 +59,7 @@ internal fun ImportForm(desk: Desk, task: ImportFile, close: () -> Unit) {
     val context = LocalContext.current
     var source by remember { mutableStateOf(task.source) }
     var account by remember(source) { mutableStateOf(task.account.takeIf { source == task.source }) }
-    val uri = task.file.takeIf { source == task.source }
+    val uri = task.file
     var password by remember(uri, source) { mutableStateOf("") }
     val eligible = desk.book.accounts.filter {
         when (source) {
@@ -79,7 +85,7 @@ internal fun ImportForm(desk: Desk, task: ImportFile, close: () -> Unit) {
                 val file = requireNotNull(uri)
                 require(file.scheme == "content") { "Choose a file using the document picker." }
                 val rows = try {
-                    parseStatement(context, source, password) { requireNotNull(context.contentResolver.openInputStream(file)) }
+                    parseStatement(context, source, password) { context.openGranted(file) }
                 } finally { password = "" }
                 preview = desk.mobile.connected(desk.user) { this.preview(source, requireNotNull(account), rows) }
             }
@@ -130,6 +136,44 @@ internal fun ExportForm(desk: Desk, task: ExportFile, close: () -> Unit) {
                     temp.inputStream().use { it.copyTo(out) }
                 }
             } finally { temp.delete() }
+        }
+    }
+}
+
+@Composable
+internal fun ScanForm(desk: Desk, task: Scan, close: () -> Unit) {
+    val context = LocalContext.current
+    val file = task.file
+    var suggestion by remember(file) { mutableStateOf<Draft?>(null) }
+    Note("Read one upright PNG, JPEG or WebP on this device. Only reviewed fields go into your encrypted Inbox. The image stays out of the ledger.")
+    Link(if (file == null) "Choose image" else "Change image") { desk.documents.image(desk.user) }
+    val draft = suggestion
+    if (draft == null) {
+        Submit("Read image", file != null) {
+            val uri = requireNotNull(file)
+            val result = try { recognize { context.openGranted(uri) } }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { null }
+            require(result != null) { "Couldn’t read one clear total. Check access, try a smaller image or enter manually." }
+            suggestion = result
+        }
+    } else {
+        var credit by remember { mutableStateOf(draft.credit) }
+        var merchant by remember { mutableStateOf(draft.merchant) }
+        var amount by remember { mutableStateOf(draft.amount.rupees()) }
+        var ref by remember { mutableStateOf(draft.reference.orEmpty()) }
+        Picker(if (credit) "Credit" else "Debit", listOf("Debit", "Credit")) { credit = it == "Credit" }
+        Field("merchant", "Merchant or person", merchant, 120) { merchant = it }
+        Field("amount", "Amount (₹)", amount, 16) { amount = it }
+        Field("reference", "Reference", ref, 32) { ref = it }
+        val value = dev.expense.tracker.data.paise(amount)
+        if (desk.book.history.any { it.remote?.credit == credit && (it.amount == value ||
+                ref.isNotBlank() && it.reference.equals(ref, true)) })
+            Note("Possible match in Activity. Use Match existing in Inbox if this is a copy.")
+        Note("Check the payment date, method and funding account in Inbox before confirming.")
+        Submit("Save to Inbox", value != null && merchant.isNotBlank(), close) {
+            desk.mobile.saveImage(desk.user, draft.copy(credit = credit, merchant = merchant.trim(),
+                amount = requireNotNull(value), reference = ref.trim().uppercase().ifBlank { null }))
         }
     }
 }

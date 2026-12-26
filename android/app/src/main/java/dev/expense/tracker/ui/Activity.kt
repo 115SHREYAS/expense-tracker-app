@@ -143,6 +143,7 @@ fun ActivityPage(model: TrackerViewModel, entries: List<Entry>, count: Int, inbo
         LazyColumn(Modifier.fillMaxSize().testTag("activity-list"), state = list,
             contentPadding = PaddingValues(bottom = endPadding)) {
             if (desk != null) item {
+                Link("Receipt or screenshot") { desk.open(Scan()) }
                 PairRow({ Link("Import statement", it) { desk.open(ImportFile()) } },
                     { Link("Export CSV", it) { desk.open(ExportFile()) } })
                 DividerLine()
@@ -190,7 +191,7 @@ fun Inbox(rows: List<Draft>, model: TrackerViewModel, demo: Boolean, back: () ->
                 Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Review payment") { review(draft.id) }
                     .padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(draft.merchant, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        Text(draft.merchant.ifBlank { "Image payment" }, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                         if (!largeText) Amount(if (draft.credit) draft.amount else -draft.amount, true)
                     }
                     if (largeText) Amount(if (draft.credit) draft.amount else -draft.amount, true)

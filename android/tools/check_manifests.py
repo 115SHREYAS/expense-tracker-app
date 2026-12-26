@@ -30,6 +30,8 @@ def check(variant):
         if not ok:
             raise SystemExit(f"{variant} failed the {what} check")
 
+    require(not any((name or "").startswith("com.google.android.datatransport.") for name in components),
+            "offline OCR")
     widget = components.get("dev.expense.tracker.ExpenseWidget")
     tile = components.get("dev.expense.tracker.ExpenseTile")
     require(widget is not None and widget.get(ANDROID + "exported") == "false", "private widget")

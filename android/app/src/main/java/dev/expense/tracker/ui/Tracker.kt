@@ -242,6 +242,14 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
             }
         }
     }
+    LaunchedEffect(model.shared) {
+        val (owner, file) = model.shared ?: return@LaunchedEffect
+        model.shared = null
+        if (desk != null && desk.user.generation == owner && editor == null) {
+            tab = Tab.Activity
+            desk.open(if (file.image) Scan(file.uri) else ImportFile(file = file.uri))
+        } else mobile?.message?.value = "Close the editor and share again from your ledger."
+    }
     val pages = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
     val drafts = if (user == null) data?.inbox.orEmpty() else online?.inbox?.drafts.orEmpty()

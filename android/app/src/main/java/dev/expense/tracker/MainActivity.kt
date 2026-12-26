@@ -28,6 +28,10 @@ class MainActivity : FragmentActivity() {
     private fun accept(intent: android.content.Intent) {
         when (intent.action) {
             "dev.expense.PLAN" -> model.shortcut = "plan"
+            android.content.Intent.ACTION_SEND -> {
+                model.share(dev.expense.tracker.capture.sharedFile(intent))
+                setIntent(android.content.Intent(this, MainActivity::class.java))
+            }
             QUICK_ADD -> model.shortcut = "add"
         }
     }
