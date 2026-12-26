@@ -1,5 +1,53 @@
 # Android verification
 
+## Personal capture beta · 0.3.0 · 26 December 2026
+
+Version code 5. All records, senders and account credentials were synthetic. The connected capture journey used Android 15, API 35, x86_64, the disposable Expense_API_35 emulator at 360 × 800 dp with host graphics and the Worker routes backed by temporary Miniflare D1. No real provider apps, phones, production database or deployment were involved. See the [Android guide](README.md) for setup and commands.
+
+### What the tests established
+
+- The first new D1 regression failed on the original create route. Two request IDs for the same account, direction, ₹600 and reference `00075918` returned different transaction IDs. The fixed route checks the identity inside the ledger’s version-guarded change. A competing write rolls back the batch and the create retries against the new version. A stale statement preview requires another preview. An exact match keeps the original claim IDs and settlements. Ambiguous captured creates return HTTP 422 to the phone for review.
+- On personalDebug the test started with capture off, selected Samsung Wallet in the settings sheet, paused and resumed, then enabled HDFC and Google Pay through the repository. Two test notifications and one incoming emulator SMS became one draft. The test saved its UUID before approval. The app was offline when it confirmed the ₹600 dinner split with Asha. A new process recovered the same ID and unchanged spending. D1 still had zero payments.
+- With the launcher in front, reconnecting the loopback route let WorkManager post exactly one dinner. The original UUID matched the transaction hash. A repeated dinner alert produced no new payment. The test classified a ₹100 Google Pay credit as a repayment against Asha’s share. Both the emulator and the cookie-authenticated web API showed ₹300 spending, −₹500 bank change, ₹200 owed and ₹0 income. The subsequent HDFC statement preview recognized both rows as duplicates. Committing it left the totals and two transactions intact.
+- The full nine-stage capture run also exercised a Samsung Wallet notification missing both account and method. Confirm required a method. Edit exposed the date. Match existing closed the draft against the loaded dinner. Ignore removed a simulated card draft, Clear drafts emptied the remaining Inbox and the web totals and count stayed unchanged.
+- The harness revoked the listener, SMS and notification permissions. Manual Add still opened. Server session expiry prompted sign-in. Another user saw an empty ledger and no opted-in sources. Sign-out removed their server session.
+- All 22 Android host tests passed, including a schema 1 to 2 migration that kept a cached snapshot and unsent request. The eight-stage Play journey also preserved the manual ₹600.01 split through offline restart and reconnect, detected a stale category edit and kept the web version. The five shared UI tests passed on both debug variants. A sixth personalDebug test sent synthetic alerts through the system notification listener. Host coverage includes the six dinner source orders, weak matches, distinct references, exact paise, credits and a concurrent Room burst with 25 distinct references sent twice. Reopening the database recovered 25 drafts, and four competing approvals queued one request. A copied ciphertext could not be opened for a different user. Host encryption tests use a test AES key. The connected emulator journey used Android Keystore.
+- Reviewed the 360 and 412 dp demo Inbox renders across light, dark and 140% text, plus compact Overview and large-text Activity. The four Overview baselines matched unchanged. The animated tabs and translucent Add overlay passed the existing checks. PersonalDebug lint reported zero errors and nine warnings, including one new URI helper suggestion.
+
+All 67 backend and statement checks passed. The final cloud test run covered 8 statement tests, 6 Worker and migration tests and 34 D1 tests, including the six new capture regressions. The separate backend suite passed 19 tests. The Worker TypeScript check passed. In the concurrent import test one commit succeeded, the other needed a new preview, and the new preview recognized the duplicate.
+
+### Synthetic source coverage
+
+| Source | Evidence in this build |
+| --- | --- |
+| Samsung Pay / Samsung Wallet | UPI dinner in connected Inbox, normalized to Samsung Wallet. Contactless card paired with SBI in demo. |
+| HDFC | Connected notification and SMS from emulator sender 5550 grouped with the dinner. Matching web statement rows skipped. |
+| SBI | Simulated card debit with leading-zero reference through the demo listener. |
+| Google Pay | Connected UPI repayment and demo credit classification. |
+| PhonePe | Simulated UPI debit and leading-zero UTR through the demo listener. |
+| Paytm | Simulated UPI debit with RRN through the demo listener. |
+| BHIM | Simulated UPI debit through the demo listener. |
+| ICICI | Synthetic card notification and SMS parser inputs on host. |
+| Axis | Synthetic card notification and SMS parser inputs, plus treatment hints on host. |
+| SBI Card | Synthetic card notification and SMS parser inputs on host. |
+| Amex | Synthetic card notification and SMS parser inputs on host. |
+
+The notification sender uses this app’s test channel and a fixture identifier. Provider package names, bank sender codes and real message formats remain unverified. The parser is deliberately narrow. It accepts one currency amount, a supported direction and a merchant. SMS tests use single-part messages. Android delivery, redaction, grouping and missed-alert behavior can differ on real devices. The app uses the delivery time and treats the last four account digits as a hint. Weak repeats without a usable reference or account suffix can appear as separate drafts. Confirm the account and date. Match existing operates on loaded rows. ATM, card payoff, transfer and EMI suggestions still need web review.
+
+### Installers and remaining checks
+
+Built both debug apps and their instrumentation APKs, both unsigned releases, personalBenchmark and the benchmark runner. All five merged manifests and APKs passed the permission and code checks. The six negative cases rejected SMS receive/read, notification posting, contacts, accessibility and listener access on Play. Only personalDebug contains the listener, SMS receiver and provider adapters. Neither release includes alert replay. The benchmark runner was built without running timing measurements.
+
+Both copies match their respective Gradle outputs and passed APK Signature Scheme v2 verification. Earlier installers remain in place.
+
+| File under `E:\expense-android-tools` | SHA-256 |
+| --- | --- |
+| `ExpenseTracker-0.3.0-PlayDebug.apk` | `2C5DF6AA76DF1C94ECD27980D7D2CADAE95A9D2911E4C580603100C87E952CBC` |
+| `ExpenseTracker-0.3.0-PersonalDebug-EmulatorOnly.apk` | `72FD151AEE97F7019032D3224022C033807E0848AB510E7842E9B330A4EF252F` |
+
+Keep personalDebug on the disposable emulator. Physical sign-off remains open for a compatible Galaxy with Samsung Wallet UPI and contactless card payments, a second Android phone, Play Protect installation of playDebug, permission denial and redaction, reboot and battery saver, biometric unlock, TalkBack, touch targets and haptics. The emulator runs do not establish the roadmap’s physical 60 Hz and 120 Hz startup, input or frame targets. Test 10,000 entries and 250 drafts with and without sync, including a 50-alert burst, on release-like hardware before claiming those targets.
+
+
 ## Add transaction overlay · 0.2.2 · 26 December 2026
 
 The phone build is `ExpenseTracker-0.2.2-PlayDebug.apk` (version code 4). Android's `apksigner` verified its v2 signature. The copy matches the build output with SHA-256 `BF7BBC70B5FABE098DA2E52AB1400152B117B9F134E49BE900DB0530D1B55AFC`. The previous installers remain unchanged.

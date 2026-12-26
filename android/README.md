@@ -31,6 +31,19 @@ The Worker accepts the Android header only on specific routes, rejects browser c
 
 Release builds require an explicit HTTPS origin, for example `-PexpenseServer=https://ledger.example.test/`. Without one they show a configuration message. Debug APKs always use loopback. No build here needs live financial data.
 
+## Personal capture beta · 0.3.0
+
+Use **personalDebug only on the disposable emulator**. The connected controls require an emulator with a local loopback ledger and a synthetic address ending in `@example.test`. Neither Play build nor either release includes the listener, SMS receiver or system permission prompts. Keep Play Protect enabled. Use playDebug for manual entry and the offline demo without these permissions.
+
+1. Sign in, set up a bank account, then open **Activity → Inbox → Manage capture**. Capture starts off. Select payment apps and banks for notifications and select bank SMS senders separately. Android grants broad notification access and delivers incoming SMS. The app checks the package or sender and your choices before parsing locally. It never queries SMS history. Android may redact or withhold alerts.
+2. Grant only the channels you want in Android settings. The optional Inbox notice contains no payment details. **Pause capture** stops both paths. Uncheck sources or revoke access in Android settings to stop a channel. Manual entry stays available. Check the last capture time and use **Clear drafts** to remove unapproved items. Clearing leaves queued payments alone.
+3. Review grouped alerts in Inbox. Select the funding account yourself, check the date and method, and use **Edit** for the reference, date or app. A masked suffix is only a hint. **Split equally** accepts names separated by commas. Choose a credit type explicitly. Repayment applies to one synced share, and a refund needs the original expense. Check transfers, card payoffs and EMI on the web before treating them as expenses.
+4. **Confirm** queues a structured transaction. **Match existing** closes the draft against a payment with the same amount and direction in the loaded Activity rows. Load more or change filters first if needed. This is a local decision and leaves the web payment untouched. **Ignore** removes the draft. A possible duplicate rejected during sync returns to Inbox for review.
+
+Room schema 2 adds an encrypted Inbox per server and user. AES-GCM uses a separate Android Keystore key, a fresh IV and the owner as authenticated data. The Inbox holds structured fields, source preferences, the most recent capture time and up to 512 decided payment identities to suppress repeats. The original alert body stays out of app storage, logs and requests. The app uses the alert receipt time in India. Check the transaction date when reviewing delayed alerts. Unapproved drafts stay on the device. Confirm moves the draft to an encrypted waiting list and puts the approved fields into the existing Room queue in one transaction. As with manual entry, that queue and synced ledger cache use app sandbox storage. A lost response reuses the saved UUID. Sign-out and expiry stop capture. The same user can recover their drafts after signing in and must opt in again. A locked biometric session does not capture.
+
+The Worker compares user, account, direction, integer paise and a case-normalized reference with leading zeros intact. A candidate token has 6–32 ASCII letters, digits or hyphens, starts with a letter or digit and includes a nonzero digit. Distinct reliable references stay separate. A conflicting amount on the same reference needs review. A captured payment with weak evidence near a same-amount payment on that account returns to Inbox. A matching statement row counts as a duplicate, preserving the original split and repayments. If another write wins during preview, refresh the statement preview. See [verification](VERIFICATION.md) for the exact synthetic coverage.
+
 ## Offline capture demo
 
 For a phone, use the **playDebug** APK built after the notification listener was moved to personalDebug. It can replay every sample from the Inbox without reading device notifications or SMS. Keep Play Protect enabled. [Google's warning guide](https://developers.google.com/android/play-protect/warning-dev-guidance?hl=en) explains why even declaring a listener can trigger an installation block. Reserve personalDebug for the disposable emulator.
@@ -56,7 +69,7 @@ python -B tools/test_manifests.py
 
 | Build | Application ID | Capture capabilities |
 | --- | --- | --- |
-| personalDebug | dev.expense.tracker.personal.debug | Replay, own test notifications and one exact emulator SMS |
+| personalDebug | dev.expense.tracker.personal.debug | Local emulator capture, source selection, demo replay and test sender |
 | playDebug | dev.expense.tracker.debug | Offline replay only. No notification listener, notification permission or SMS |
 | personalRelease / playRelease | dev.expense.tracker.personal / dev.expense.tracker | HTTPS ledger when configured, no injection, listener or SMS |
 | personalBenchmark | dev.expense.tracker.personal.benchmark | Non-debuggable, shell-profileable test target. Fixed burst receiver guarded by DUMP |
@@ -75,15 +88,15 @@ The first command includes Room isolation, amount conversion, parser, duplicate 
 
 For the real keyboard check, install playDebug and sign out on the disposable 320 dpi Expense_API_35 emulator. Run `python -B tools/emulator_keyboard.py emulator-5554`. Inspect the four Add screens under `app/build/keyboard`. The script temporarily changes the display size, theme, keyboard visibility and font scale and restores them on exit.
 
-Both instrumentation suites exercise the demo, manual entry, search, privacy, theme selection, split review, credit classification and dismissal. Only personalDebug has a system notification test. It requires optional access. Use a **disposable API 35 AVD without accounts or personal messages**. Android notification access is broad. The listener only handles this package's test channel, maps an allowlisted token to a local fixture and ignores other packages and group summaries. The SMS receiver only accepts sender 5550 and the exact fixture text. Neither path logs or stores raw messages. Revoking permissions leaves manual entry and replay available.
+Both instrumentation suites exercise the demo, manual entry, search, privacy, theme selection, split review, credit classification and dismissal. Only personalDebug has a system notification test. It requires optional access. Use a **disposable API 35 AVD without accounts or personal messages**. Android notification access is broad. In the offline demo the listener only accepts this package’s sample channel and a known fixture token. The demo SMS receiver requires sender 5550 and the exact fixture text. Connected capture adds the selected package and bank sender allowlists and rejects group summaries. Neither path logs or stores raw messages. Revoking permissions leaves manual entry and replay available.
 
 ```sh
 sdkmanager "emulator" "platform-tools" "system-images;android-35;default;x86_64"
 avdmanager create avd -n Expense_API_35 -k "system-images;android-35;default;x86_64" -d pixel_4
-emulator -avd Expense_API_35 -no-snapshot
+emulator -avd Expense_API_35 -no-snapshot -gpu host
 ```
 
-After boot, use the serial from `adb devices`. Install personalDebug first. The following script restarts the app on the test AVD, grants temporary access, uses the UI to post a Samsung Pay test notification, sends the matching SMS using the emulator console, replays the HDFC bank notification and compares the draft count and spending. It revokes any permissions it added.
+For automated runs on Windows, stop Gradle first and add `-no-window` to the emulator command. Keep Gradle builds and emulator tests sequential on low-memory machines. After boot, use the serial from `adb devices`. Install personalDebug first. The following script restarts the app on the test AVD, grants temporary access, uses the UI to post a Samsung Pay test notification, sends the matching SMS using the emulator console, replays the HDFC bank notification and compares the draft count and spending. It revokes any permissions it added.
 
 ```sh
 python tools/emulator_capture.py emulator-5554
@@ -101,7 +114,7 @@ adb shell cmd notification disallow_listener dev.expense.tracker.personal.debug/
 adb shell pm revoke dev.expense.tracker.personal.debug android.permission.POST_NOTIFICATIONS
 ```
 
-For a manual SMS check, grant RECEIVE_SMS to personalDebug on that emulator, sign in, open Inbox and run the console command below. Revoke RECEIVE_SMS after the test.
+For a manual SMS check, grant RECEIVE_SMS to personalDebug on that emulator and open the offline demo Inbox. For the connected test account, select HDFC under Incoming bank SMS first. Run the console command below. Revoke RECEIVE_SMS after the test.
 
 ```sh
 adb emu sms send 5550 "INR 600 debited A/c XX4321 at Kaveri Restaurant via UPI Ref DEMO-001"
@@ -116,6 +129,14 @@ npx --no-install tsx edge/tests/android-journey.ts emulator-5554
 ```
 
 It starts the Worker’s Express routes with a temporary Miniflare D1 database. Each step launches a fresh instrumentation process. It disconnects the emulator, saves an equal split and checks the offline queue after a force-stop. It starts the app offline, presses Home and restores the connection. The script waits for the transaction in D1 before opening the app again, then compares Android with the web API using a web cookie. It also exercises a stale category change, expiry, a different user and logout. The packaged Worker test in `npm run cloud:test` covers password reset, replaying a create and header isolation.
+
+For the connected capture journey, install personalDebug and its test APK on the same disposable emulator. Use a fresh test sandbox without existing grants. From `backend/` run
+
+```sh
+npx --no-install tsx edge/tests/android-journey.ts emulator-5554 capture
+```
+
+This clears only the emulator’s personalDebug app data, grants temporary access and sends test notifications and an emulator SMS. It checks grouping, an offline approval and process restart, WorkManager retry, repayment, a cookie-authenticated HDFC statement import, incomplete details, local matching and dismissal, clearing drafts, revocation, expiry, account switching and logout. It removes temporary access and the port mapping on exit. The harness is outside the APK. It never needs a real provider app or production database.
 
 ## Benchmarks
 
@@ -146,4 +167,4 @@ adb pull /storage/emulated/0/Android/media/dev.expense.benchmark benchmark/build
 - `app/src/benchmark` and `benchmark/` contain the fixed burst workload and Macrobenchmark tests.
 - The mark, sunset and Lucide paths follow the existing web app. Geist and Geist Mono are the web font subsets converted from WOFF2 to TrueType. See `licenses/`.
 
-The `sync` package contains the Room cache, Retrofit API, WorkManager retry logic and Keystore session handling. Statement imports, production capture and Play distribution remain future work.
+The `sync` package contains the Room cache, Retrofit API, WorkManager retry logic and Keystore session handling. The capture journey imports through the web API. Android statement import, production capture and Play distribution remain future work.

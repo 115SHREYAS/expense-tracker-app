@@ -2,7 +2,7 @@
 
 Build a new **Kotlin + Jetpack Compose** app for personal use first, then release it on Google Play. Start from an empty Android project. Share the hosted Cloudflare Worker, D1 ledger and web design language. Leave the earlier mobile projects retired.
 
-**Status — Phase 2 in local verification.** The [Android app](../android/README.md) includes a demo and a connected ledger. See [verification](../android/VERIFICATION.md) for tested journeys and outstanding device checks. The [existing test baseline](#existing-test-baseline) covers the web app and API. Apply the [performance targets](#performance-targets) to each journey as it becomes available.
+**Status — Phase 3 in local verification.** The [Android app](../android/README.md) includes a demo, a connected ledger and optional capture for synthetic accounts on a disposable emulator. See [verification](../android/VERIFICATION.md) for tested journeys and outstanding device checks. The [existing test baseline](#existing-test-baseline) covers the web app and API. Apply the [performance targets](#performance-targets) to each journey as it becomes available.
 
 | Phase | Milestone | What you can try |
 | --- | --- | --- |
@@ -133,4 +133,4 @@ npm --prefix backend run cloud:test
 npm --prefix backend test
 ```
 
-A separate local D1 experiment confirmed that the [create endpoint](../backend/edge/transactions.ts) accepts both Samsung Wallet UPI and card entries, preserves a leading-zero reference and returns the same entry on a retry. A subsequent HDFC import flagged the UPI copy as pending. **Two creates with different request IDs and the same payment reference produced two expenses.** Add a regression test for this case before enabling capture writes in Phase 3. Device capture and Android performance still need measurement.
+A separate local D1 experiment confirmed that the [create endpoint](../backend/edge/transactions.ts) accepts both Samsung Wallet UPI and card entries, preserves a leading-zero reference and returns the same entry on a retry. Before Phase 3, a subsequent HDFC import flagged the UPI copy as pending. The current Worker skips an exact match. The original experiment also produced two expenses for different request IDs with the same payment identity. [Phase 3 regression tests](../backend/edge/tests/capture.test.ts) now cover that failure, concurrent devices, import races and preserving the original split. Device capture and Android performance still need measurement.
