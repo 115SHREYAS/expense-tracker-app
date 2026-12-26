@@ -19,6 +19,15 @@ interface WorkerApi {
     @POST("{path}")
     suspend fun post(@Path(value = "path", encoded = true) path: String, @Body body: RequestBody): retrofit2.Response<ResponseBody>
 
+    @PUT("{path}")
+    suspend fun put(@Path(value = "path", encoded = true) path: String, @Body body: RequestBody): retrofit2.Response<ResponseBody>
+
+    @HTTP(method = "DELETE", path = "{path}", hasBody = true)
+    suspend fun remove(@Path(value = "path", encoded = true) path: String, @Body body: RequestBody): retrofit2.Response<ResponseBody>
+
+    @GET("transactions/export")
+    suspend fun export(@QueryMap query: Map<String, String>): retrofit2.Response<ResponseBody>
+
     @PATCH("transactions/{id}")
     suspend fun patch(@Path("id") id: String, @Body body: RequestBody): retrofit2.Response<ResponseBody>
 }
@@ -50,6 +59,11 @@ suspend fun WorkerApi.read(path: String, query: Map<String, String> = emptyMap()
 
 suspend fun WorkerApi.send(path: String, body: String, edit: String? = null): JsonObject {
     val response = if (edit != null) patch(edit, body.jsonBody()) else post(path, body.jsonBody())
+    return response.result()
+}
+
+fun retrofit2.Response<ResponseBody>.result(): JsonObject {
+    val response = this
     if (!response.isSuccessful) throw retrofit2.HttpException(response)
     return response.body()?.use { json(it.string()) } ?: if (response.code() == 204) JsonObject()
         else throw IOException("Missing response")
@@ -66,6 +80,7 @@ data class PaymentInput(
     val accountId: String, val categoryId: String?, val income: Boolean,
     val method: String, val app: String?, val reference: String?, val people: List<String>,
     val captured: Boolean = false, val claimId: String? = null, val refundId: String? = null,
+    val treatment: Fields? = null,
 ) {
     // The web assigns the first spare paise to the payer, then follows participant order.
     fun shares() = people.mapIndexed { index, person ->
@@ -78,7 +93,7 @@ data class PaymentInput(
         require(people.size <= 100 && people.all { it.isNotBlank() && it.length <= 160 })
         require(people.distinctBy { java.text.Normalizer.normalize(it, java.text.Normalizer.Form.NFC)
             .trim().replace(Regex("\\s+"), " ").lowercase() }.size == people.size)
-        require(amount > people.size)
+        require(amount > people.size && !(captured && treatment != null))
         val claims = shares().map { (person, part) -> mapOf("person" to person.trim(), "amount" to part.rupees()) }
         return Gson().toJson(mapOf(
             "requestId" to id, "date" to date.toString(), "amount" to amount.rupees(),
@@ -86,13 +101,16 @@ data class PaymentInput(
             "accountId" to accountId, "categoryId" to categoryId, "paymentMode" to method,
             "app" to app, "reference" to reference,
             "captured" to true.takeIf { captured },
-            "action" to when {
+            "action" to (treatment ?: when {
                 claimId != null -> mapOf("kind" to "SETTLEMENT", "allocations" to listOf(
                     mapOf("claimId" to claimId, "amount" to amount.rupees())))
                 refundId != null -> mapOf("kind" to "REFUND", "linkedId" to refundId)
                 income -> mapOf("kind" to "INCOME")
                 else -> mapOf("kind" to "EXPENSE", "claims" to claims)
-            },
+            }),
         ))
     }
 }
+fun retrofit2.HttpException.ledgerMessage(): String = runCatching {
+    response()?.errorBody()?.use { json(it.string()).text("error") }
+}.getOrNull() ?: "Couldn’t save. Refresh and check the details."

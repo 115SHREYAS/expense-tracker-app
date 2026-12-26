@@ -37,7 +37,7 @@ private fun onSaved(back: () -> Unit): () -> Unit {
 }
 
 @Composable
-private fun Field(tag: String, label: String, value: String, max: Int, change: (String) -> Unit) {
+internal fun Field(tag: String, label: String, value: String, max: Int, change: (String) -> Unit) {
     val numeric = tag == "amount" || tag == "opening"
     OutlinedTextField(value, { change(it.take(max)) }, Modifier.fillMaxWidth().testTag(tag),
         label = { Text(label) }, singleLine = true, shape = corner,
@@ -45,7 +45,7 @@ private fun Field(tag: String, label: String, value: String, max: Int, change: (
 }
 
 @Composable
-private fun Editor(title: String, back: () -> Unit, privacy: () -> Unit, fields: @Composable ColumnScope.() -> Unit) {
+internal fun Editor(title: String, back: () -> Unit, privacy: () -> Unit, fields: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -253,6 +253,7 @@ fun AccountForm(mobile: MobileLedger, user: Profile, privacy: () -> Unit, back: 
     Editor("New account", back, privacy) {
         Field("accountName", "Account name", name, 160) { name = it }
         Picker(type, listOf("BANK", "CARD", "CASH", "WALLET", "INVESTMENT", "LOAN")) { type = it }
+        Note("Use positive debt for a card or loan. Leave both fields blank to set up later.")
         Field("opening", "Opening balance (₹)", balance, 16) { balance = it }
         Field("date", "Date (YYYY-MM-DD)", date, 10) { date = it }
         if (error.isNotEmpty()) Text(error, color = colors.error)
@@ -261,12 +262,12 @@ fun AccountForm(mobile: MobileLedger, user: Profile, privacy: () -> Unit, back: 
                 require(Regex("-?[0-9]{1,12}([.][0-9]{1,2})?").matches(balance))
                 balance.toBigDecimal().movePointRight(2).longValueExact()
             }.getOrNull()
-            if (amount == null || !runCatching { LocalDate.parse(date) <= indianDay() }.getOrDefault(false)) {
+            if (!(balance.isBlank() && date.isBlank()) && (amount == null || !runCatching { LocalDate.parse(date) <= indianDay() }.getOrDefault(false))) {
                 error = "Check the balance and enter a date no later than today."
             } else {
                 busy = true
                 scope.launch {
-                    if (mobile.account(user, name.trim(), type, amount, date)) saved()
+                    if (mobile.account(user, name.trim(), type, amount, date.ifBlank { null })) saved()
                     else error = "Check the connection and choose a unique account name."
                     busy = false
                 }

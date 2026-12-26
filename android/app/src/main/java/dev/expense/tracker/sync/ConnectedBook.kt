@@ -9,12 +9,16 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 data class Option(val id: String, val name: String)
-data class Bank(val choice: Option, val balance: Long?, val change: Long, val type: String)
-data class Budget(val name: String, val spent: Long, val limit: Long)
+data class Bank(val choice: Option, val balance: Long?, val change: Long, val type: String,
+                val opening: Long?, val start: String?, val verified: Verified?,
+                val ranges: List<BankRange>, val statements: List<Statement>)
+data class Budget(val name: String, val spent: Long, val limit: Long, val id: String = "", val categoryId: String = "")
 data class Due(val title: String, val amount: Long)
 data class RemoteRow(
     val revision: Int, val account: String?, val method: String?, val kind: String, val credit: Boolean,
     val personal: Long, val claims: List<Pair<String, Long>>, val editable: Boolean,
+    val accountId: String?, val categoryId: String?, val scheduleId: String?, val undo: Boolean,
+    val externalBill: String?, val counter: String?, val linked: String?, val splits: List<Pair<String, Long>>,
 )
 
 data class Receivable(val id: String, val person: String, val remaining: Long, val bill: String)
@@ -24,6 +28,8 @@ data class ConnectedBook(
     val people: Map<String, Long>, val friends: List<String>, val budgets: List<Budget>,
     val upcoming: List<Due>, val rows: List<Entry>, val total: Int, val next: Int?,
     val waiting: List<Change>, val filter: Filter,
+    val savedFriends: List<Option>, val settlements: List<Settlement>, val forecasts: List<Forecast>,
+    val goals: List<Goal>, val asOf: LocalDate,
     val claims: List<Receivable> = emptyList(), val inbox: InboxState = InboxState(),
 )
 
@@ -37,12 +43,15 @@ fun Period.range(now: LocalDate): Pair<LocalDate, LocalDate> = when (this) {
 
 private fun JsonObject.choice() = Option(get("id").asString, get("name").asString)
 private fun JsonObject.nameOf(key: String) = get(key)?.takeIf { it.isJsonObject }?.asJsonObject?.text("name")
-private fun JsonObject.entry(): Entry {
+fun JsonObject.entry(): Entry {
     val treatment = get("kind").asString
     val credit = text("type") == "CREDIT"
     val remote = RemoteRow(
         get("revision").asInt, nameOf("account"), text("paymentMode"), treatment, credit, pa("personalAmount"),
         list("claims").map { it.get("person").asString to it.pa("amount") }, !get("isSplit").asBoolean,
+        text("accountId"), text("categoryId"), text("scheduleId"), text("previousKind") != null,
+        text("externalBill"), nameOf("counter"), get("linked")?.takeIf { it.isJsonObject }?.asJsonObject?.text("description"),
+        list("splits").map { it.nameOf("category").orEmpty() to it.pa("amount") },
     )
     val category = when (treatment) {
         "EXPENSE", "REFUND", "FRIEND" -> nameOf("category") ?: if (remote.editable) "Uncategorized" else "Multiple categories"
@@ -73,19 +82,40 @@ fun connectedBook(records: List<Cache>, changes: List<Change>, filter: Filter): 
         if (yearly) first.plusMonths(index).format(monthLabel) else first.plusDays(index).format(dayLabel)
     }
     val summary = Summary(totals.pa("totalExpense"), totals.pa("totalIncome"), totals.pa("bankChange"),
-        ledger.pa("toCollect"), trend.toList(), ticks, emptyMap(), overview.list("recent").map { it.entry() })
+        ledger.pa("toCollect"), trend.toList(), ticks,
+        overview.list("categories").groupBy { it.text("categoryName").orEmpty() }.mapValues { (_, items) -> items.sumOf { it.pa("total") } },
+        overview.list("recent").map { it.entry() })
     val accounts = ledger.list("accounts").map {
-        Bank(it.choice(), it.text("balance")?.let { _ -> it.pa("balance") }, it.pa("change"), it.get("type").asString)
+        Bank(it.choice(), it.text("balance")?.let { _ -> it.pa("balance") }, it.pa("change"), it.get("type").asString,
+            it.text("opening")?.let { _ -> it.pa("opening") }, it.text("openedOn")?.take(10),
+            it.get("verified")?.takeIf { v -> v.isJsonObject }?.asJsonObject?.let { v ->
+                Verified(v.text("date")!!, v.pa("balance"), v.get("stale").asBoolean)
+            }, it.list("ranges").map { r -> BankRange(r.text("source")!!, r.text("firstDay")!!,
+                r.text("lastDay")!!, r.pa("opening"), r.pa("balance")) },
+            it.list("statements").map { s -> Statement(s.text("closing")!!, s.text("due")!!, s.pa("total"),
+                s.pa("minimum"), s.pa("paid"), s.pa("remaining"), s.pa("outstanding")) })
     }
     val people = ledger.list("claims").groupBy { it.get("person").asString }.mapValues { (_, claims) ->
         claims.sumOf { if (it.get("receivable").asBoolean) it.pa("remaining") else -it.pa("remaining") }
     }
     val budgets = home.getAsJsonObject("budgets").list("budgets").map {
-        Budget(it.get("categoryName").asString, it.pa("spent"), it.pa("amount"))
+        Budget(it.get("categoryName").asString, it.pa("spent"), it.pa("amount"), it.text("id").orEmpty(), it.text("categoryId").orEmpty())
     }
     val upcoming = ledger.list("schedules").filter { it.text("next") != null }.sortedBy { it.text("next") }.map {
         val due = LocalDate.parse(it.get("next").asString.take(10)).format(dayLabel)
         Due("${it.text("name") ?: it.text("description") ?: "Payment"} due $due", it.pa("amount"))
+    }
+    val obligations = ledger.list("claims").filter { it.text("id") != null }.map {
+        Obligation(it.text("id")!!, it.text("person")!!, it.text("bill").orEmpty(), it.pa("remaining"),
+            it.get("receivable").asBoolean, it.text("date").orEmpty().take(10),
+            it.list("receipts").map { r -> Option(r.text("id")!!, money(r.pa("amount"))) })
+    }
+    val settlements = obligations.groupBy { personKey(it.person) }.values.map { Settlement(it.first().person, it) }
+    val forecasts = ledger.list("schedules").map {
+        Forecast(it.choice(), it.text("start")!!.take(10), it.text("months")?.toInt(), it.pa("amount"), it.text("next")?.take(10))
+    }
+    val goals = home.list("goals").map {
+        Goal(it.choice(), it.pa("savedAmount"), it.pa("targetAmount"), it.text("targetDate"), it.text("color")!!)
     }
     val pages = records.filter { it.key == filter.key }.map { json(it.json) }
     val rows = pages.flatMap { it.list("transactions") }.distinctBy { it.text("id") }.map { it.entry() }
@@ -93,6 +123,7 @@ fun connectedBook(records: List<Cache>, changes: List<Change>, filter: Filter): 
     return ConnectedBook(Dashboard(period, summary, emptyMap()), accounts, home.list("categories").map { it.choice() },
         people, ledger.list("friends").map { it.get("name").asString }, budgets, upcoming, rows, total,
         (pages.size + 1).takeIf { pages.size < (pages.lastOrNull()?.get("totalPages")?.asInt ?: 0) }, changes, filter,
+        ledger.list("friends").map { it.choice() }, settlements, forecasts, goals, LocalDate.parse(home.text("today")),
         ledger.list("claims").filter { it.text("id") != null && it.get("receivable").asBoolean && it.pa("remaining") > 0 }
-            .map { Receivable(it.get("id").asString, it.get("person").asString, it.pa("remaining"), it.text("description").orEmpty()) })
+            .map { Receivable(it.get("id").asString, it.get("person").asString, it.pa("remaining"), it.text("bill").orEmpty()) })
 }

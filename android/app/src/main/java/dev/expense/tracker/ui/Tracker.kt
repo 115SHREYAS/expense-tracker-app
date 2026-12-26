@@ -226,6 +226,11 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
     var tab by rememberSaveable { mutableStateOf(Tab.Overview) }
     var inbox by rememberSaveable { mutableStateOf(false) }
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
+    var task by remember { mutableStateOf<LedgerTask?>(null) }
+    val desk = if (online != null && mobile != null && user != null) Desk(online, mobile, user) {
+        task = it
+        editor = "ledger"
+    } else null
     val pages = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
     val drafts = if (user == null) data?.inbox.orEmpty() else online?.inbox?.drafts.orEmpty()
@@ -237,7 +242,7 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
     }
     val back = {
         when {
-            editor != null -> editor = null
+            editor != null -> { editor = null; task = null }
             inbox -> inbox = false
             else -> navigate(Tab.Overview)
         }
@@ -246,7 +251,7 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
     val add = { editor = if (online?.accounts?.isEmpty() == true) "account" else "new" }
     val openInbox = { navigate(Tab.Activity, true) }
     val row: @Composable (Entry) -> Unit = { entry ->
-        EntryRow(entry, online?.categories.orEmpty()) { category ->
+        EntryRow(entry, online?.categories.orEmpty(), desk) { category ->
             if (mobile != null && user != null && entry.remote != null) scope.launch {
                 mobile.categorize(user, entry.id, entry.remote.revision, entry.merchant, category)
             }
@@ -272,7 +277,9 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
         val endPadding = if (showAdd) buttonHeight + 14.dp else 0.dp
         Box(Modifier.weight(1f)) {
             val id = editor
-            if (id == "account" && mobile != null && user != null) {
+            if (id == "ledger" && task != null && desk != null) {
+                LedgerEditor(desk, requireNotNull(task), back, privacy)
+            } else if (id == "account" && mobile != null && user != null) {
                 AccountForm(mobile, user, privacy, back)
             } else if (id != null) {
                 val draft = drafts.find { it.id == id }
@@ -288,7 +295,8 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
                     }
                     Tab.Activity -> if (inbox) Inbox(drafts, model, user == null, back, user, online) { editor = it }
                         else ActivityPage(model, entries, drafts.size, openInbox, online, row, endPadding)
-                    else -> Secondary(tab, dashboard, entries, online, row, endPadding) { editor = "account" }
+                    else -> if (desk != null) LedgerTab(tab, desk, endPadding) { editor = "account" }
+                        else Secondary(tab, dashboard, entries, row, endPadding)
                 }
             }
             if (showAdd) {

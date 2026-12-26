@@ -65,6 +65,19 @@ fun Overview(board: Dashboard, count: Int, shortPage: Boolean, endPadding: Dp, c
         if (summary.recent.isEmpty()) Empty("No transactions", "Choose another period or add a transaction.")
         summary.recent.forEach { key(it.id) { row(it) } }
         Link("View all", Modifier.semantics { contentDescription = "View all activity" }) { go(Tab.Activity) }
+        if (summary.byCategory.isNotEmpty()) {
+            Section("By category")
+            val peak = summary.byCategory.values.maxOf { kotlin.math.abs(it) }.coerceAtLeast(1)
+            summary.byCategory.forEach { (name, amount) ->
+                SummaryRow(name, amount)
+                if (!privateAmounts.current) LinearProgressIndicator(
+                    progress = { kotlin.math.abs(amount.toFloat()) / peak },
+                    modifier = Modifier.fillMaxWidth().height(5.dp),
+                    color = if (amount < 0) colors.primary else chartColor, trackColor = colors.outlineVariant,
+                    gapSize = 0.dp, drawStopIndicator = {})
+            }
+            Spacer(Modifier.height(12.dp))
+        }
         if (connected == null || connected.budgets.isNotEmpty()) {
             Section(if (connected == null) "Budgets" else "This month’s budgets") { Link("Plan") { go(Tab.Plan) } }
             BudgetRows(summary, connected)
@@ -146,7 +159,12 @@ private fun Trend(summary: Summary, period: Period, shortPage: Boolean, choose: 
 @Composable
 fun BudgetRows(summary: Summary, connected: ConnectedBook? = null) {
     val items = connected?.budgets ?: budgets.map { (name, limit) -> Budget(name, summary.byCategory[name] ?: 0, limit) }
-    items.forEach { (name, spent, limit) ->
+    items.forEach { BudgetLine(it) }
+}
+
+@Composable
+fun BudgetLine(budget: Budget) {
+        val (name, spent, limit) = budget
         Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (largeText) Text(name, fontWeight = FontWeight.Medium)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -161,7 +179,6 @@ fun BudgetRows(summary: Summary, connected: ConnectedBook? = null) {
                     trackColor = colors.outlineVariant, gapSize = 0.dp, drawStopIndicator = {})
             }
         }
-    }
 }
 
 @Composable

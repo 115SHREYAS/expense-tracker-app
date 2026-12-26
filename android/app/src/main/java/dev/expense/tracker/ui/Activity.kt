@@ -36,7 +36,7 @@ fun InboxLink(count: Int, open: () -> Unit) {
 }
 
 @Composable
-fun EntryRow(entry: Entry, choices: List<Option>, choose: (Option) -> Unit) {
+fun EntryRow(entry: Entry, choices: List<Option>, desk: Desk? = null, choose: (Option) -> Unit) {
     val remote = entry.remote
     val stack = largeText || money(entry.amount).length > 13
     var expanded by rememberSaveable(entry.id) { mutableStateOf(false) }
@@ -66,10 +66,14 @@ fun EntryRow(entry: Entry, choices: List<Option>, choose: (Option) -> Unit) {
             Spacer(Modifier.height(8.dp))
             if (remote != null) {
                 Note(listOfNotNull(remote.account, remote.method, entry.app, entry.reference, entry.date.toString()).joinToString(" · "))
+                remote.counter?.let { Note("Other account · $it") }
+                remote.linked?.let { Note("Linked to $it") }
+                remote.splits.forEach { (name, amount) -> SummaryRow(name, amount) }
                 remote.claims.forEach { (name, amount) -> SummaryRow(name, amount) }
                 if (remote.editable) Picker("Change category", choices.map { it.name }) { name ->
                     choose(choices.first { it.name == name })
                 }
+                if (desk != null) Link("Edit or share") { desk.open(EditPayment(entry)) }
             } else Note(listOfNotNull(entry.account.label, entry.method.name, entry.app, entry.reference).joinToString(" · "))
             if (entry.split) {
                 Text("Split with Asha", fontWeight = FontWeight.Medium)
@@ -196,47 +200,36 @@ fun Inbox(rows: List<Draft>, model: TrackerViewModel, demo: Boolean, back: () ->
 }
 
 @Composable
-fun Secondary(tab: Tab, board: Dashboard, entries: List<Entry>, online: ConnectedBook?,
-              row: @Composable (Entry) -> Unit, endPadding: Dp, setup: () -> Unit) {
+fun Secondary(tab: Tab, board: Dashboard, entries: List<Entry>,
+              row: @Composable (Entry) -> Unit, endPadding: Dp) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = endPadding).padding(16.dp)) {
         when (tab) {
             Tab.Accounts -> {
-                Section("Balances") { if (online?.accounts?.isNotEmpty() == true) Link("New account", click = setup) }
+                Section("Balances")
                 board.balances.forEach { (account, balance) ->
                     SummaryRow(account.label, balance)
                     DividerLine()
                 }
-                online?.accounts?.forEach {
-                    SummaryRow(it.choice.name + if (it.balance == null) " · Change" else "", it.balance ?: it.change)
-                    DividerLine()
-                }
-                if (online?.accounts?.isEmpty() == true) Empty("No accounts", "Add your first account to record a payment.")
+
             }
             Tab.People -> {
                 Section("Owed to you") { Amount(board.summary.owed) }
-                if (online == null) {
-                    SummaryRow("Asha", board.summary.owed)
-                    DividerLine()
-                    Section("Recent splits and repayments")
-                    val shared = remember(entries) { entries.asSequence().filter { it.owed != 0L }.take(8).toList() }
-                    shared.forEach { row(it) }
-                } else {
-                    online.people.forEach { (name, balance) ->
-                        SummaryRow(if (balance < 0) "You owe $name" else name, kotlin.math.abs(balance))
-                    }
-                    if (online.people.isEmpty()) Empty("No shared expenses", "Split an expense when you add it.")
-                }
+                SummaryRow("Asha", board.summary.owed)
+                DividerLine()
+                Section("Recent splits and repayments")
+                val shared = remember(entries) { entries.asSequence().filter { it.owed != 0L }.take(8).toList() }
+                shared.forEach { row(it) }
+
             }
             Tab.Plan -> {
-                val upcoming = online?.upcoming ?: listOf(Due("Internet · 2 Dec", 89900))
+                val upcoming = listOf(Due("Internet · 2 Dec", 89900))
                 if (upcoming.isNotEmpty()) {
                     Section("Upcoming")
                     upcoming.forEach { SummaryRow(it.title, it.amount) }
                     DividerLine()
                 }
-                Section(if (online == null) "Budgets · ${board.period.label}" else "This month’s budgets")
-                BudgetRows(board.summary, online)
-                if (online?.budgets?.isEmpty() == true) Note("No budgets this month.")
+                Section("Budgets · ${board.period.label}")
+                BudgetRows(board.summary)
             }
             else -> Unit
         }
@@ -253,7 +246,7 @@ private fun FilterSheet(book: ConnectedBook, filter: Filter, close: () -> Unit, 
             val accounts = book.accounts.map { it.choice }
             FilterPicker("All accounts", accounts, draft.account) { draft = draft.copy(account = it) }
             FilterPicker("All categories", book.categories, draft.category) { draft = draft.copy(category = it) }
-            FilterPicker("All types", listOf("Expense", "Income", "Refund", "Transfer", "Pending", "Review").map {
+            FilterPicker("All types", listOf("Expense", "Income", "Refund", "Transfer", "Pending", "Review", "Matched", "Settlement", "Friend").map {
                 Option(it.uppercase(), it)
             }, draft.kind) { draft = draft.copy(kind = it) }
             Action("Apply filters", Modifier.fillMaxWidth()) { apply(draft); close() }

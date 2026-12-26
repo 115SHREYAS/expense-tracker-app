@@ -234,6 +234,34 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
             enqueue(user, Change(user.id, UUID.randomUUID().toString(), "$merchant → ${category.name}", body, id))
         }
 
+    suspend fun edit(user: Profile, entry: dev.expense.tracker.data.Entry, fields: Fields) =
+        withContext(Dispatchers.IO) {
+            enqueue(user, Change(user.id, UUID.randomUUID().toString(), entry.merchant,
+                entry.edit(fields).encode(), entry.id))
+        }
+
+    // Foreground-only operations never survive an account switch. Do not replay
+    // non-idempotent setup writes when just the subsequent refresh failed.
+    suspend fun <T> connected(user: Profile, update: Boolean = false, block: suspend WorkerApi.() -> T): T =
+        withContext(Dispatchers.IO) {
+            val s = checkNotNull(session?.takeIf { it.generation == user.generation })
+            val result = network.withLock {
+                check(session === s)
+                try {
+                    if (s.expires <= System.currentTimeMillis()) {
+                        auth.withLock { if (session === s) expire() }
+                        error("Session expired")
+                    }
+                    block(api(s.token)).also { check(session === s) }
+                } catch (e: HttpException) {
+                    if (e.code() == 401) auth.withLock { if (session === s) expire() }
+                    throw e
+                }
+            }
+            if (update && !refresh(s)) schedule(s.generation)
+            result
+        }
+
     private suspend fun enqueue(user: Profile, change: Change) {
         check(current.value == user)
         dao.enqueue(change)
@@ -244,10 +272,10 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
         if (change.owner == current.value?.id && change.problem != null) scope.launch { dao.remove(change) }
     }
 
-    suspend fun account(user: Profile, name: String, type: String, balance: Long, date: String): Boolean =
+    suspend fun account(user: Profile, name: String, type: String, balance: Long?, date: String?): Boolean =
         withContext(Dispatchers.IO) {
             val s = session?.takeIf { it.generation == user.generation } ?: return@withContext false
-            val body = Gson().toJson(mapOf("name" to name, "type" to type, "opening" to balance.rupees(), "openedOn" to date))
+            val body = Gson().toJson(mapOf("name" to name, "type" to type, "opening" to balance?.rupees(), "openedOn" to date))
             val ok = execute(s) { it.send("ledger/accounts", body) }
             refresh(s)
             ok
@@ -331,8 +359,8 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
                 if (e.code() !in listOf(400, 404, 409, 422)) throw e
                 if (personalCapture && e.code() != 409 && inbox.resolve(user, change, false)) continue
                 if (e.code() == 409 && change.target == null) throw e // Concurrent ledger write, safe to retry.
-                val problem = if (e.code() == 409) "Changed on the web. Keep the latest version or review the category."
-                    else "Couldn’t save. Check the account and details."
+                val problem = if (e.code() == 409) "Changed on the web. Keep the latest version or reopen the payment."
+                    else e.ledgerMessage()
                 dao.update(change.copy(problem = problem))
             }
         }
@@ -346,6 +374,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
             add("overview", client.read("analytics/overview", mapOf("startDate" to "$first", "endDate" to "$last")))
             add("ledger", client.read("ledger"))
             add("categories", client.read("categories"))
+            add("goals", client.read("goals").asJsonObject.get("goals"))
             add("budgets", client.read("budgets", mapOf("year" to "${now.year}", "month" to "${now.monthValue}")))
         }
         val page = client.fetch(s.owner, Filter(), 1)
