@@ -1,5 +1,33 @@
 # Android verification
 
+## Phase 5 · 0.5.3 · 26 December 2026
+
+[Feature guide](PHASE5.md) · [Personal build](SMS-BETA.md). Local synthetic testing only. No hosted rollout, upload or physical device. Migration 0009 remains a hosted prerequisite. Automatic posting is off in every variant. There is no receiver-to-post path. The enable control is gated off independently of the local comparison. A future release needs independent qualification and explicit user selection before connecting automatic writes.
+
+### Personal installer
+
+- `E:\expense-android-tools\ExpenseTracker-0.5.3-PersonalSMS.apk` · SHA-256 `B55214BDAC9501AA1E57DE7FA3B3327289B00E4F29C4DB8F1CC49F8B755C6BE1`.
+- `dev.expense.tracker.sms`, non-debuggable, code 12 after 8, minimum API 26, target 36. The new and preserved 0.4.2 APKs each verified with v2 and v3 and one signer. Matching certificate SHA-256 `91074c607f0d96b7d6a926bee94a0aff423d503a4ccb25d66a90b6acf1eecee2`. The original APK hash was unchanged. The 0.5.3 APK passed zip alignment with 16 KB native pages and packaged code checks. The signed build was inspected without installing it.
+- All six app variants, the unsigned personal SMS bundle and both debug instrumentation APKs built. Release vital lint, six manifest and APK checks, the bundle check and seven negative permission tests passed. Play has no SMS, notification posting or listener access. Neither speech nor file import adds microphone or broad storage permissions. The bundled OCR engine increased the universal installer to about 53 MB.
+
+### Host and ledger
+
+- All 40 personalDebug host tests passed. This includes prior Room migration, encrypted restart, burst and approval races, account isolation, leading zeros, split paise, dates and both screenshot tests. The four Overview baselines were unchanged. Inspected Add in dark mode and the light 360 dp keyboard stress render at 140%.
+- 0.5.0 covered accepted category corrections, prior split companions, partial and exact repayments, fixed and variable monthly payments, warning thresholds, quiet hours, due dates, digest and re-consent.
+- 0.5.1 covered speech parsing, conflicting numbers, cancellation and edit preservation. The OS speech recognizer and actual offline language support remain unverified.
+- 0.5.2 covered invalid streams, totals, directions, failed payments and references. The on-device engine processed generated PNGs in instrumentation. An external sender sharing into a locked or cold app still needs physical checks.
+- 0.5.3 covered a complete simulated month, incomplete dates, overflow, changed formats, source isolation, incorrect accounts and amounts, false merges, duplicate and false postings, missed payments, ambiguous previews, original request ownership and revision-safe undo. A clean synthetic result could not enable automatic posting.
+- Nine web statement and sharing tests, five migration checks, 19 PGlite ledger tests and 38 D1 tests passed. The additional focused D1 rule test then verified request binding, a revision-checked return to Pending, stale undo rejection and replay without restoring spending.
+- Worker type checking passed. The existing local Miniflare bundle initially reproduced the previously seen consumed-body error when comparing two invalid logins. The harness now reads the first body before issuing the next request and preserves both status and body comparisons. Two runs then passed, including browser origin restrictions, cookie isolation, password reset and mobile revocation. No Worker runtime code changed.
+
+### Disposable Expense_API_35
+
+Android 15 x86_64 with host graphics, no snapshots. Only synthetic debug accounts used loopback and temporary Miniflare databases. The Play instrumentation run exercised nine ordinary tests, including the two image tests, six Compose tests and the packaged statement parser. Personal added one notification test. Journey entry points skip unless given their stage argument. The system registered both widget providers. Added the Play Quick Settings tile, clicked it, verified Add with voice entry appeared and restored the tile list.
+
+- The Play ledger journey saved the large-payment threshold and checked the suggested split friend. A reviewed image of the same dinner preserved the two payments and ₹200 receivable. Both statement orders, payoff, undo/rematch, reconciliation and forecasts passed. The cookie API confirmed ₹1,300 spending, ₹5,200 owed and a −₹5,499.99 bank balance. The document picker journey confirmed and exported one ₹42.07 payment with its reference.
+- The ten-stage personal journey grouped Samsung Wallet, HDFC notification and emulator SMS. An offline approval survived restart and WorkManager wrote one transaction in the background. The web statement preserved ₹300 spending, −₹500 bank movement, ₹200 owed and no income. A separate PhonePe preview left the queue empty until explicit test approval. The trial compared a synthetic debit, checked the digest key across retries and returned the approved row to Pending. The first run reached logout but exceeded the ten-second server check. The harness now reopens the force-stopped target and allows WorkManager backoff. The complete rerun passed including revocation, expiry, isolated second account and zero remaining sessions for that user.
+- Verified that SMS and posting grants were false, no listener or reverse mapping remained and the emulator was shut down. Real widget placement and tap, speech delivery, physical upgrades, notification timing under battery controls, TalkBack, provider delivery, Play Protect, biometrics, real cycle qualification and 60/120 Hz measurements remain pending.
+
 ## Personal payment capture · 0.4.2 · 26 December 2026
 
 The [capture guide](SMS-BETA.md) covers consent, Android settings and the upgrade. No production rollout, Play upload, phone access or live records were used. The embedded HTTPS origin matches the 0.4.1 configuration. The hosted Worker still needs separate verification and the [D1 request migration](../backend/migrations/0009_capture_requests.sql).

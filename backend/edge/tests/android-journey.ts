@@ -296,9 +296,12 @@ async function main() {
     await db.prepare("UPDATE login_sessions SET expiresAt=unixepoch()-1").run();
     await run("expired");
     await run("logout");
-    for (let i = 0; i < 40; i++) {
+    // Instrumentation force-stops the target. Reopen normally to let WorkManager
+    // recover the persisted revocation, including its backoff on slow emulators.
+    await adb("shell", "am", "start", "-W", "-n", pkg + "/dev.expense.tracker.MainActivity");
+    for (let i = 0; i < 120; i++) {
       if (!(await db.prepare("SELECT COUNT(*) n FROM login_sessions WHERE userId='other'").first("n"))) break;
-      await delay(250);
+      await delay(1000);
     }
     assert.equal(
       await db.prepare("SELECT COUNT(*) n FROM login_sessions WHERE userId='other'").first("n"),

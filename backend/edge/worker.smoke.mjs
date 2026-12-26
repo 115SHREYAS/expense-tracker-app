@@ -308,13 +308,15 @@ test("packaged Worker uses private password RPC, scoped email codes, isolated le
     assert.equal((await api("auth/me", null, returning.cookie)).status, 401);
     assert.equal((await api("auth/me", null, second.cookie)).status, 200);
     const incorrect = await api("auth/login", { identifier: first, password });
+    // Consume the Miniflare response before dispatching the next login.
+    assert.equal(incorrect.status, 401);
+    const incorrectBody = await incorrect.json();
     const unknown = await api("auth/login", {
       identifier: "missing@example.com",
       password,
     });
-    assert.equal(incorrect.status, 401);
     assert.equal(unknown.status, 401);
-    assert.deepEqual(await incorrect.json(), await unknown.json());
+    assert.deepEqual(incorrectBody, await unknown.json());
     const reset = await signedIn(await api("auth/login", { identifier: first, password: changed }));
     assert.equal(reset.user.id, user.id);
     assert.equal(inbox.size, 3);

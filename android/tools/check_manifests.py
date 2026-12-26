@@ -41,10 +41,9 @@ def check(variant):
     allowed = {"android.permission." + p for p in (
         "INTERNET", "ACCESS_NETWORK_STATE", "WAKE_LOCK", "RECEIVE_BOOT_COMPLETED",
         "FOREGROUND_SERVICE", "USE_BIOMETRIC", "USE_FINGERPRINT")}
-    if personal_debug:
+    if receives_sms:
         allowed.update({"android.permission.POST_NOTIFICATIONS", "android.permission.RECEIVE_SMS"})
     if sms_beta:
-        allowed.update({"android.permission.RECEIVE_SMS", "android.permission.POST_NOTIFICATIONS"})
         require(root.get("package") == "dev.expense.tracker.sms", "separate SMS package")
         require(root.find("application").get(ANDROID + "debuggable") != "true", "non-debuggable SMS build")
         require(root.find("uses-sdk").get(ANDROID + "targetSdkVersion") == "36", "SMS target SDK")
@@ -100,11 +99,19 @@ def check_package(variant, build_type, path, prefix=""):
     with ZipFile(path) as apk:
         if prefix + "assets/statement.js" not in apk.namelist():
             raise SystemExit(f"{variant} missing the local statement reader")
+        if not any(name.startswith(prefix + "assets/mlkit-google-ocr-models/") and name.endswith(".tflite")
+                   for name in apk.namelist()) or prefix + "lib/arm64-v8a/libmlkit_google_ocr_pipeline.so" not in apk.namelist():
+            raise SystemExit(f"{variant} missing bundled recognition models or ARM64 engine")
         if any(name.endswith((".xls", ".xlsx")) for name in apk.namelist()):
             raise SystemExit(f"{variant} contains a test workbook")
         code = b"".join(apk.read(name) for name in apk.namelist() if name.endswith(".dex"))
     expected = {
         "MainActivity": True,
+        "ExpenseWidget": True,
+        "ExpenseTile": True,
+        "capture/ScanKt": True,
+        "ImageReaderTest": False,
+        "CaptureJourneyTest": False,
         "capture/Fixture": build_type != "release",
         "capture/AlertParser": build_type != "release",
         "capture/PersonalCaptureKt": variant == "personalDebug",
