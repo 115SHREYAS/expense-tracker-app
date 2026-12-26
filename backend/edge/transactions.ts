@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
 import {
@@ -127,12 +128,16 @@ transactions.get("/", async (req, res) => {
     })
     .parse(req.query);
   const f = filter(req.query);
+  const version = async () => (await l.one<{ version: number }>("SELECT version FROM users WHERE id=?", l.user))!.version;
+  const ledgerVersion = res.locals.mobile ? await version() : undefined;
   const [list, count] = await Promise.all([
     entries(l, f, limit, (page - 1) * limit),
     l.one<{ n: number }>("SELECT COUNT(*) n FROM transactions t WHERE " + f.where, l.user, ...f.params),
   ]);
   const total = count!.n;
-  res.json({ transactions: list.map(view), total, page, totalPages: Math.ceil(total / limit) });
+  if (res.locals.mobile && ledgerVersion !== await version())
+    throw new Invalid("Activity changed. Refresh and try again.", 409);
+  res.json({ ledgerVersion, transactions: list.map(view), total, page, totalPages: Math.ceil(total / limit) });
 });
 transactions.get("/export", async (req, res) => {
   const l: Ledger = res.locals.ledger,
@@ -164,19 +169,21 @@ transactions.post("/", async (req, res) => {
   const write = () => l.change(async (queue) => {
     const prior = await l.one<{ id: string }>(
       `SELECT id FROM transactions WHERE userId=? AND hash=?
-       UNION ALL SELECT transactionId FROM capture_requests WHERE userId=? AND hash=? LIMIT 1`,
+       UNION ALL SELECT transactionId FROM capture_requests WHERE userId=? AND hash IN (?,?) LIMIT 1`,
       l.user,
       hash,
       l.user,
       hash,
+      "match:" + hash,
     );
     if (prior) return prior.id;
     // A statement may already own this payment. Bind the approval UUID even
     // then, so a lost response cannot create a new row after an account edit.
-    const confirmed = (paymentId: string) => {
-      if (d.captured) {
+    const confirmed = (paymentId: string, matched = false) => {
+      if (d.captured || (matched && d.requestId)) {
         queue(
-          l.sql("INSERT INTO capture_requests(userId,hash,transactionId) VALUES(?,?,?)", l.user, hash, paymentId),
+          l.sql("INSERT INTO capture_requests(userId,hash,transactionId) VALUES(?,?,?)", l.user,
+            d.captured ? hash : "match:" + hash, paymentId),
         );
       }
       return paymentId;
@@ -190,7 +197,7 @@ transactions.post("/", async (req, res) => {
       const existing = await existingPayment(
         l, d.accountId, d.type, paise(d.amount), dateKey(d.date), d.reference, d.captured,
       );
-      if (existing) return confirmed(existing);
+      if (existing) return confirmed(existing, true);
     }
     const categoryId = d.categoryId ?? categorize(d.description, await rules(l))?.categoryId ?? null;
     const t: Entry = {
@@ -279,6 +286,15 @@ transactions.patch("/:id", async (req, res) => {
     key = label.parse(req.params.id);
   await l.change(async (queue) => {
     const t = await entry(l, key);
+    // A retry after a lost response must acknowledge this precise edit, even
+    // if a later web edit changed the row again. Return its current state.
+    if (res.locals.mobile && req.body.requestId !== undefined) {
+      const requestId = z.uuid().parse(req.body.requestId);
+      const hash = "edit:" + createHash("sha256").update(JSON.stringify([key, requestId, d])).digest("hex");
+      if (await l.one("SELECT 1 FROM capture_requests WHERE userId=? AND hash=? AND transactionId=?", l.user, hash, key))
+        return;
+      queue(l.sql("INSERT INTO capture_requests(userId,hash,transactionId) VALUES(?,?,?)", l.user, hash, key));
+    }
     if (d.revision !== undefined && t.revision !== d.revision)
       throw new Invalid("This payment changed. Refresh and try again.", 409);
     if (

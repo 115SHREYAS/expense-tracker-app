@@ -28,7 +28,7 @@ export async function existingPayment(
   const token = reliable(reference);
   const rows = await l.rows<Candidate>(
     `SELECT id,kind,amount,reference,abs(julianday(date)-julianday(?))<=1 nearby,
-       EXISTS (SELECT 1 FROM capture_requests c WHERE c.userId=t.userId AND c.transactionId=t.id) captured
+       EXISTS (SELECT 1 FROM capture_requests c WHERE c.userId=t.userId AND c.transactionId=t.id AND c.hash GLOB 'manual:*') captured
      FROM transactions t WHERE userId=? AND accountId=? AND type=? AND kind NOT IN ('FRIEND','MATCHED')
      AND (upper(trim(reference))=? OR (amount=? AND date BETWEEN date(?,'-1 day') AND date(?,'+1 day')))`,
     day,
@@ -42,6 +42,13 @@ export async function existingPayment(
   );
   const same = rows.filter((r) => token && reliable(r.reference) === token);
   if (same.length === 1 && same[0].amount === amount && same[0].kind !== "PENDING") return same[0].id;
+  // A transfer already moves money in both accounts. Issuers often use a
+  // different reference on the receiving side. Never turn that alert into income.
+  if (captured && await l.one(
+    `SELECT 1 FROM transactions WHERE userId=? AND counterId=? AND kind='TRANSFER' AND type<>?
+     AND (upper(trim(reference))=? OR (amount=? AND date BETWEEN date(?,'-1 day') AND date(?,'+1 day')))`,
+    l.user, account, type, token, amount, day, day,
+  )) throw new Invalid("Possible transfer. Check both accounts before confirming.", 422);
   // Either side may be the alert. Do not merge two weak purchases or
   // interfere with ordinary repeated manual entries unrelated to capture.
   if (same.length || rows.some((r) => (captured || r.captured) && r.nearby && (!token || !reliable(r.reference))))

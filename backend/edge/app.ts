@@ -91,7 +91,18 @@ export function createApp(deps: Dependencies) {
     }
     next();
   });
-  app.get("/api/auth/me", (_, res) => {
+  app.get("/api/auth/me", async (_, res) => {
+    if (res.locals.mobile) {
+      const ledger: Ledger = res.locals.ledger;
+      // Refuse to advertise sync until the owner-scoped retry table is available.
+      const state = await ledger.one<{ version: number }>(
+        "SELECT version FROM users WHERE id=? AND EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='capture_requests')",
+        ledger.user,
+      );
+      if (!state) throw new Invalid("Sync is temporarily unavailable", 503);
+      res.json({ user: res.locals.user, syncProtocol: 1, ledgerVersion: state.version });
+      return;
+    }
     res.json({ user: res.locals.user });
   });
   app.get("/api/health", (_, res) => {

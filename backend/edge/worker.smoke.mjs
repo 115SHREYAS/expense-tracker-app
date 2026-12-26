@@ -208,6 +208,12 @@ test("packaged Worker uses private password RPC, scoped email codes, isolated le
       return session.token;
     };
     const token = await signIn();
+    const snapshot = async () => (await mobile("auth/me", token)).json();
+    const initial = await snapshot();
+    assert.equal(initial.syncProtocol, 1);
+    assert.equal(initial.user.id, user.id);
+    assert.ok(Number.isInteger(initial.ledgerVersion));
+    assert.equal((await (await api("auth/me", null, returning.cookie)).json()).syncProtocol, undefined);
     assert.equal((await mobile("ledger", returning.cookie.split("=")[1])).status, 401);
     assert.equal((await api("ledger", null, "__Host-expense_session=" + token)).status, 401);
     assert.equal((await mobile("transactions", token, {}, { cookie: returning.cookie })).status, 403);
@@ -237,6 +243,9 @@ test("packaged Worker uses private password RPC, scoped email codes, isolated le
     };
     const bill = await (await mobile("transactions", token, dinner)).json();
     assert.equal(bill.personalAmount, 300.01);
+    const updatedState = await snapshot();
+    assert.ok(updatedState.ledgerVersion > initial.ledgerVersion);
+    assert.equal((await (await mobile("transactions", token)).json()).ledgerVersion, updatedState.ledgerVersion);
     assert.equal((await (await mobile("transactions", token, dinner)).json()).id, bill.id);
     const ledger = await (await api("ledger", null, returning.cookie)).json();
     assert.equal(ledger.accounts[0].balance, 400);

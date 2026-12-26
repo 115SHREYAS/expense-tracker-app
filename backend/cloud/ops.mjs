@@ -1,6 +1,7 @@
 import {
   existsSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
   mkdirSync,
   mkdtempSync,
@@ -184,6 +185,26 @@ function backup(local = false) {
     return result;
   });
 }
+// Inspect migration metadata only. Never print financial records or owner identifiers.
+function inspectMigrations(complete) {
+  const expected = readdirSync("migrations").filter((f) => f.endsWith(".sql")).sort();
+  const query = "SELECT name FROM d1_migrations ORDER BY id";
+  const applied = JSON.parse(wrangler([
+    "d1", "execute", "DB", "--config", live, "--remote", "--json", "--command", query,
+  ], true))[0].results.map((row) => row.name);
+  assert.deepEqual(applied, expected.slice(0, applied.length), "Unexpected D1 migration history");
+  const pending = expected.slice(applied.length);
+  console.log("Pending D1 migrations", pending.length ? pending.join(", ") : "none");
+  if (complete) assert.equal(pending.length, 0, "Incomplete migration");
+  else assert(applied.length >= 8, "Review older D1 schemas separately before upgrading");
+  if (!pending.length) {
+    const schema = JSON.parse(wrangler([
+      "d1", "execute", "DB", "--config", live, "--remote", "--json", "--command",
+      "SELECT count(*) n FROM sqlite_master WHERE (type='table' AND name='capture_requests') OR (type='index' AND name='captures_by_payment' AND tbl_name='capture_requests')",
+    ], true))[0].results;
+    assert.equal(schema[0].n, 2, "Missing capture request table or index");
+  }
+}
 function prepared(cfg) {
   const plan = JSON.parse(open(readFileSync(archive), key()));
   checkSource(cfg.initialData, plan.source);
@@ -274,6 +295,10 @@ async function main() {
       console.log("D1 matched the conversion report for every ledger.");
       break;
     }
+    case "preflight":
+      target(settings());
+      inspectMigrations(false);
+      break;
     case "backup":
       assert(!arg || arg === "--local", "Use --local for a development backup or omit it for D1");
       if (arg !== "--local") target(settings());
@@ -289,7 +314,11 @@ async function main() {
       const automated = action === "release";
       const cfg = automated ? buildSettings() : settings();
       target(cfg, true);
-      if (automated) wrangler(["d1", "migrations", "apply", "DB", "--remote", "--config", live]);
+      if (automated) {
+        inspectMigrations(false);
+        wrangler(["d1", "migrations", "apply", "DB", "--remote", "--config", live]);
+        inspectMigrations(true);
+      }
       // New public accounts are created in D1 after verification. Never require
       // their email addresses in deployment configuration or fetch them here.
       const publicSignup = cfg.signup === "email-otp";
@@ -324,7 +353,7 @@ async function main() {
     }
     default:
       throw new Error(
-        "Use configure, owners, prepare, report, provision, install, backup, restore-test, deploy or release",
+        "Use configure, owners, prepare, report, provision, install, preflight, backup, restore-test, deploy or release",
       );
   }
 }

@@ -188,3 +188,27 @@ test("Android and web agree on shares, payoff, reversal, matching, verification 
     .expect(400);
   assert.deepEqual((await get("goals", { ...phone, "X-Test-User": "other" })).goals, []);
 });
+
+test("lost mobile PATCH reply can be recovered without overwriting a newer web revision", async (t) => {
+  const { db, close } = await database();
+  t.after(close);
+  await db.prepare("INSERT INTO users(id,email) VALUES('me','me@test'),('other','other@test')").run();
+  const origin = "https://example.test";
+  const api = supertest(createApp({ db, origin, auth: fixtureUser, limit: async () => true }));
+  const phone = { "X-Expense-Client": "android", "X-Test-User": "me" };
+  const path = "/api/transactions";
+  const original = (await api.post(path).set(phone).send({
+    date: today(), type: "DEBIT", description: "Test", amount: "42.07", requestId: crypto.randomUUID(),
+  }).expect(201)).body;
+  const url = path + "/" + original.id;
+  const change = { revision: original.revision, requestId: crypto.randomUUID(), app: "Samsung Wallet" };
+  const saved = (await api.patch(url).set(phone).send(change).expect(200)).body;
+  const web = (await api.patch(url).set({ origin, "X-Test-User": "me" })
+    .send({ revision: saved.revision, app: "PhonePe" }).expect(200)).body;
+  const replay = (await api.patch(url).set(phone).send(change).expect(200)).body;
+  assert.equal(replay.revision, web.revision);
+  assert.equal(replay.app, "PhonePe");
+  await api.patch(url).set(phone).send({ ...change, app: "Other" }).expect(409);
+  await api.patch(url).set(phone).send({ ...change, requestId: crypto.randomUUID() }).expect(409);
+  await api.patch(url).set({ ...phone, "X-Test-User": "other" }).send(change).expect(404);
+});

@@ -199,6 +199,7 @@ test("Workers Builds deploys only main to the bound database and reuses both Wor
   const cwd = mkdtempSync(join(tmpdir(), "ledger-build-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   cpSync("wrangler.json", join(cwd, "wrangler.json"));
+  cpSync("migrations", join(cwd, "migrations"), { recursive: true });
   mkdirSync(join(cwd, "cloud"));
   cpSync("cloud/config.example.json", join(cwd, "cloud", "config.example.json"));
   const mock = join(cwd, "node_modules", "wrangler", "bin");
@@ -226,7 +227,15 @@ test("Workers Builds deploys only main to the bound database and reuses both Wor
       if (args[1] === "migrations") {
         assert.deepEqual(args.slice(2,4), ["apply","DB"]);
         if (process.env.FAIL_MIGRATION) process.exit(1);
+        fs.writeFileSync("applied", "yes");
         console.log("migrated");
+      } else if (args.at(-1).startsWith("SELECT name FROM d1_migrations")) {
+        const names = fs.readdirSync("migrations").filter(f => f.endsWith(".sql")).sort();
+        if (process.env.DRIFT) names[0] = "unknown.sql";
+        if (!fs.existsSync("applied") || process.env.INCOMPLETE) names.pop();
+        console.log(JSON.stringify([{results:names.map(name => ({name}))}]));
+      } else if (args.at(-1).includes("sqlite_master")) {
+        console.log(JSON.stringify([{results:[{n:process.env.MISSING_INDEX ? 1 : 2}]}]));
       } else {
         assert.equal(args[1], "execute");
         assert(args.at(-1).startsWith("SELECT COUNT(*) n FROM users"));
@@ -248,6 +257,7 @@ test("Workers Builds deploys only main to the bound database and reuses both Wor
       },
     });
   for (const overrides of [
+    { DRIFT: "1" },
     { WORKERS_CI_BRANCH: "preview" },
     { WORKERS_CI_COMMIT_SHA: "" },
     { D1_DATABASE_ID: "" },
@@ -259,13 +269,57 @@ test("Workers Builds deploys only main to the bound database and reuses both Wor
     assert.notEqual(failed.status, 0);
     assert.doesNotMatch(failed.stdout, /migrated|deployed/);
   }
-  for (const overrides of [{ FAIL_MIGRATION: "1" }, { LEGACY: "1" }]) {
+  for (const overrides of [{ FAIL_MIGRATION: "1" }, { INCOMPLETE: "1" }, { MISSING_INDEX: "1" }, { LEGACY: "1" }]) {
     const failed = run(overrides);
     assert.notEqual(failed.status, 0);
     assert.doesNotMatch(failed.stdout, /deployed/);
   }
   const success = run();
   assert.equal(success.status, 0, success.stderr);
-  assert.match(success.stdout, /migrated\s+deployed/);
+  assert.match(success.stdout, /migrated\s+Pending D1 migrations none\s+deployed/);
   assert.deepEqual(readdirSync(join(cwd, ".private")), []);
+});
+
+test("0008 to 0009 preserves a populated ledger, sessions, old reads and encrypted recovery", () => {
+  const files = readdirSync("migrations").filter((f) => f.endsWith(".sql")).sort();
+  const index = files.indexOf("0009_capture_requests.sql");
+  assert.equal(index, 8);
+  const sql = (name) => readFileSync("migrations/" + name, "utf8");
+  const baseline = files.slice(0, index).map(sql).join("\n") + `
+    INSERT INTO users(id,email,emailVerifiedAt,version) VALUES('a','a@example.test',1,34),('b','b@example.test',1,7);
+    INSERT INTO user_credentials(userId,username,passwordHash) VALUES('a','diner','fixture');
+    INSERT INTO login_sessions VALUES('fixture','a',9999999999,1);
+    INSERT INTO accounts(id,userId,name,type,opening,openedOn) VALUES('bank','a','Bank','BANK',100000,'2026-03-01');
+    INSERT INTO transactions(id,userId,date,description,amount,type,paymentMode,source,hash,kind,accountId) VALUES
+      ('bill','a','2026-03-01','Dinner',60000,'DEBIT','UPI','MANUAL','manual:old','EXPENSE','bank'),
+      ('receipt','a','2026-03-02','Asha',10000,'CREDIT','UPI','SBI','original','SETTLEMENT','bank');
+    INSERT INTO claims(id,transactionId,person,amount) VALUES('share','bill','Asha',30000);
+    INSERT INTO settlements(transactionId,claimId,amount) VALUES('receipt','share',10000);
+  `;
+  const key = randomBytes(32);
+  const backup = seal(baseline, key);
+  const before = rehearse(open(backup, key));
+  assert.equal(before.report[0].spending, 30000);
+  assert.equal(before.report[0].accounts[0].movement, -50000);
+  assert.equal(before.report[0].outstanding[0].remaining, 20000);
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(open(backup, key));
+    const oldReads = () => ["users", "login_sessions", "user_credentials", "transactions", "claims", "settlements"]
+      .map((table) => db.prepare("SELECT * FROM " + table + " ORDER BY rowid").all());
+    const original = oldReads();
+    db.exec(sql(files[index]));
+    assert.deepEqual(oldReads(), original);
+    assert.deepEqual(verify(db), before.counts);
+    assert.equal(db.prepare("SELECT count(*) n FROM capture_requests").get().n, 0);
+    const link = "INSERT INTO capture_requests VALUES('a','manual:new','bill');";
+    db.exec(link);
+    assert.throws(() => db.exec(link), /UNIQUE/);
+    assert.throws(() => db.exec("INSERT INTO capture_requests VALUES('b','manual:new','bill')"), /FOREIGN KEY/);
+    assert.deepEqual(oldReads(), original);
+    const after = seal(baseline + "\n" + sql(files[index]) + "\n" + link, key);
+    assert.deepEqual(rehearse(open(after, key)), before);
+    after[after.length - 1] ^= 1;
+    assert.throws(() => open(after, key));
+  } finally { db.close(); }
 });

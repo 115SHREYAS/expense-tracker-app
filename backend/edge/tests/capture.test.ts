@@ -234,3 +234,48 @@ test("rule approval can return its own unchanged expense to Pending once", async
   assert.equal(await db.prepare("SELECT count(*) n FROM transactions").first("n"), 1);
   assert.equal(await db.prepare("SELECT coalesce(sum(value),0) net FROM movements").first("net"), 0);
 });
+
+test("manual match retries remain bound after the original moves to another account", async (t) => {
+  const { pay, edit, db } = await setup(t);
+  const original = (await pay().expect(201)).body;
+  const replay = { requestId: crypto.randomUUID() };
+  assert.equal((await pay(replay).expect(201)).body.id, original.id);
+  await edit(original.id, { accountId: "alt", revision: original.revision }).expect(200);
+  assert.equal((await pay(replay).expect(201)).body.id, original.id);
+  assert.equal(await db.prepare("SELECT count(*) n FROM transactions").first("n"), 1);
+  // A manual retry link does not turn a manual row into a capture.
+  await pay({ accountId: "alt", reference: null }).expect(201);
+});
+
+test("card-side alert cannot count a bank transfer as income", async (t) => {
+  const { pay, db } = await setup(t);
+  await db.prepare("UPDATE accounts SET type='CARD' WHERE id='alt'").run();
+  await pay({ action: { kind: "TRANSFER", counterId: "alt" } }).expect(201);
+  for (const reference of ["00075918", "OTHER-22", null])
+    await pay({ captured: true, accountId: "alt", type: "CREDIT", reference,
+      action: { kind: "INCOME" } }).expect(422);
+  assert.equal(await db.prepare("SELECT count(*) n FROM transactions").first("n"), 1);
+});
+
+test("10,000 rows and 50 deliveries retain 25 purchases across replay and deep paging", async (t) => {
+  const { pay, get, db, row } = await setup(t);
+  await db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10000)
+    INSERT INTO transactions(id,userId,date,description,amount,type,paymentMode,source,hash,kind,accountId)
+    SELECT 'seed-'||i,'me',?,'Seed',100,'DEBIT','UPI','HDFC','seed-'||i,'EXPENSE','bank' FROM n`)
+    .bind(row.date).run();
+  const ids = new Set<string>();
+  for (let i = 0; i < 25; i++) {
+    const reference = "BURST-" + (1000 + i);
+    const first = { reference, captured: true, requestId: crypto.randomUUID() };
+    const [a, b] = await Promise.all([pay(first).expect(201), pay({ reference, captured: true }).expect(201)]);
+    assert.equal(a.body.id, b.body.id);
+    assert.equal((await pay(first).expect(201)).body.id, a.body.id);
+    ids.add(a.body.id);
+  }
+  assert.equal(ids.size, 25);
+  assert.equal(await db.prepare("SELECT count(*) n FROM capture_requests").first("n"), 50);
+  const page = (await get("transactions?limit=50&page=201").expect(200)).body;
+  assert.equal(page.total, 10025);
+  assert.equal(page.transactions.length, 25);
+  assert.equal((await get("analytics/overview").expect(200)).body.summary.totalExpense, 25000);
+});
