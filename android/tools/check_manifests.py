@@ -74,6 +74,10 @@ def check_apk(variant):
     # These prototype variants are unminified. Check for their DEX type descriptors,
     # including fixture code that would be invisible in the manifest.
     with ZipFile(files[0]) as apk:
+        if "assets/statement.js" not in apk.namelist():
+            raise SystemExit(f"{variant} missing the local statement reader")
+        if any(name.endswith((".xls", ".xlsx")) for name in apk.namelist()):
+            raise SystemExit(f"{variant} contains a test workbook")
         code = b"".join(apk.read(name) for name in apk.namelist() if name.endswith(".dex"))
     expected = {
         "MainActivity": True,

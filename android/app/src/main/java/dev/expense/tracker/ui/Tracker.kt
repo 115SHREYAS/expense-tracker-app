@@ -186,6 +186,7 @@ fun Tracker(model: TrackerViewModel, appearance: Appearance, choose: (Appearance
     val opening by model.opening.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize().background(colors.background).then(modifier).semantics { testTagsAsResourceId = true }) {
         val mobile = model.mobile
+        val documents = if (mobile != null) rememberDocuments() else null
         val user = mobile?.profile?.collectAsStateWithLifecycle()?.value
         val data = book
         val starting = mobile?.opening?.collectAsStateWithLifecycle()?.value == true
@@ -212,7 +213,7 @@ fun Tracker(model: TrackerViewModel, appearance: Appearance, choose: (Appearance
                     }
                 }
             } else {
-                LedgerScreens(model, user, dashboard, online, appearance, choose, privacy)
+                LedgerScreens(model, user, dashboard, online, appearance, choose, privacy, documents)
             }
         }
     }
@@ -220,17 +221,27 @@ fun Tracker(model: TrackerViewModel, appearance: Appearance, choose: (Appearance
 
 @Composable
 private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: dev.expense.tracker.Dashboard,
-                          online: ConnectedBook?, appearance: Appearance, choose: (Appearance) -> Unit, privacy: () -> Unit) {
+                          online: ConnectedBook?, appearance: Appearance, choose: (Appearance) -> Unit, privacy: () -> Unit,
+                          documents: DocumentPicker?) {
     val mobile = model.mobile
     val data by model.book.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(Tab.Overview) }
     var inbox by rememberSaveable { mutableStateOf(false) }
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
     var task by remember { mutableStateOf<LedgerTask?>(null) }
-    val desk = if (online != null && mobile != null && user != null) Desk(online, mobile, user) {
+    val desk = if (online != null && mobile != null && user != null) Desk(online, mobile, user, requireNotNull(documents)) {
         task = it
         editor = "ledger"
     } else null
+    if (desk != null) LaunchedEffect(desk.documents.result) {
+        desk.documents.result?.let { (owner, request) ->
+            desk.documents.result = null
+            if (owner == desk.user.generation) {
+                tab = Tab.Activity
+                desk.open(request)
+            }
+        }
+    }
     val pages = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
     val drafts = if (user == null) data?.inbox.orEmpty() else online?.inbox?.drafts.orEmpty()
@@ -277,8 +288,9 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
         val endPadding = if (showAdd) buttonHeight + 14.dp else 0.dp
         Box(Modifier.weight(1f)) {
             val id = editor
-            if (id == "ledger" && task != null && desk != null) {
-                LedgerEditor(desk, requireNotNull(task), back, privacy)
+            val active = task
+            if (id == "ledger" && active != null && desk != null) {
+                key(active) { LedgerEditor(desk, active, back, privacy) }
             } else if (id == "account" && mobile != null && user != null) {
                 AccountForm(mobile, user, privacy, back)
             } else if (id != null) {

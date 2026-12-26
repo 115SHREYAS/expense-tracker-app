@@ -143,15 +143,15 @@ fun ActivityPage(model: TrackerViewModel, entries: List<Entry>, count: Int, inbo
         LazyColumn(Modifier.fillMaxSize().testTag("activity-list"), state = list,
             contentPadding = PaddingValues(bottom = endPadding)) {
             if (desk != null) item {
-                PairRow({ Link("Import statement", it) { desk.open(ImportFile) } },
-                    { Link("Export CSV", it) { desk.open(ExportFile) } })
+                PairRow({ Link("Import statement", it) { desk.open(ImportFile()) } },
+                    { Link("Export CSV", it) { desk.open(ExportFile()) } })
                 DividerLine()
             }
             if (online != null && mobile != null) {
                 items(online.waiting, key = { "queue-" + it.id }) { change ->
                     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                         Text(change.description, fontWeight = FontWeight.Medium)
-                        Note(change.problem ?: "Waiting to sync")
+                        Note(if (privateAmounts.current && change.problem != null) "Needs attention" else change.problem ?: "Waiting to sync")
                         if (change.problem != null) {
                             Link(if (change.target == null) "Discard failed payment" else "Keep web version") {
                                 mobile.discard(change)

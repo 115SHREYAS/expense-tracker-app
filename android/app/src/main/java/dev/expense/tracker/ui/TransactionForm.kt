@@ -38,7 +38,7 @@ private fun onSaved(back: () -> Unit): () -> Unit {
 
 @Composable
 internal fun Field(tag: String, label: String, value: String, max: Int, change: (String) -> Unit) {
-    val numeric = tag == "amount" || tag == "opening"
+    val numeric = tag in listOf("amount", "minimum", "months") || tag.startsWith("share-") || tag.startsWith("allocation-")
     OutlinedTextField(value, { change(it.take(max)) }, Modifier.fillMaxWidth().testTag(tag),
         label = { Text(label) }, singleLine = true, shape = corner,
         keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text))

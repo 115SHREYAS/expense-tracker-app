@@ -16,17 +16,45 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
+// Keep the result listener alive while the system picker backgrounds a locked
+// ledger. Deliver only to the same unlocked session and never persist the URI.
+class DocumentPicker {
+    var result by mutableStateOf<Pair<String, LedgerTask>?>(null)
+    lateinit var read: (Profile, String, String?) -> Unit
+    lateinit var write: (Profile, String, String) -> Unit
+}
+
+@Composable
+internal fun rememberDocuments(): DocumentPicker {
+    val state = remember { DocumentPicker() }
+    var receive by remember { mutableStateOf<((Uri) -> Unit)?>(null) }
+    val finish: (Uri?) -> Unit = { uri ->
+        if (uri != null) receive?.invoke(uri)
+        receive = null
+    }
+    val reader = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), finish)
+    val writer = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv"), finish)
+    state.read = { user, source, account ->
+        receive = { state.result = user.generation to ImportFile(source, account, it) }
+        reader.launch(arrayOf("*/*"))
+    }
+    state.write = { user, basis, filename ->
+        receive = { state.result = user.generation to ExportFile(basis, it) }
+        writer.launch(filename)
+    }
+    return state
+}
+
 private val formats = mapOf("HDFC" to "HDFC · XLS or XLSX", "SBI" to "SBI · XLSX",
     "CARD" to "Credit card · CSV", "UPI" to "Manual UPI · CSV")
 
 @Composable
-internal fun ImportForm(desk: Desk, close: () -> Unit) {
+internal fun ImportForm(desk: Desk, task: ImportFile, close: () -> Unit) {
     val context = LocalContext.current
-    var source by remember { mutableStateOf("HDFC") }
-    var account by remember(source) { mutableStateOf<String?>(null) }
-    var uri by remember(source) { mutableStateOf<Uri?>(null) }
+    var source by remember { mutableStateOf(task.source) }
+    var account by remember(source) { mutableStateOf(task.account.takeIf { source == task.source }) }
+    val uri = task.file.takeIf { source == task.source }
     var password by remember(uri, source) { mutableStateOf("") }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) uri = it }
     val eligible = desk.book.accounts.filter {
         when (source) {
             "UPI" -> it.type in listOf("CARD", "BANK", "WALLET")
@@ -41,7 +69,7 @@ internal fun ImportForm(desk: Desk, close: () -> Unit) {
             Picker(formats.getValue(source), formats.values.toList()) { label -> source = formats.entries.first { it.value == label }.key }
             if (eligible.isEmpty()) Note("Create a matching account in Accounts first.")
             else Select("Funding account", eligible.map { it.choice }, account) { account = it }
-            Link(if (uri == null) "Choose file" else "File selected · Change") { picker.launch(arrayOf("*/*")) }
+            Link(if (uri == null) "Choose file" else "File selected · Change") { desk.documents.read(desk.user, source, account) }
             if (source == "SBI") OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(),
                 label = { Text("Workbook password (if needed)") }, singleLine = true, shape = corner,
                 visualTransformation = PasswordVisualTransformation(),
@@ -78,17 +106,16 @@ internal fun ImportForm(desk: Desk, close: () -> Unit) {
 }
 
 @Composable
-internal fun ExportForm(desk: Desk, close: () -> Unit) {
+internal fun ExportForm(desk: Desk, task: ExportFile, close: () -> Unit) {
     val context = LocalContext.current
-    var destination by remember { mutableStateOf<Uri?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { destination = it }
+    val destination = task.file
     val choices = listOf("All movements", "Personal spending")
-    var basis by remember { mutableStateOf(choices.first()) }
+    var basis by remember { mutableStateOf(task.basis) }
     val filter = remember { desk.book.filter }
     Picker(basis, choices) { basis = it }
     Note("Uses the current Activity filters across all pages. The exported file shows amounts. Choose a private location.")
     Link(if (destination == null) "Choose destination" else "Destination selected · Change") {
-        picker.launch(if (basis == choices.first()) "transactions.csv" else "spending.csv")
+        desk.documents.write(desk.user, basis, if (basis == choices.first()) "transactions.csv" else "spending.csv")
     }
     Submit("Write CSV", destination != null, close) {
         val target = requireNotNull(destination)

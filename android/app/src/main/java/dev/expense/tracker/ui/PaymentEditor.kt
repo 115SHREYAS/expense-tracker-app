@@ -1,6 +1,5 @@
 package dev.expense.tracker.ui
 
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import dev.expense.tracker.data.Entry
 import dev.expense.tracker.data.money
@@ -24,7 +23,7 @@ internal fun PaymentEditor(desk: Desk, entry: Entry?, task: Movement?, close: ()
     val remote = entry?.remote
     val withdrawal = task?.mode == "Withdraw cash"
     val payoff = task?.destination
-    val id = remember { UUID.randomUUID().toString() }
+    val id = androidx.compose.runtime.saveable.rememberSaveable { UUID.randomUUID().toString() }
     val initial = when (task?.mode) {
         "New split bill" -> split
         "Settle up" -> settle
@@ -71,6 +70,7 @@ internal fun PaymentEditor(desk: Desk, entry: Entry?, task: Movement?, close: ()
                 add(if (remote.editable) categories else "Remove category split")
             }
         }
+        Note("Choose a treatment to share, match or reclassify this payment.")
         Picker(mode, choices) { mode = it }
         if (mode == "Undo match") {
             Note("Restore the previous treatment and release this link. Undo paired copies first.")
