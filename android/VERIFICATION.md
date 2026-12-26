@@ -1,5 +1,19 @@
 # Android verification
 
+## Incoming SMS beta · 0.4.1 · 26 December 2026
+
+Version code 7. The [SMS review build](SMS-BETA.md) targets API 36. It uses the project's documented HTTPS origin. No live sign-in, server updates, financial records, Play upload or physical device were involved.
+
+- Built the SMS release APK and Android App Bundle, including release vital lint. The merged manifest and package checks passed. The phone receiver requires the system broadcast permission. This variant requests incoming SMS without history, sending, a notification listener or test injection. The signed bundle passed the DEX checks and strict JAR verification against the new local upload certificate.
+- Built playDebug and verified its v2 signature against the 0.4.0 signing certificate. All 29 playDebug host tests passed. They covered the four existing screenshot comparisons, encrypted Inbox, migration, source filters, masked accounts, rupee parsing, leading-zero references, duplicate grouping, credits with balances, OTP rejection and the Compose paste demo. A synthetic ₹42.07 draft left the ledger unchanged. No screenshot baselines changed.
+- The six available merged manifests and five negative test methods passed. Only smsRelease and playDebug were rebuilt locally at 0.4.1. CI includes the other four variants and the opt-in SMS bundle checks.
+- Physical SMS receipt, bank-specific wording, carrier header formats, multipart delivery, background restrictions, permission UI, Play Protect and connected HTTPS operation remain unverified. The previous emulator tests used the separate personalDebug receiver. A locked biometric session cannot capture. For distribution, verify the hosted API, complete the Play review process and follow the [phone checklist](SMS-BETA.md).
+
+| Local file under `E:\expense-android-tools` | SHA-256 |
+| --- | --- |
+| `ExpenseTracker-0.4.1-PlayDebug.apk` | `9AA66B70F5AB40478845202949EC78E20A3C8C20EB0BB5B24567C31D899040BA` |
+| `ExpenseTracker-0.4.1-SMS-PlayUpload.aab` | `4AD046FD2512B8E72477441AF04002CB6632FD030DDB86B3A757A3DE066E6E64` |
+
 ## Phase 4 · 0.4.0 · 26 December 2026
 
 Version code 6. All entries, documents, notification senders and accounts were synthetic. The connected journeys use a disposable Android 15 x86_64 API 35 emulator at 360 × 800 dp, host graphics, loopback and a temporary Miniflare D1 database. The cookie client exercises the web API. It does not automate a browser.

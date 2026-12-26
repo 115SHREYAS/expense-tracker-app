@@ -2,6 +2,12 @@
 
 The native app has two separate paths. **Open demo** works without a server in debug builds. It uses sample data dated 30 November 2026 and resets on sign-out or process death. **Sign in to local server** uses a test ledger shared with the web app. Debug builds contact only the device’s loopback address. Use synthetic credentials and transactions.
 
+## Try the SMS workflow · 0.4.1
+
+For a phone demo, use **playDebug → Open demo → Activity → Inbox → Paste sample SMS → Use example → Create draft**. Open City Cafe to review ₹42.07, choose a sample funding account and confirm or ignore the draft. The example is fictional. The demo cannot read incoming SMS and resets when the session ends.
+
+For incoming bank messages see the [SMS beta installation and review guide](SMS-BETA.md). This is an opt-in release variant with its own package and no test injection. It needs a compatible HTTPS ledger and distribution approval. Keep Play Protect on.
+
 ## Full ledger · 0.4.0
 
 Use a synthetic account on the local Worker built from this checkout. The offline demo keeps its sample data and manual entry. The following features use the connected ledger.
@@ -53,7 +59,7 @@ Release builds require an explicit HTTPS origin, for example `-PexpenseServer=ht
 
 ## Personal capture beta · 0.3.0
 
-Use **personalDebug only on the disposable emulator**. The connected controls require an emulator with a local loopback ledger and a synthetic address ending in `@example.test`. Neither Play build nor either release includes the listener, SMS receiver or system permission prompts. Keep Play Protect enabled. Use playDebug for manual entry and the offline demo without these permissions.
+Use **personalDebug only on the disposable emulator**. Its connected controls require an emulator with a local loopback ledger and a synthetic address ending in `@example.test`. The standard playDebug, playRelease and personalRelease builds exclude the listener, SMS receiver and related permission prompts. Keep Play Protect enabled. Use playDebug for manual entry and the offline demo without these permissions.
 
 1. Sign in, set up a bank account, then open **Activity → Inbox → Manage capture**. Capture starts off. Select payment apps and banks for notifications and select bank SMS senders separately. Android grants broad notification access and delivers incoming SMS. The app checks the package or sender and your choices before parsing locally. It never queries SMS history. Android may redact or withhold alerts.
 2. Grant only the channels you want in Android settings. The optional Inbox notice contains no payment details. **Pause capture** stops both paths. Uncheck sources or revoke access in Android settings to stop a channel. Manual entry stays available. Check the last capture time and use **Clear drafts** to remove unapproved items. Clearing leaves queued payments alone.
@@ -92,11 +98,12 @@ python -B tools/test_manifests.py
 | Build | Application ID | Capture capabilities |
 | --- | --- | --- |
 | personalDebug | dev.expense.tracker.personal.debug | Local emulator capture, source selection, demo replay and test sender |
-| playDebug | dev.expense.tracker.debug | Offline replay only. No notification listener, notification permission or SMS |
+| playDebug | dev.expense.tracker.debug | Replay and pasted sample text. No notification listener, notification permission or SMS access |
+| smsRelease | dev.expense.tracker.sms | Opt-in review bundle. Incoming bank SMS only, no history, listener or test sender |
 | personalRelease / playRelease | dev.expense.tracker.personal / dev.expense.tracker | HTTPS ledger when configured, no injection, listener or SMS |
 | personalBenchmark | dev.expense.tracker.personal.benchmark | Non-debuggable, shell-profileable test target. Fixed burst receiver guarded by DUMP |
 
-The phone APK is `app/build/outputs/apk/play/debug/app-play-debug.apk`. Copy it to the phone's Downloads folder and open it in the file manager. Both debug builds have distinct application IDs. Use only local test records. The benchmark APK uses a development signing key. No build is intended for Play submission.
+The phone demo APK is `app/build/outputs/apk/play/debug/app-play-debug.apk`. Both debug builds have distinct application IDs. Use only local test records. The benchmark APK uses a development signing key. Keep all debug and benchmark packages out of Play releases.
 
 ## Verification
 
@@ -190,7 +197,8 @@ adb pull /storage/emulated/0/Android/media/dev.expense.benchmark benchmark/build
 ## Project layout
 
 - `app/src/main` contains UI and ViewModel, in-memory sample ledger, structured draft and payment identity. Activity uses stable IDs and incremental pages. Chart grouping, sample creation, filtering, parsing and ledger mutations run on background dispatchers.
-- `app/src/testAlerts` holds the synthetic grammar and fixtures shared only by debug and benchmark. The shared replay menu lives in `src/debug`. The notification controls, sender, listener and SMS receiver live in `src/personalDebug`.
+- `app/src/testAlerts` holds the synthetic grammar and fixtures shared only by debug and benchmark. The shared replay menu lives in `src/debug`. The test notification controls, sender, listener and emulator SMS receiver live in `src/personalDebug`.
+- `app/src/bankSms` holds the parser used by the paste demo and the SMS beta. Only `src/sms` contains the phone receiver and bank consent screen.
 - `app/src/benchmark` and `benchmark/` contain the fixed burst workload and Macrobenchmark tests.
 - The mark, sunset and Lucide paths follow the existing web app. Geist and Geist Mono are the web font subsets converted from WOFF2 to TrueType. See `licenses/`.
 
