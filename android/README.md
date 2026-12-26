@@ -2,6 +2,14 @@
 
 The native app has two separate paths. **Open demo** works without a server in debug builds. It uses sample data dated 30 November 2026 and resets on sign-out or process death. **Sign in to local server** uses a test ledger shared with the web app. Debug builds contact only the device’s loopback address. Use synthetic credentials and transactions.
 
+## Personal milestone · 0.6.0
+
+Code 13 retains the 0.5.3 personal package, Room schema and signing identity. [Verification](VERIFICATION.md) records the installer and local checks. The connected ledger remembers Hide amounts on this installation. Show amounts before entering or reviewing a payment. This setting also applies after changing accounts on the same installation. The demo has a separate, temporary setting. Biometric unlock still gates access independently.
+
+Long amounts and enlarged type use stacked summaries. Search starts a new result list when filters change. A missing page in the offline cache is distinguished from an empty search. Select a new file after a provider grant expires. Export prepares a private, unlinked temporary copy before writing the chosen CSV. A cancelled write may leave a partial document at the selected destination. Delete that document if necessary.
+
+Automatic posting remains disabled. Every suggestion, receipt and rule preview still needs a decision. Keep Android security protections enabled. Hosted setup through D1 migration 0009 and physical tests are planned separately for 0.9.0. Play publication is deferred.
+
 ## Phase 5 · 0.5.3
 
 See the [Phase 5 guide](PHASE5.md) for local suggestions, Plan alerts, the home widget, Quick Settings, voice, bundled image recognition, sharing and rule previews. Automatic posting stays disabled. Review each payment. The manual queue, five ledger sections, optional personal capture and demo remain available. The personal package now requests optional generic notifications only after the user selects phone notices in Plan. Play keeps reminders in the app.
@@ -176,12 +184,23 @@ npx --no-install tsx edge/tests/android-journey.ts emulator-5554 capture
 
 This clears only the emulator’s personalDebug app data, grants temporary access and sends test notifications and an emulator SMS. It checks grouping, an offline approval and process restart, WorkManager retry, repayment, a cookie-authenticated HDFC statement import, incomplete details, local matching and dismissal, clearing drafts, revocation, expiry, account switching and logout. It removes temporary access and the port mapping on exit. The harness is outside the APK. It never needs a real provider app or production database.
 
+### Local upgrade test
+
+Save the previous **debug** app and instrumentation APKs before building. Install that pair on the disposable AVD. Build both new pairs without installing them. Run the matching command from the backend folder. These tests clear the initial synthetic sandbox, then install code 13 with `adb install -r` while the route is disconnected. The upgrade itself preserves app data.
+
+```sh
+npx --no-install tsx edge/tests/android-journey.ts emulator-5554 manual upgrade
+npx --no-install tsx edge/tests/android-journey.ts emulator-5554 capture upgrade
+```
+
+The manual test upgrades Play debug with an existing synced payment and an offline category change. A web edit must still produce a revision conflict. The personal debug test upgrades with an encrypted approval waiting to sync. It exercises the privacy switch across process death before restoring the route. Use fresh isolated databases for each run. The personal release is verified separately without connecting it to a test account.
+
 ## Benchmarks
 
 Use a physical Android 12+ 60 Hz midrange device and a Galaxy at 120 Hz separately. Record model, OS version, refresh rate, build and battery/thermal state. The benchmark flavor auto-opens a deterministic 10,000-entry sample and 250 drafts. Cold starts include reconstructing the in-memory sample. This benchmark uses the offline fixture. It does not measure connected startup or background sync.
 
 ```sh
-bash gradlew :benchmark:connectedBenchmarkAndroidTest
+bash gradlew :benchmark:connectedBenchmarkAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.expense.benchmark.JourneyBenchmark
 python tools/benchmark_report.py path/to/benchmarkData.json
 ```
 
@@ -189,14 +208,25 @@ Archive the JSON and Perfetto traces under `benchmark/build/outputs/connected_an
 
 [The roadmap](../docs/android-roadmap.md) sets targets of p95 ≤ 1.5 s to fully drawn, p95 ≤ 100 ms for interaction feedback and ≥ 99% of frames on time in each journey. No emulator timing qualifies for those targets.
 
-Use this one-iteration dry run on the disposable emulator to validate selectors, fixture counts, startup reporting and trace collection. Only this functional check suppresses the emulator warning.
+Use this one-iteration dry run on the disposable emulator to validate selectors, fixture counts, startup reporting and trace collection. Suppress emulator warnings only for local functional checks and profile collection.
 
 ```sh
 adb install -r app/build/outputs/apk/personal/benchmark/app-personal-benchmark.apk
 adb install -r benchmark/build/outputs/apk/benchmark/benchmark-benchmark.apk
-adb shell am instrument -w -r -e androidx.benchmark.dryRunMode.enable true -e androidx.benchmark.suppressErrors EMULATOR dev.expense.benchmark/androidx.test.runner.AndroidJUnitRunner
-adb pull /storage/emulated/0/Android/media/dev.expense.benchmark benchmark/build/phase1
+adb shell am instrument -w -r -e class dev.expense.benchmark.JourneyBenchmark -e androidx.benchmark.dryRunMode.enable true -e androidx.benchmark.suppressErrors EMULATOR dev.expense.benchmark/androidx.test.runner.AndroidJUnitRunner
+adb pull /storage/emulated/0/Android/media/dev.expense.benchmark benchmark/build/phase6
 ```
+
+### App Baseline Profile
+
+Use the same benchmark target and runner on an isolated API 35 emulator. The profile journey opens Overview, Activity, Inbox, a payment review and the Add shortcut. It never confirms a payment. Run it separately from timing tests.
+
+```sh
+adb shell am instrument -w -e class dev.expense.benchmark.LedgerProfile -e androidx.benchmark.suppressErrors EMULATOR dev.expense.benchmark/androidx.test.runner.AndroidJUnitRunner
+adb pull /sdcard/Android/media/dev.expense.benchmark/LedgerProfile_startupActivityReviewAndQuickEntry-baseline-prof.txt benchmark/build/collected.txt
+```
+
+Review the output before replacing [the app rules](app/src/main/baseline-prof.txt). Exclude synthetic classes and signatures referencing BurstReceiver, SampleLedger, Samples, Fixture or AlertParser. Rebuild and run `python -B tools/check_profile.py path/to/app.apk`. It checks uncompressed profile and metadata assets, DEX checksums, table sizes, and startup or post-startup flags for the six navigation and editor methods. The check is specific to the current AGP profile format. This verifies packaging. The profile comes from the synthetic app and does not establish connected startup latency or ART compilation on a phone.
 
 ## Project layout
 

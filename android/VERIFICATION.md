@@ -1,5 +1,24 @@
 # Android verification
 
+## 0.6.0 checkpoint · 27 December 2026
+
+**Verification is incomplete.** This is a local handoff after six implementation commits from `8216b9a0` through `69ff2082`, based on `28e3d91a`. No push, publication, live writes or physical device. Keep automatic posting disabled. Hosted deployment including D1 migration 0009 and physical tests remain separate work for 0.9.0.
+
+### Completed here
+
+- Signed personal installer at `E:\expense-android-tools\ExpenseTracker-0.6.0-PersonalSMS.apk`, 53,182,950 bytes. SHA-256 `7D563990DF164517EFC57EC5D8C395AA3D0AFC0C7CC944F3E7576FAEDB02C8BC`. Package `dev.expense.tracker.sms`, code 13, minimum API 26, target 36, non-debuggable. Verified v2/v3, a single signer matching 0.5.3, certificate SHA-256 `91074c607f0d96b7d6a926bee94a0aff423d503a4ccb25d66a90b6acf1eecee2`, 16 KB alignment, packaged code and ART profile. Preserved 0.5.3 and checked its hash. The release was inspected without installing it. Signing credentials and installers remain outside Git.
+- Built all six app variants, both debug test APKs, the benchmark runner and unsigned SMS bundle. Release vital lint, merged manifests, packaged code checks, and ten negative manifest tests passed. Play variants exclude incoming SMS, posting permission and notification listeners. Profile collection on the synthetic API 35 benchmark app stabilized after eight iterations. The packaged profile checker found all six required methods in all three releases and the benchmark APK.
+- Both [in-place debug upgrade journeys](README.md#local-upgrade-test) passed with synthetic users and temporary Miniflare D1. Personal debug grouped three sources, upgraded an offline approval, retained hidden amounts through process death and recovered the queue after reboot. WorkManager posted one transaction in the background. The first run timed out waiting for repayment after the harness force-stop. The rerun allowed local commit time and passed repayment, statement replay, review, trial and undo, revocation, expiry, account switch and logout. Web totals were ₹300 spending, −₹500 bank movement, ₹200 owed and zero income.
+- Play debug synced the dinner once and updated with a queued category edit. The web client confirmed ₹300.01 spending, ₹400 balance and ₹300 owed. The stale edit could not overwrite a web change. No reverse mapping or listener remained, SMS and notification grants were false, and the emulator was shut down.
+
+### Resume here
+
+1. Two personalDebug host runs reported 37 of 42 passing, including the 10,000-entry and 250-draft burst test. Windows Application Control blocked Robolectric's native DLL. Rerun the three Room tests and two screenshot tests on a supported host. Keep security controls enabled. No screenshot baseline changed. Run personalDebug lint again after the scoped API 26–33 tile exception in `app/lint.xml`. The first pass had one error and 11 warnings.
+2. Use only a disposable Expense_API_35 AVD and isolated synthetic ledgers. Stop Gradle before starting it with host graphics, no snapshots and no window. Run both debug instrumentation suites including UpgradeStorageTest, the connected ledger journey (interrupted after setup), and the documents journey (not started). Verify the Quick Settings tile. Run `python -B tools/emulator_keyboard.py emulator-5554 --sections` with Play debug signed out and inspect both widths, themes and 140% text. Review the new host renders before deciding on any baseline changes.
+3. Run the [Macrobenchmark dry run](README.md#benchmarks), inspect traces and the new scroll anchor assertion. No timing or scroll stability sign-off yet. Rerun the local Worker, migration, D1, web statement and PGlite regressions from the previous record. Remove grants and mappings and stop the AVD when done. Physical 60/120 Hz timing, TalkBack, biometrics and actual provider delivery remain open.
+
+The original Windows machine has the build environment script under `E:\expense-android-tools` and the previous debug APK pairs and logs in its `temp\phase6` folder. On another machine the matching code 12 debug pair can be rebuilt from `28e3d91a` with the same local debug signing identity used for code 13. The signed personal release uses a separate dedicated identity. Never use a Play upload key for it.
+
 ## Phase 5 · 0.5.3 · 26 December 2026
 
 [Feature guide](PHASE5.md) · [Personal build](SMS-BETA.md). Local synthetic testing only. No hosted rollout, upload or physical device. Migration 0009 remains a hosted prerequisite. Automatic posting is off in every variant. There is no receiver-to-post path. The enable control is gated off independently of the local comparison. A future release needs independent qualification and explicit user selection before connecting automatic writes.
