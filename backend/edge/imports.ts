@@ -15,6 +15,7 @@ import {
   storedSource,
 } from "../src/services/imports";
 import { bankRange, type BankRow } from "../src/services/reconciliation";
+import { reliable } from "./payment";
 import { Ledger } from "./db";
 import { rules } from "./entries";
 
@@ -69,7 +70,11 @@ imports.post("/", async (req, res) => {
   const d = z
     .union([
       z.strictObject({ source, accountId: label, total }),
-      z.strictObject({ source: bankSource, newAccount: z.literal(true), total }),
+      z.strictObject({
+        source: bankSource,
+        newAccount: z.literal(true),
+        total,
+      }),
     ])
     .parse(req.body);
   const accountId = "accountId" in d ? d.accountId : null;
@@ -98,6 +103,7 @@ imports.post("/", async (req, res) => {
 });
 
 type Existing = {
+  kind: string;
   hash: string;
   reference: string | null;
   type: string;
@@ -111,7 +117,10 @@ type Existing = {
 imports.post("/:id/rows", async (req, res) => {
   const l: Ledger = res.locals.ledger;
   const { offset, rows } = z
-    .strictObject({ offset: z.number().int().nonnegative(), rows: z.array(row).min(1).max(50) })
+    .strictObject({
+      offset: z.number().int().nonnegative(),
+      rows: z.array(row).min(1).max(50),
+    })
     .parse(req.body);
   const job = await load(l, label.parse(req.params.id));
   const { source, id } = job;
@@ -135,12 +144,18 @@ imports.post("/:id/rows", async (req, res) => {
     date: dateKey(r.date),
     amount: paise(r.amount),
   }));
-  const previous = await l.rows<{ raw: string; reference: string; amount: number; type: string; n: number }>(
+  const previous = await l.rows<{
+    raw: string;
+    reference: string;
+    amount: number;
+    type: string;
+    n: number;
+  }>(
     `
  SELECT value->>'raw' raw,value->>'reference' reference,value->>'amount' amount,value->>'type' type,count(*) n
  FROM import_chunks k,json_each(k.rows) WHERE k.job=? AND
  (value->>'raw' IN (SELECT value->>'raw' FROM json_each(?)) OR
- value->>'reference' IN (SELECT value FROM json_each(?))) GROUP BY 1,2,3,4`,
+ upper(value->>'reference') IN (SELECT upper(value) FROM json_each(?))) GROUP BY 1,2,3,4`,
     id,
     JSON.stringify(input),
     JSON.stringify(input.map((i) => i.reference).filter(Boolean)),
@@ -153,10 +168,10 @@ imports.post("/:id/rows", async (req, res) => {
   });
   const existing = await l.rows<Existing>(
     `WITH incoming AS (SELECT value->>'date' d,value->>'amount' a,value->>'reference' ref FROM json_each(?))
- SELECT hash,reference,type,amount,date,description,accountId,counterId,source FROM transactions t WHERE userId=?
+ SELECT hash,kind,reference,type,amount,date,description,accountId,counterId,source FROM transactions t WHERE userId=?
  AND (hash IN (SELECT value FROM json_each(?)) OR
  ((accountId=? OR accountId IS NULL OR counterId=?) AND
- (reference IN (SELECT ref FROM incoming WHERE ref<>'') OR
+ (upper(trim(reference)) IN (SELECT upper(ref) FROM incoming WHERE ref<>'') OR
  (date IN (SELECT d FROM incoming UNION SELECT date(d,'-1 day') FROM incoming UNION SELECT date(d,'+1 day') FROM incoming) AND amount IN (SELECT a FROM incoming)))))`,
     JSON.stringify(input),
     l.user,
@@ -166,13 +181,26 @@ imports.post("/:id/rows", async (req, res) => {
   );
   const hashes = new Set(existing.map((e) => e.hash));
   const ref = (r: { reference: string | null; type: string; amount: number }) =>
-    [r.reference, r.type, r.amount].join("|");
+    [reliable(r.reference) ?? r.reference, r.type, r.amount].join("|");
   const seen = new Set([...existing, ...previous].filter((e) => e.reference).map(ref));
   const merchants = await rules(l);
   const staged = input.map((r, i) => {
-    const { hash, n } = keys[i],
-      duplicate = hashes.has(hash);
+    const { hash, n } = keys[i];
+    // load() rejects stale previews, and the commit batch checks the version again.
+    // Leave the original row, claims and allocations intact, even across sources.
+    const token = reliable(r.reference);
+    const same = existing.filter(
+      (e) =>
+        token &&
+        e.accountId === accountId &&
+        e.type === r.type &&
+        e.kind !== "MATCHED" &&
+        reliable(e.reference) === token,
+    );
+    const duplicate =
+      hashes.has(hash) || (same.length === 1 && same[0].amount === r.amount && same[0].kind !== "PENDING");
     const possible =
+      same.length > 0 ||
       n > 0 ||
       hashes.has(r.raw) ||
       Boolean(r.reference && seen.has(ref(r))) ||
@@ -181,6 +209,7 @@ imports.post("/:id/rows", async (req, res) => {
           return false;
         if (e.counterId === accountId) return e.type !== r.type;
         if (e.type !== r.type) return false;
+        if (token && reliable(e.reference) && token !== reliable(e.reference)) return false;
         if (e.accountId === accountId && checkNearby(source, e.source)) return true;
         return (
           e.date === r.date &&

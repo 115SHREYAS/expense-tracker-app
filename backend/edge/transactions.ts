@@ -15,6 +15,7 @@ import {
 import { dateKey, Invalid, label, paise, rupees, view, type Entry } from "../src/services/domain";
 import { categorize, inferPaymentMode } from "../src/services/merchant";
 import { exportCsv } from "../src/services/csv";
+import { existingPayment } from "./payment";
 import { Ledger } from "./db";
 import { entry, entries, filter, rules, claimsFor } from "./entries";
 
@@ -153,11 +154,14 @@ transactions.get("/export", async (req, res) => {
   if (rows.length > size) res.set("X-Next-Offset", String(offset + size));
   res.send(!offset ? csv : csv.includes("\r\n") ? csv.slice(csv.indexOf("\r\n")) : "");
 });
+const payment = create.extend({ captured: z.boolean().default(false) });
 transactions.post("/", async (req, res) => {
   const l: Ledger = res.locals.ledger,
-    d = create.parse(req.body);
+    d = payment.parse(req.body);
   const hash = "manual:" + (d.requestId ?? id());
-  const key = await l.change(async (queue) => {
+  // Ledger.change fences the lookup, insert and claims with the same user version.
+  // If another device won the batch, re-read its payment before attempting a new insert.
+  const write = () => l.change(async (queue) => {
     const prior = await l.one<{ id: string }>(
       "SELECT id FROM transactions WHERE userId=? AND hash=?",
       l.user,
@@ -166,6 +170,11 @@ transactions.post("/", async (req, res) => {
     if (prior) return prior.id;
     await l.category(d.categoryId);
     await l.account(d.accountId);
+    if (d.captured && !d.accountId) throw new Invalid("Choose the funding account");
+    if (d.accountId && d.action?.kind !== "FRIEND") {
+      const existing = await existingPayment(l, d.accountId, d.type, paise(d.amount), dateKey(d.date), d.reference, d.captured);
+      if (existing) return existing;
+    }
     const categoryId = d.categoryId ?? categorize(d.description, await rules(l))?.categoryId ?? null;
     const t: Entry = {
       id: id(),
@@ -230,6 +239,10 @@ transactions.post("/", async (req, res) => {
     );
     if (d.action) await classify(l, queue, t, d.action);
     return t.id;
+  });
+  const key = await write().catch((error: unknown) => {
+    if (error instanceof Error && error.message.includes("fresh_revision")) return write();
+    throw error;
   });
   res.status(201).json(view(await entry(l, key)));
 });
