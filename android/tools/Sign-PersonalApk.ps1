@@ -2,11 +2,19 @@
 param(
     [Parameter(Mandatory)][string]$KeyDirectory,
     [Parameter(Mandatory)][string]$PreviousApk,
-    [Parameter(Mandatory)][string]$OutputApk
+    [Parameter(Mandatory)][string]$OutputApk,
+    [string]$UnsignedApk,
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedSha256
 )
 $ErrorActionPreference = 'Stop'
 $tools = Join-Path $env:ANDROID_HOME 'build-tools/36.0.0'
 $source = Join-Path $PSScriptRoot '../app/build/outputs/apk/sms/release/app-sms-release-unsigned.apk'
+if ($UnsignedApk) {
+    if (!$ExpectedSha256) { throw 'Supply the recorded SHA-256 for an external APK.' }
+    $source = (Resolve-Path -LiteralPath $UnsignedApk).Path
+}
+$sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+if ($ExpectedSha256 -and $sourceHash -ne $ExpectedSha256) { throw 'Unexpected unsigned APK hash.' }
 $store = Join-Path $KeyDirectory 'personal.p12'
 $protected = Join-Path $KeyDirectory 'password.dpapi'
 $stage = Join-Path $env:TEMP ("expense-" + [guid]::NewGuid() + ".apk")
@@ -33,8 +41,8 @@ function Get-PersonalVersion([string]$File) {
 $oldHash = (Get-FileHash -LiteralPath $PreviousApk).Hash
 Test-PersonalSignature $PreviousApk
 if ((Get-PersonalVersion $source) -le (Get-PersonalVersion $PreviousApk)) { throw 'Version code must increase.' }
-& python -B "$PSScriptRoot/check_profile.py" $source
-if ($LASTEXITCODE) { throw 'Missing app profile.' }
+& python -B "$PSScriptRoot/check_personal.py" $source
+if ($LASTEXITCODE) { throw 'Personal release validation failed.' }
 try {
     $secret = Get-Content -LiteralPath $protected | ConvertTo-SecureString
     try {
@@ -45,12 +53,13 @@ try {
         Remove-Item Env:EXPENSE_PERSONAL_SIGNING_PASSWORD -ErrorAction SilentlyContinue
         $secret.Dispose()
     }
+    if ((Get-FileHash -LiteralPath $source).Hash -ne $sourceHash) { throw 'Unsigned APK changed.' }
     Test-PersonalSignature $stage
     if ((Get-PersonalVersion $stage) -ne (Get-PersonalVersion $source)) { throw 'Version mismatch.' }
     & "$tools/zipalign.exe" -c -P 16 4 $stage
     if ($LASTEXITCODE) { throw 'Alignment verification failed.' }
-    & python -B "$PSScriptRoot/check_profile.py" $stage
-    if ($LASTEXITCODE) { throw 'Profile verification failed.' }
+    & python -B "$PSScriptRoot/check_personal.py" $stage
+    if ($LASTEXITCODE) { throw 'Signed release validation failed.' }
     if ((Get-FileHash -LiteralPath $PreviousApk).Hash -ne $oldHash) { throw 'Previous APK changed.' }
     [IO.File]::Copy($stage, $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputApk), $false)
     Get-FileHash -LiteralPath $OutputApk -Algorithm SHA256

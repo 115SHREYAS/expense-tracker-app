@@ -141,6 +141,7 @@ def check_package(variant, build_type, path, prefix=""):
         "capture/ScanKt": True,
         "ImageReaderTest": False,
         "CaptureJourneyTest": False,
+        "HostJourneyTest": False,
         "capture/Fixture": build_type != "release",
         "capture/AlertParser": build_type != "release",
         "capture/PersonalCaptureKt": variant == "personalDebug",
