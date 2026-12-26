@@ -183,6 +183,10 @@ imports.post("/:id/rows", async (req, res) => {
   const ref = (r: { reference: string | null; type: string; amount: number }) =>
     [reliable(r.reference) ?? r.reference, r.type, r.amount].join("|");
   const seen = new Set([...existing, ...previous].filter((e) => e.reference).map(ref));
+  // All chunks of a job target one account. A repeat within the file has no
+  // committed row yet, so track the same evidence across chunk boundaries.
+  const stagedKeys = new Set(previous.filter((e) => reliable(e.reference)).map(ref));
+  const stagedTokens = new Set(previous.map((e) => [reliable(e.reference), e.type].join("|")));
   const merchants = await rules(l);
   const staged = input.map((r, i) => {
     const { hash, n } = keys[i];
@@ -197,9 +201,13 @@ imports.post("/:id/rows", async (req, res) => {
         e.kind !== "MATCHED" &&
         reliable(e.reference) === token,
     );
+    const tokenKey = [token, r.type].join("|");
     const duplicate =
-      hashes.has(hash) || (same.length === 1 && same[0].amount === r.amount && same[0].kind !== "PENDING");
+      hashes.has(hash) ||
+      Boolean(token && stagedKeys.has(ref(r))) ||
+      (same.length === 1 && same[0].amount === r.amount && same[0].kind !== "PENDING");
     const possible =
+      Boolean(token && stagedTokens.has(tokenKey)) ||
       same.length > 0 ||
       n > 0 ||
       hashes.has(r.raw) ||
@@ -218,6 +226,10 @@ imports.post("/:id/rows", async (req, res) => {
         );
       });
     if (r.reference) seen.add(ref(r));
+    if (token) {
+      stagedKeys.add(ref(r));
+      stagedTokens.add(tokenKey);
+    }
     const match = categorize(r.description, merchants);
     const { paymentMode, app } = paymentDetails(source, r.description, r.app);
     const review =

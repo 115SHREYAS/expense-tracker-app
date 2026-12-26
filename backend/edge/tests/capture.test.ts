@@ -103,3 +103,75 @@ test("statement first, import race and repeated web preview count each payment o
   assert.equal((await pay().expect(201)).body.id, phone.body.id);
   assert.equal(await db.prepare("SELECT count(*) FROM transactions").first("count(*)"), 2);
 });
+
+test("later statements and device retries leave claims and partial repayments intact", async (t) => {
+  const { db, pay, post, row } = await setup(t);
+  const bill = (
+    await pay({
+      captured: true,
+      action: {
+        kind: "EXPENSE",
+        claims: [{ person: "Asha", amount: 300 }],
+      },
+    }).expect(201)
+  ).body;
+  const credit = { ...row, type: "CREDIT", amount: 100, reference: "DEMO-002", description: "Asha" };
+  await pay({ ...credit, captured: true }).expect(422);
+  const receipt = {
+    ...credit,
+    captured: true,
+    action: {
+      kind: "SETTLEMENT",
+      allocations: [{ claimId: bill.claims[0].id, amount: 100 }],
+    },
+  };
+  const payment = (await pay(receipt).expect(201)).body;
+  assert.equal((await pay(receipt).expect(201)).body.id, payment.id);
+  const { batch } = (await post("imports", { accountId: "bank", source: "HDFC", total: 2 }).expect(200)).body;
+  const result = (await post("imports/" + batch + "/rows", { offset: 0, rows: [row, credit] }).expect(200))
+    .body;
+  assert.equal(result.duplicates, 2);
+  await post("imports/" + batch + "/commit", {}).expect(200);
+  const replay = (await pay().expect(201)).body;
+  assert.equal(replay.id, bill.id);
+  assert.equal(replay.claims[0].id, bill.claims[0].id);
+  assert.equal(replay.claims[0].remaining, 200);
+  assert.equal(replay.personalAmount, 300);
+  assert.equal(await db.prepare("SELECT sum(value) AS net FROM movements").first("net"), -50000);
+  assert.equal(await db.prepare("SELECT count(*) AS n FROM transactions").first("n"), 2);
+});
+
+test("same identity across chunks is skipped, conflicting paise are pending", async (t) => {
+  const { post, row, db } = await setup(t);
+  const { batch } = (await post("imports", { accountId: "bank", source: "SBI", total: 3 }).expect(200)).body;
+  await post("imports/" + batch + "/rows", { offset: 0, rows: [row] }).expect(200);
+  const next = await post("imports/" + batch + "/rows", {
+    offset: 1,
+    rows: [{ ...row, description: "UPI payment" }, { ...row, amount: 601 }],
+  }).expect(200);
+  assert.equal(next.body.duplicates, 1);
+  assert.equal(next.body.possible, 1);
+  await post("imports/" + batch + "/commit", {}).expect(200);
+  assert.equal(await db.prepare("SELECT sum(value) AS net FROM movements").first("net"), -60000);
+});
+
+test("two concurrent import commits cannot post the same payment twice", async (t) => {
+  const { post, row, db } = await setup(t);
+  async function preview(source: string) {
+    const { batch } = (await post("imports", { accountId: "bank", source, total: 1 }).expect(200)).body;
+    const result = await post("imports/" + batch + "/rows", {
+      offset: 0,
+      rows: [{ ...row, description: source + " / Dinner" }],
+    }).expect(200);
+    return { duplicates: result.body.duplicates, commit: () => post("imports/" + batch + "/commit", {}) };
+  }
+  const bank = await preview("HDFC");
+  const wallet = await preview("UPI");
+  assert.equal(bank.duplicates + wallet.duplicates, 0);
+  const commits = await Promise.all([bank.commit(), wallet.commit()]);
+  assert.deepEqual(commits.map((r) => r.status).sort(), [200, 409]);
+  const again = await preview(commits[0].status === 409 ? "HDFC" : "UPI");
+  assert.equal(again.duplicates, 1);
+  await again.commit().expect(200);
+  assert.equal(await db.prepare("SELECT count(*) n FROM transactions").first("n"), 1);
+});

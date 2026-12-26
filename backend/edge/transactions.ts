@@ -170,9 +170,13 @@ transactions.post("/", async (req, res) => {
     if (prior) return prior.id;
     await l.category(d.categoryId);
     await l.account(d.accountId);
+    if (d.captured && d.type === "CREDIT" && !d.action)
+      throw new Invalid("Choose how to record this credit", 422);
     if (d.captured && !d.accountId) throw new Invalid("Choose the funding account");
     if (d.accountId && d.action?.kind !== "FRIEND") {
-      const existing = await existingPayment(l, d.accountId, d.type, paise(d.amount), dateKey(d.date), d.reference, d.captured);
+      const existing = await existingPayment(
+        l, d.accountId, d.type, paise(d.amount), dateKey(d.date), d.reference, d.captured,
+      );
       if (existing) return existing;
     }
     const categoryId = d.categoryId ?? categorize(d.description, await rules(l))?.categoryId ?? null;
@@ -237,7 +241,16 @@ transactions.post("/", async (req, res) => {
         t.paymentMode,
       ),
     );
-    if (d.action) await classify(l, queue, t, d.action);
+    if (d.action) {
+      try {
+        await classify(l, queue, t, d.action);
+      } catch (error) {
+        // A stale settlement is a decision for the owner. Only batch contention should be retried.
+        if (d.captured && error instanceof Invalid && error.status === 409)
+          throw new Invalid(error.message, 422);
+        throw error;
+      }
+    }
     return t.id;
   });
   const key = await write().catch((error: unknown) => {
