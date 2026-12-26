@@ -2,6 +2,26 @@
 
 The native app has two separate paths. **Open demo** works without a server in debug builds. It uses sample data dated 30 November 2026 and resets on sign-out or process death. **Sign in to local server** uses a test ledger shared with the web app. Debug builds contact only the device’s loopback address. Use synthetic credentials and transactions.
 
+## Full ledger · 0.4.0
+
+Use a synthetic account on the local Worker built from this checkout. The offline demo keeps its sample data and manual entry. The following features use the connected ledger.
+
+- **Overview** shows daily or monthly spending, signed category totals, upcoming payments and budgets. Refunds reduce spending on the credit date. Hide amounts also hides the charts.
+- **Activity** → expand a payment → **Edit or share**. Keep the current treatment to correct the account, app, method, category or forecast without replacing shares. Choose another treatment to share an expense, record a repayment, link a refund or match a copy. **Divide by category** applies to your share only. Remove that division before reclassifying. Use **Undo match** on a paired copy first. Undo receipts before changing a bill’s shares.
+- **Accounts** → **Check balance**. Choose an imported statement or enter a date and close. Save the opening separately if needed. A card or loan opening is positive for debt. Compare the totals and resolve pending rows before verifying. Changes to earlier movements can mark a verified balance for review. A cash withdrawal needs a cash account. Card payoffs and withdrawals use transfers, which add no spending. Pair an existing opposite entry or match it later. Issuer statements show estimated dues and never initiate a payment.
+- **People** → **New split bill**. Enter the full amount and the other people’s shares. Equal divides the bill including you. Percentage rounds cumulative shares in paise. Item combines repeated names. Amount accepts exact rupees. The remainder is yours. For an existing payment use Activity instead. **Someone paid for me** records your portion without touching an account. A receipt or repayment offsets opposing shares and applies the remainder to the oldest bills. Reduce the suggested amount for a partial payment. **Bills and receipts** lets you settle one share or undo an entire receipt.
+- **Plan** sets current-month category budgets, monthly bills and fixed-length EMIs. In Activity, change **No forecast** to the matching bill. Clear that selection to reopen the month. Record loan principal as a transfer and interest separately. Track a goal through a transfer or **Record progress**. Using both for one payment doubles its progress.
+
+Transaction creates and ordinary payment edits queue in Room with a request ID or revision. Review rejected changes in Activity. Account setup, verification, category divisions, payment lookups, saved friends, plan setup and file operations need a connection. If a setup request loses its response, refresh and check the ledger before submitting again.
+
+### Import and export
+
+From **Activity → Import statement**, choose the source and the funding account. HDFC accepts XLS or XLSX. SBI accepts XLSX with an optional password. For card and manual UPI CSV use the [card](../frontend/public/payments.csv) and [UPI](../frontend/public/upi.csv) headers. Keep leading zeros in references. Choose the file before entering the password.
+
+The app bundles the web statement parser and runs it in a local worker with network and file access disabled in WebView. No browser login or server-side decryption is involved. **Preview import** sends parsed rows in groups of up to 50 to the authenticated staging API. Review the sample and counts before **Confirm import**. Starting over leaves uncommitted staging data subject to the Worker's preview expiry. Re-preview after conflicting activity. The limit is 10 MB and 5,000 payments. A matching reference can return an existing payment. Check or share that row in Activity. Pending affects no totals. Needs review affects the account only. Inbox stays separate.
+
+**Export CSV** uses the current search and filters across all pages. Choose signed personal category allocations or all original movements. The app checks the ledger version between pages before copying to the selected document. CSV is unencrypted. Use a private destination. The system document picker requires no broad storage permission.
+
 ## Try the compact layout
 
 - Tap **+ Add transaction** above the bottom tabs. The list scrolls behind the button. Scroll to the end to bring the last row fully into view. If you have no accounts, the button says **+ New account** instead.
@@ -37,7 +57,7 @@ Use **personalDebug only on the disposable emulator**. The connected controls re
 
 1. Sign in, set up a bank account, then open **Activity → Inbox → Manage capture**. Capture starts off. Select payment apps and banks for notifications and select bank SMS senders separately. Android grants broad notification access and delivers incoming SMS. The app checks the package or sender and your choices before parsing locally. It never queries SMS history. Android may redact or withhold alerts.
 2. Grant only the channels you want in Android settings. The optional Inbox notice contains no payment details. **Pause capture** stops both paths. Uncheck sources or revoke access in Android settings to stop a channel. Manual entry stays available. Check the last capture time and use **Clear drafts** to remove unapproved items. Clearing leaves queued payments alone.
-3. Review grouped alerts in Inbox. Select the funding account yourself, check the date and method, and use **Edit** for the reference, date or app. A masked suffix is only a hint. **Split equally** accepts names separated by commas. Choose a credit type explicitly. Repayment applies to one synced share, and a refund needs the original expense. Check transfers, card payoffs and EMI on the web before treating them as expenses.
+3. Review grouped alerts in Inbox. Select the funding account yourself, check the date and method, and use **Edit** for the reference, date or app. A masked suffix is only a hint. **Split equally** accepts names separated by commas. Choose a credit type explicitly. Repayment applies to one synced share, and a refund needs the original expense. For transfers, card payoffs and EMIs, check Activity and Accounts first. Match an existing movement or create the transfer explicitly before dismissing the draft.
 4. **Confirm** queues a structured transaction. **Match existing** closes the draft against a payment with the same amount and direction in the loaded Activity rows. Load more or change filters first if needed. This is a local decision and leaves the web payment untouched. **Ignore** removes the draft. A possible duplicate rejected during sync returns to Inbox for review.
 
 Room schema 2 adds an encrypted Inbox per server and user. AES-GCM uses a separate Android Keystore key, a fresh IV and the owner as authenticated data. The Inbox holds structured fields, source preferences, the most recent capture time and up to 512 decided payment identities to suppress repeats. The original alert body stays out of app storage, logs and requests. The app uses the alert receipt time in India. Check the transaction date when reviewing delayed alerts. Unapproved drafts stay on the device. Confirm moves the draft to an encrypted waiting list and puts the approved fields into the existing Room queue in one transaction. As with manual entry, that queue and synced ledger cache use app sandbox storage. A lost response reuses the saved UUID. Sign-out and expiry stop capture. The same user can recover their drafts after signing in and must opt in again. A locked biometric session does not capture.
@@ -56,6 +76,8 @@ For a phone, use the **playDebug** APK built after the notification listener was
 - Try **Samsung Wallet · Tap** with **SBI · Card** for a contactless purchase. **Incomplete** requires a funding account and method. Verify uncertain matches manually or Ignore the draft. **Failed** is discarded. No alert posts automatically.
 
 ## Build
+
+With Node 22.12+ or 24, run `npm ci --prefix frontend` once from the repository root. Gradle bundles the statement reader from those locked dependencies and generates synthetic workbooks only for instrumentation tests.
 
 Open this directory as a Gradle project, or run the commands below from `android/`. Use JDK 17, Android SDK Platform 37.0, Build Tools 36.0.0, platform-tools and the included Gradle 9.4.1 wrapper. Point `ANDROID_HOME` at the SDK or use Android Studio's local SDK setting. In PowerShell replace `bash gradlew` with `.\gradlew.bat`. The first build needs network access to obtain dependencies.
 
@@ -102,11 +124,12 @@ For automated runs on Windows, stop Gradle first and add `-no-window` to the emu
 python tools/emulator_capture.py emulator-5554
 ```
 
-For the notification coverage of all providers, install both test APKs first and grant access on the disposable emulator. Use a single connected target. Revoke access after the run, including on failure.
+For the notification coverage of all providers, install the personalDebug app and test APKs first. If the sandbox was cleared, launch the app before granting access so Android can bind the listener. Wait for binding before starting instrumentation on the disposable emulator. Use a single connected target. Revoke access after the run, including on failure.
 
 ```sh
 adb install -r app/build/outputs/apk/personal/debug/app-personal-debug.apk
 adb install -r app/build/outputs/apk/androidTest/personal/debug/app-personal-debug-androidTest.apk
+adb shell am start -W -n dev.expense.tracker.personal.debug/dev.expense.tracker.MainActivity
 adb shell pm grant dev.expense.tracker.personal.debug android.permission.POST_NOTIFICATIONS
 adb shell cmd notification allow_listener dev.expense.tracker.personal.debug/dev.expense.tracker.capture.TestListener
 adb shell am instrument -w dev.expense.tracker.personal.debug.test/androidx.test.runner.AndroidJUnitRunner
@@ -129,6 +152,10 @@ npx --no-install tsx edge/tests/android-journey.ts emulator-5554
 ```
 
 It starts the Worker’s Express routes with a temporary Miniflare D1 database. Each step launches a fresh instrumentation process. It disconnects the emulator, saves an equal split and checks the offline queue after a force-stop. It starts the app offline, presses Home and restores the connection. The script waits for the transaction in D1 before opening the app again, then compares Android with the web API using a web cookie. It also exercises a stale category change, expiry, a different user and logout. The packaged Worker test in `npm run cloud:test` covers password reset, replaying a create and header isolation.
+
+For the Phase 4 journey, use the Play debug pair and run `npx --no-install tsx edge/tests/android-journey.ts emulator-5554 ledger` from `backend/`. This has the same disposable AVD and sandbox requirements. The separate `StatementReaderTest` exercises both CSV templates, both HDFC formats and correct and incorrect SBI passwords in the packaged parser.
+
+To exercise the Android 15 document picker, run `npx --no-install tsx edge/tests/android-journey.ts emulator-5554 documents` from `backend/` on the same disposable AVD. This requires Python 3, English DocumentsUI and the default Downloads location. The test writes a synthetic UPI CSV, confirms the preview through the UI, checks the exported file and removes both files.
 
 For the connected capture journey, install personalDebug and its test APK on the same disposable emulator. Use a fresh test sandbox without existing grants. From `backend/` run
 
@@ -167,4 +194,4 @@ adb pull /storage/emulated/0/Android/media/dev.expense.benchmark benchmark/build
 - `app/src/benchmark` and `benchmark/` contain the fixed burst workload and Macrobenchmark tests.
 - The mark, sunset and Lucide paths follow the existing web app. Geist and Geist Mono are the web font subsets converted from WOFF2 to TrueType. See `licenses/`.
 
-The `sync` package contains the Room cache, Retrofit API, WorkManager retry logic and Keystore session handling. The capture journey imports through the web API. Android statement import, production capture and Play distribution remain future work.
+The `sync` package contains the Room cache, Retrofit API, WorkManager retry logic and Keystore session handling. The capture journey imports through the web API. The ledger journey stages and commits from Android. Production capture and Play distribution remain future work.

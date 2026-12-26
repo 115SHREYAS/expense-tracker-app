@@ -1,5 +1,46 @@
 # Android verification
 
+## Phase 4 · 0.4.0 · 26 December 2026
+
+Version code 6. All entries, documents, notification senders and accounts were synthetic. The connected journeys use a disposable Android 15 x86_64 API 35 emulator at 360 × 800 dp, host graphics, loopback and a temporary Miniflare D1 database. The cookie client exercises the web API. It does not automate a browser.
+
+### Android
+
+- All 24 host tests passed, including Room migration, queue isolation, encryption, the capture regressions, split calculations and net repayments. The percentage test includes a half-paisa boundary where the old web calculation rounded 29% of 50 paise to 14. The two clients now return 15.
+- The four Overview screenshots matched without replacing any baselines. Reviewed the demo at 360 and 412 dp, light and dark, including 140% Overview and Activity, a long name and ₹1,23,456.78. Rows scroll behind the translucent Add button. The first enlarged Overview row requires scrolling at 360 dp. Inspected the connected People and Activity screens on the emulator.
+- Play debug passed five shared UI tests and the packaged local parser test. It read HDFC XLS and XLSX, protected SBI XLSX, card CSV and UPI CSV. The incorrect SBI password failed. The two CSV paths preserved leading zeros and paise. The test supplies bytes to the parser directly.
+- A separate [document picker journey](tools/emulator_documents.py) used the Android 15 Files app on Play debug with biometric locking off. It selected a synthetic UPI CSV, previewed and confirmed the import, then exported through the system picker. The exported row and the single D1 payment both retained ₹42.07, reference `00075918` and Samsung Wallet. The test removed both files.
+- Personal debug passed the five shared tests and the synthetic notification provider test together after launching the app before the listener grant. Two attempts immediately after clearing the sandbox timed out waiting for the listener to bind. The connected capture journey passed all nine stages, including the emulator SMS, grouped notification sources, offline restart, WorkManager, receipt, repeated web statement, incomplete details, review, revocation, expiry and user switching. The web ledger still showed ₹300 spending, −₹500 bank change, ₹200 owed and zero income. Verified that listener access, incoming SMS and notification grants were removed.
+- The eight-stage Play journey passed on both the initial and final 0.4.0 Play debug builds. A ₹600.01 dinner survived process death and synced in the background once. The web API agreed on ₹400 bank balance, ₹300.01 spending and ₹300 owed. The stale category edit was rejected.
+
+### Cross-client ledger
+
+The [ledger journey](../backend/edge/tests/android-journey.ts) ran against the final Play debug APK and a fresh temporary database. The [Android test](app/src/androidTest/java/dev/expense/tracker/LedgerJourneyTest.kt) used Compose for account setup, saving a friend, entering a percentage split, recording the partial receipt and creating the EMI. It used the app’s connected repository, WorkManager and Room cache for subsequent operations. A second client signed in with a web cookie and checked the results.
+
+1. A bank opened with ₹1,000.01. Assigning 50% of ₹600.01 to Asha gave her ₹300.01 and left ₹300 personal spending. Her ₹100.01 receipt left ₹200 due. Both HDFC rows staged as duplicates with an opening of ₹1,000.01 and close of ₹500.01.
+2. The card CSV arrived before a phone create for the same reference. The Worker returned the existing transaction ID. Splitting ₹6,000 six ways added ₹1,000 in Food & Dining and ₹5,000 owed. Paying off the card from the bank added no spending. Linking the transfer completed a one-month forecast.
+3. A subsequent card statement credit was Pending. The first test incorrectly waited for a zero balance alone and attempted an undo with a stale revision. The server rejected it. The corrected test waited for a new revision after each change and observed Pending → Matched → Pending → Matched. The card stayed at ₹0 and personal spending at ₹1,300 across all three changes.
+4. The all-movements CSV had five payments and retained the leading-zero reference. The personal CSV contained two expense lines. Android verified the bank close. The cookie client confirmed ₹1,300 spending, ₹0 income, ₹5,200 owed, −₹6,500 bank change, a verified −₹5,499.99 bank balance and zero card debt. Both clients reported ₹1,000 spent against a ₹1,250.01 budget and ₹10.01 saved.
+
+### Worker and web checks
+
+All 69 automated checks passed. The frontend had nine parser and sharing tests. Six packaged Worker and migration checks covered real cookie and bearer sessions, including rejecting browser headers on mobile imports and preventing another user from staging rows in the batch. The 35 D1 tests included category division and removal with stale revisions, conflicting receipts, a one-paisa reversal, two competing imports and a paired card credit. Nineteen backend checks ran on temporary PGlite databases. The Cloudflare frontend build, Worker type check and dry-run bundle passed. Frontend lint passed. No deployment or remote database writes took place.
+
+### Packaging
+
+Built both debug apps and their test APKs, both unsigned releases, personalBenchmark and its runner. The five app manifests and DEX checks passed, including the absence of capture in Play and both releases. Each app packaged the statement worker and excluded the workbook fixtures. Six forbidden permission and service cases were rejected. Personal debug lint finished with zero errors and 11 warnings. Two new warnings concern naming of Compose functions that return values.
+
+Both debug installers were copied without overwriting previous versions. Android Build Tools 36.0.0 verified APK Signature Scheme v2 and the same signing certificate as the respective 0.3.0 installer. The copies matched their build outputs byte for byte.
+
+| Local file under `E:\expense-android-tools` | SHA-256 |
+| --- | --- |
+| `ExpenseTracker-0.4.0-PlayDebug.apk` | `074FF0F6432CA9D3E6C6FA80DB12DA3C4C14ACEE0D1F1F79258C32D554C424EA` |
+| `ExpenseTracker-0.4.0-PersonalDebug-EmulatorOnly.apk` | `CDBD84095C3AC44457A39969AD56415B04A708B4AEDDA97FFA7652D405377AE4` |
+
+### Scope and remaining checks
+
+The new editors run on a connected account. The offline demo remains a sample ledger. Transaction creates and standard edits can queue, while setup, file transfers, category divisions and verification need a connection. The tests do not establish device-specific document provider behavior, biometric locking across a picker, every edit form at large text, TalkBack, Play Protect installation, Galaxy delivery, physical haptics or physical 60 Hz and 120 Hz performance. Use the [roadmap targets](../docs/android-roadmap.md#performance-targets) on hardware before release. No real devices or financial records were used.
+
 ## Personal capture beta · 0.3.0 · 26 December 2026
 
 Version code 5. All records, senders and account credentials were synthetic. The connected capture journey used Android 15, API 35, x86_64, the disposable Expense_API_35 emulator at 360 × 800 dp with host graphics and the Worker routes backed by temporary Miniflare D1. No real provider apps, phones, production database or deployment were involved. See the [Android guide](README.md) for setup and commands.
