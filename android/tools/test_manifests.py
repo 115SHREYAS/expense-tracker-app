@@ -28,12 +28,18 @@ class ManifestCase(unittest.TestCase):
 class PlayPermissions(ManifestCase):
 
     def test_sensitive_permissions(self):
-        for name in ("RECEIVE_SMS", "READ_SMS", "POST_NOTIFICATIONS", "READ_CONTACTS"):
+        for name in ("RECEIVE_SMS", "READ_SMS", "POST_NOTIFICATIONS", "READ_CONTACTS", "RECORD_AUDIO", "READ_MEDIA_IMAGES"):
             with self.subTest(name=name):
                 root = self.manifest.getroot()
                 element = ET.SubElement(root, "uses-permission", {manifests.ANDROID + "name": "android.permission." + name})
                 self.rejected()
                 root.remove(element)
+
+    def test_tile_binding(self):
+        service = next(s for s in self.manifest.getroot().findall("application/service")
+                       if s.get(manifests.ANDROID + "name").endswith(".ExpenseTile"))
+        del service.attrib[manifests.ANDROID + "permission"]
+        self.rejected()
 
     def test_unexpected_service(self):
         for name in ("BIND_ACCESSIBILITY_SERVICE", "BIND_NOTIFICATION_LISTENER_SERVICE"):

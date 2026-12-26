@@ -77,6 +77,7 @@ fun TransactionForm(
     var app by rememberSaveable { mutableStateOf(draft?.app ?: apps.first()) }
     var category by rememberSaveable { mutableStateOf(if (online == null) categories.first() else "Auto category") }
     var split by rememberSaveable { mutableStateOf(false) }
+    var spoken by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf("") }
     var details by rememberSaveable { mutableStateOf(false) }
@@ -149,6 +150,11 @@ fun TransactionForm(
             val choices = expenses.mapIndexed { i, e -> "${i+1}. ${e.merchant} · ${e.date} · ${money(e.amount)}" }
             if (choices.isEmpty()) Note("Load the original payment in Activity first.")
             else Picker(refund?.merchant ?: "Choose original expense", choices) { refund = expenses[choices.indexOf(it)] }
+        }
+        if (draft == null && kind == Kind.Expense) VoiceEntry { value, merchant ->
+            spoken = true
+            input = value
+            name = merchant
         }
         Field("amount", "Amount (₹)", input, 18) { input = it }
         Field("merchant", "Description", name, 500) { name = it }
@@ -235,7 +241,11 @@ fun TransactionForm(
                         captured, claim?.id.takeIf { type == Kind.Repayment }, refund?.id.takeIf { type == Kind.Refund })
                     saving = true
                     scope.launch {
-                        try { mobile.save(user, payment); saved() }
+                        try {
+                            if (spoken && type == Kind.Expense) mobile.saveSpoken(user, payment)
+                            else mobile.save(user, payment)
+                            saved()
+                        }
                         catch (_: IllegalArgumentException) { error = "Use distinct names and at least one paisa per person." }
                         catch (_: Exception) { error = "Couldn’t save on this device. Try again." }
                         finally { saving = false }

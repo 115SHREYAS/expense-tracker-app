@@ -26,7 +26,10 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun accept(intent: android.content.Intent) {
-        if (intent.action == "dev.expense.PLAN") model.shortcut = "plan"
+        when (intent.action) {
+            "dev.expense.PLAN" -> model.shortcut = "plan"
+            QUICK_ADD -> model.shortcut = "add"
+        }
     }
 
     override fun onStop() {

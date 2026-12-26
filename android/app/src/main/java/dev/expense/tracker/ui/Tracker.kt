@@ -261,7 +261,10 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
     BackHandler(editor != null || tab != Tab.Overview, onBack = back)
     val add = { editor = if (online?.accounts?.isEmpty() == true) "account" else "new" }
     LaunchedEffect(model.shortcut) {
-        if (model.shortcut == "plan" && editor == null) navigate(Tab.Plan)
+        if (editor == null) when (model.shortcut) {
+            "plan" -> navigate(Tab.Plan)
+            "add" -> add()
+        }
         model.shortcut = null
     }
     val openInbox = { navigate(Tab.Activity, true) }

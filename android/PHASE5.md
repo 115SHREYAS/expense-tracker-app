@@ -11,3 +11,9 @@ Plan suggests a monthly bill from consecutive months at the same merchant and ac
 In Plan → Reminders and digest, choose a monthly budget percentage, a large-payment threshold, a lead time for bills and EMIs and a digest hour. All start off. The digest uses today's synced personal spending including splits and refunds. Switch away from Previous month to see it. Check the snapshot date, especially offline. Forecasts are estimates. No reminder moves money.
 
 Play shows reminders in Plan. In personalDebug and smsRelease, separately allow phone notices and save. WorkManager checks cached data approximately every 30 minutes. The generic notice opens Plan. Quiet hours and dates use Asia/Kolkata, with equal hours meaning no quiet period. Notices are suppressed during quiet hours and while the biometric session is locked. Recent event keys suppress repeats. Android can defer work or block notifications. Signing out stops notices and a new session needs fresh opt-in. SMS and listener choices remain separate.
+
+## 0.5.1 · Quick entry (code 10)
+
+Place **+ Add expense** from the launcher’s widget picker or drag the tile into Android Quick Settings. Both open the ordinary Add flow after sign-in or unlock. A ledger with no accounts opens setup first. Neither shortcut shows ledger data or replaces an open editor.
+
+In Add → Voice entry, read the speech-provider notice before choosing Start speaking. Try “600 rupees at City Cafe”. The Android speech activity gets no payment context and is asked to prefer offline recognition. A provider may still use the network. No microphone permission is requested by Expense Tracker. Use the keyboard for unavailable recognition, cancellation, unsupported phrasing or interruptions such as biometric relock. Tap the suggestion to apply it, check the funding account and save explicitly. The tracker keeps no recording or transcript. Spoken expenses use the same server duplicate checks as captures.

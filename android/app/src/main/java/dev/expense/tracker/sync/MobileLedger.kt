@@ -284,6 +284,11 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
         return key != s.generation || refresh(s, flush = true)
     }
 
+    suspend fun saveSpoken(user: Profile, input: PaymentInput) = withContext(Dispatchers.IO) {
+        check(active(user) && !input.income && !input.captured)
+        enqueue(user, Change(user.id, input.id, input.name, input.copy(captured = true).request()))
+    }
+
     suspend fun save(user: Profile, input: PaymentInput) = withContext(Dispatchers.IO) {
         if (input.captured) {
             check(eligible(user) && inbox.approve(user, input))

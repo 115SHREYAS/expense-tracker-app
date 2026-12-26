@@ -30,6 +30,21 @@ class PrototypeTest {
     private fun spending() = ui.onNodeWithTag("spending").fetchSemanticsNode()
         .config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
 
+    @Test fun quickEntryPreservesInputAndRequiresConfirmation() {
+        open()
+        val before = spending()
+        val activity = ui.activity
+        ui.runOnIdle { activity.startActivity(quickIntent(activity)) }
+        waitFor("Voice entry")
+        ui.onNodeWithTag("amount").performTextReplacement("42.07")
+        ui.onNodeWithText("Voice entry").performScrollTo().performClick()
+        ui.onNodeWithText("Start speaking").assertExists()
+        ui.onNodeWithText("Close voice entry").performClick()
+        ui.onNodeWithTag("amount").assertTextContains("42.07")
+        ui.onNodeWithContentDescription("Cancel").performScrollTo().performClick()
+        assertEquals(before, spending())
+    }
+
     @Test fun floatingControlsFollowTheActivePage() {
         open()
         val add = ui.onNodeWithTag("add")

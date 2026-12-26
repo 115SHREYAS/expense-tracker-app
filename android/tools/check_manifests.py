@@ -30,6 +30,11 @@ def check(variant):
         if not ok:
             raise SystemExit(f"{variant} failed the {what} check")
 
+    widget = components.get("dev.expense.tracker.ExpenseWidget")
+    tile = components.get("dev.expense.tracker.ExpenseTile")
+    require(widget is not None and widget.get(ANDROID + "exported") == "false", "private widget")
+    require(tile is not None and tile.get(ANDROID + "permission") ==
+            "android.permission.BIND_QUICK_SETTINGS_TILE", "tile binding")
     # Retrofit, WorkManager and the optional AndroidX biometric prompt.
     allowed = {"android.permission." + p for p in (
         "INTERNET", "ACCESS_NETWORK_STATE", "WAKE_LOCK", "RECEIVE_BOOT_COMPLETED",
