@@ -1,5 +1,24 @@
 # Android verification
 
+## 1.0.0 · code 15, personal release candidate
+
+**Local checks passed. Production and device acceptance remain open.** Work stayed on release/android-0.4.2 on sh-remote-1. The [unsigned builds and Windows instructions](RELEASE.md) retain dev.expense.tracker.sms. No signing key was available here. No main integration, deployment, remote migration, live financial data access or phone access took place.
+
+### Tested on Linux
+
+- Personal and Play debug host suites each passed 54/54 with no skips, including the loopback integration test. Node 24, JDK 17, SDK 37.0, Build Tools 36.0.0, Gradle 9.4.1. From android with both lockfiles installed and port 8787 free run `bash gradlew -PhostJourney=true :app:testPersonalDebugUnitTest :app:testPlayDebugUnitTest`. This includes the Room, parser, rule preview, CSV, voice, privacy, accessibility and screenshot checks. The host renders cover two widths, both themes, large text and synthetic keyboard space. No new reference images were recorded.
+- The extended Room test reopened 52 queued jobs. The first 50 checkpointed, including a duplicate bill held for review. Payment 51 reached D1. A simulated HTTP 429 interrupted POST 52. Reopening Room retained precisely jobs 51 and 52. Replaying both left 51 unique new payments plus the original dinner. The duplicate bill and a separate stale edit were visible for review. No lost queued items or extra postings in this test. Refresh at the same ledger version kept page two. A subsequent write invalidated that page. The second account remained empty.
+- React build and lint, Worker type check and dry-run bundle passed. All 79 checks passed across statement and sharing tests (9), migration and operations (6), packaged Worker (1), D1 (44) and PGlite (19). Includes statement-first weak manual duplicates and the 10,000-payment replay fixture. The [additional rollback rehearsal](../docs/android-rollout.md#local-rollback-rehearsal) switched actual packaged Workers over one ephemeral D1. Browser claims and the original transaction survived rollback and a forward retry.
+- Built both debug apps, both instrumentation APKs, all three release variants, SMS bundle, benchmark target and runner. Personal debug lint found 0 errors and 11 warnings about tooling, Compose conventions, unused resources and KTX suggestions. Manifest checks, packaged code checks and 13 negative tests passed. The Play variants excluded restricted capture permissions and components. Six required ART methods and 16 KB ZIP alignment passed for each release APK and the benchmark target. Debug and instrumentation APK signatures verified with their development keys.
+- Both transferred personal files passed SHA-256, origin, package, SDK, permission, receiver, listener, backup, cleartext, code, OCR, alignment and profile checks. A wrong digest and the previous code 13 build were rejected. apksigner confirmed both are unsigned. The 1.0.0 APK is 53,126,787 bytes, SHA-256 `ca2dc1c48ae721313fce5c8ca04c6b2fe9df4aef0bddb6c165be63d30242eed3`. Windows PowerShell, DPAPI and personal signatures have not been tested here.
+
+### Remaining gates
+
+- Follow [rollout and rollback](../docs/android-rollout.md). The live schema, outstanding migrations, actual backup and previous Worker version are unconfirmed. Verify against the approved hosted environment before using the app. No synthetic fixtures on production.
+- No KVM or CPU virtualization on this VM. No emulator or physical runs for these builds. Earlier 0.6.0 results below are historical. Run both instrumented suites, upgrade, process death, WorkManager after reboot, keyboard and document tests on a disposable accelerated AVD. Run the [Galaxy checklist](GALAXY.md) on authorized hardware, including Keystore, grants, biometric lock, source delivery, background limits and actual upgrades.
+- The [Macrobenchmark runner](README.md#benchmarks) now requires the Baseline Profile. Three synthetic tests of the report thresholds passed. Startup p95 ≤1,500 ms, visible feedback p95 ≤100 ms and ≥99% frames on time are **unmeasured** at both 60 and 120 Hz. Measure offline and connected separately. The 10,000-entry, 250-draft, 50-alert host test covers grouping and stationary scroll anchoring only.
+- Review a real statement cycle separately. Keep posting disabled. Synthetic comparisons can never qualify a live rule.
+
 ## 0.9.0 · code 14, local integration
 
 Starting at dc8e592 with the five local 0.6.0 follow-ups preserved. Anonymous checks only on the hosted origin. [Rollout and rollback](../docs/android-rollout.md) and [Galaxy acceptance](GALAXY.md) remain open. No live D1, real account, production backup, push, deployment, signing or phone access.

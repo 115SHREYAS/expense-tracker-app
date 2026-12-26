@@ -1,12 +1,20 @@
 # Expense Tracker for Android
 
+## Personal release candidate · 1.0.0
+
+The [personal APK](RELEASE.md) uses code 15 and the existing SMS package. Code 14 is the 0.9.0 integration build. Both are unsigned and require the original Windows identity. [Production rollout](../docs/android-rollout.md) and [Galaxy acceptance](GALAXY.md) are pending. Keep automatic posting off.
+
+The profile menu shows queue counts and the last refresh in Indian time. Activity lists individual changes. The app checkpoints up to 50 queued changes per snapshot and keeps deeper pages for an unchanged ledger. Review rejected payments before retrying. An external bill already used on another payment needs review. Other payments can continue syncing.
+
+### Debug builds
+
 The native app has two separate paths. **Open demo** works without a server in debug builds. It uses sample data dated 30 November 2026 and resets on sign-out or process death. **Sign in to local server** uses a test ledger shared with the web app. Debug builds contact only the device’s loopback address. Use synthetic credentials and transactions.
 
 ## Hosted integration · 0.9.0
 
 See [verification](VERIFICATION.md), the [Galaxy checklist](GALAXY.md) and [approval and rollback procedure](../docs/android-rollout.md). New mobile clients check protocol 1 and owner before sending queued payments. A ledger revision change during refresh, subsequent paging or rule comparison requires a new snapshot. Reopen or refresh Activity. Existing offline entries keep their Room UUIDs. Use the web sign-in link for password reset.
 
-With Node 24, both npm lockfiles installed and loopback port 8787 free, run `bash gradlew -PhostJourney=true :app:testPersonalDebugUnitTest --tests '*HostJourneyTest' --rerun` from android. This optional host test launches its own disposable Node/Miniflare service and uses no device or real account. The separate emulator journeys exercise Android system services.
+With Node 24, both npm lockfiles installed and loopback port 8787 free, run `bash gradlew -PhostJourney=true :app:testPersonalDebugUnitTest --tests '*HostJourneyTest'` from android. This optional host test launches its own disposable Node/Miniflare service and uses no device or real account. The separate emulator journeys exercise Android system services.
 
 ## Personal milestone · 0.6.0
 
@@ -14,7 +22,7 @@ Code 13 retains the 0.5.3 personal package, Room schema and signing identity. [V
 
 Long amounts and enlarged type use stacked summaries. Search starts a new result list when filters change. A missing page in the offline cache is distinguished from an empty search. Select a new file after a provider grant expires. Export prepares a private, unlinked temporary copy before writing the chosen CSV. A cancelled write may leave a partial document at the selected destination. Delete that document if necessary.
 
-Automatic posting remains disabled. Every suggestion, receipt and rule preview still needs a decision. Keep Android security protections enabled. Hosted setup through D1 migration 0009 and physical tests are planned separately for 0.9.0. Play publication is deferred.
+Automatic posting remains disabled. Every suggestion, receipt and rule preview still needs a decision. Keep Android security protections enabled. The hosted origin requires mobile protocol 1 and D1 through 0009. Play publication is deferred.
 
 ## Phase 5 · 0.5.3
 
@@ -209,10 +217,12 @@ Use a physical Android 12+ 60 Hz midrange device and a Galaxy at 120 Hz separate
 
 ```sh
 bash gradlew :benchmark:connectedBenchmarkAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.expense.benchmark.JourneyBenchmark
-python tools/benchmark_report.py path/to/benchmarkData.json
+python tools/benchmark_report.py path/to/benchmarkData.json --feedback path/to/feedback.json --check
 ```
 
-Archive the JSON and Perfetto traces under `benchmark/build/outputs/connected_android_test_additional_output` for each device. The suite uses full compilation, 30 cold starts and 10 runs per interaction. Inspect input dispatch through the first frame showing feedback for tab, Add, Confirm and search. Frame timing alone cannot establish input latency. Inspect missed-frame clusters and verify that new inbox rows preserve the visible anchor. The burst has 25 distinct references, each sent twice. Expect 275 drafts and 10,000 transactions. Measure the connected ledger separately with sync running.
+Archive the JSON and Perfetto traces under `benchmark/build/outputs/connected_android_test_additional_output` for each device. The suite requires the packaged Baseline Profile with partial compilation, 30 cold starts and 10 runs per interaction. Inspect input dispatch through the first frame showing feedback for tab, Add, Confirm and search. Frame timing alone cannot establish input latency. Inspect missed-frame clusters and verify that new inbox rows preserve the visible anchor. The burst has 25 distinct references, each sent twice. Expect 275 drafts and 10,000 transactions. Measure the connected ledger separately with sync running.
+
+For each run set, save an independent JSON object with keys `switchTab`, `add`, `confirm` and `search`. Each value is an array of at least ten positive durations in milliseconds measured in Perfetto. Keep the trace and measurement notes for each value. The report uses nearest-rank p95. With `--check` it fails incomplete data or missed numeric targets. Without feedback data it can summarize frames and startup but leaves feedback open. Confirm device, refresh rate, actual visible changes and sync conditions separately. Run `python -B tools/test_benchmark_report.py` to test the checks with synthetic numbers.
 
 [The roadmap](../docs/android-roadmap.md) sets targets of p95 ≤ 1.5 s to fully drawn, p95 ≤ 100 ms for interaction feedback and ≥ 99% of frames on time in each journey. No emulator timing qualifies for those targets.
 

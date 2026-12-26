@@ -1,12 +1,12 @@
-# Personal payment capture · 0.6.0
+# Personal payment capture · 1.0.0 candidate
 
-The personal APK keeps the 0.5.3 package `dev.expense.tracker.sms` and signing identity. Version code 13 targets API 36. See [Phase 5](PHASE5.md) for optional generic Plan notices, quick entry, image and statement sharing and local rule previews. Automatic posting remains disabled. Play publication is deferred. Keep Play Protect and all Android restrictions enabled. If installation or special access is blocked, use manual entry and statements. Never uninstall the earlier build as an upgrade workaround. Uninstalling deletes the local Inbox, keys and unsynced changes.
+The [personal APKs](RELEASE.md) keep `dev.expense.tracker.sms` and require signing with the original identity. Version codes 14 and 15 target API 36. See [Phase 5](PHASE5.md) for optional generic Plan notices, quick entry, image and statement sharing and local rule previews. Automatic posting remains disabled. Play publication is deferred. Keep Play Protect and all Android restrictions enabled. If installation or special access is blocked, use manual entry and statements. Never uninstall the earlier build as an upgrade workaround. Uninstalling deletes the local Inbox, keys and unsynced changes.
 
 **Server dependency.** This APK does not update the hosted ledger. The HTTPS Worker needs the mobile sessions, revision checks, ledger features and D1 migrations through [0009](../backend/migrations/0009_capture_requests.sql) from this checkout. Verify those separately before using a real account. Testing here uses only synthetic records.
 
-## Upgrading from 0.5.3
+## Upgrading from an earlier personal build
 
-The signed Windows APK in [verification](VERIFICATION.md) predates the Linux backup and CSV changes. A new build signed with the same dedicated personal key is required to include them. Keep the earlier installer and signing identity. Install the verified update over the existing app. This version retains Room schema 2, existing queue IDs and the encrypted Inbox. A session change still requires fresh consent. After an upgrade, check any waiting changes and confirm the account and capture settings before approving more payments. A blocked grant leaves manual entry available.
+Check the [Windows signing steps](RELEASE.md) and [Galaxy upgrade checklist](GALAXY.md) first. Keep the earlier installer and signing identity. Install the verified update over the existing app. This version retains Room schema 2, existing queue IDs and the encrypted Inbox. A session change still requires fresh consent. After an upgrade, check any waiting changes and confirm the account and capture settings before approving more payments. A blocked grant leaves manual entry available.
 
 ## Choose sources
 
@@ -35,10 +35,10 @@ Capture stops when the session expires locally, you sign out or biometric lock e
 
 ## Local build and device checklist
 
-Load the [Android prerequisites](README.md) and supply a verified HTTPS origin with a trailing slash. The following command uses a placeholder.
+Load the [Android prerequisites](README.md) and supply a verified HTTPS origin with a trailing slash. The following command sets the personal host. It cannot deploy the required backend.
 
 ```powershell
-.\gradlew.bat -PincludeSmsBeta=true "-PexpenseServer=https://ledger.example.test/" :app:assembleSmsRelease
+.\gradlew.bat -PincludeSmsBeta=true "-PexpenseServer=https://expenses.shreyasbuilds.dev/" :app:assembleSmsRelease
 ```
 
 Sign the unsigned APK with the existing dedicated personal key outside the repository. Keep its password protected. Verify both APKs with `apksigner verify --verbose --print-certs` and compare the signer SHA-256 digests before an upgrade. The Play upload key is separate. Neither standard Play variant has incoming SMS, notification permission or listener access. The synthetic sender and emulator receiver exist only in personalDebug.

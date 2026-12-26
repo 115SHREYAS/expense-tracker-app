@@ -1,8 +1,8 @@
 # Android development roadmap
 
-Build a new **Kotlin + Jetpack Compose** app for personal use first, then release it on Google Play. Start from an empty Android project. Share the hosted Cloudflare Worker, D1 ledger and web design language. Leave the earlier mobile projects retired.
+The Kotlin and Jetpack Compose [Android app](../android/README.md) shares the hosted Worker, D1 ledger and web design. Personal use comes first. Google Play publication remains deferred.
 
-**Status — 0.6.0 personal hardening and local verification.** The [Android app](../android/README.md) includes a demo, a connected ledger and optional capture for synthetic accounts on a disposable emulator. The separate [0.6.0 personal APK](../android/SMS-BETA.md) retains opt-in incoming SMS and payment notifications. [Phase 5](../android/PHASE5.md) adds suggestions, reminders, shortcuts, local image recognition and rule previews. No real rule has qualified. Automatic posting remains disabled. Hosted deployment through D1 migration 0009 and physical phone tests are reserved for 0.9.0. Play publication is deferred. See [verification](../android/VERIFICATION.md) for tested journeys and outstanding device checks. The [existing test baseline](#existing-test-baseline) covers the web app and API. Apply the [performance targets](#performance-targets) to each journey as it becomes available.
+**Status — 1.0.0 personal release candidate.** The [unsigned builds](../android/RELEASE.md) include opt-in [SMS and payment notifications](../android/SMS-BETA.md) and [Phase 5](../android/PHASE5.md) tools. The 0.9.0 and 1.0.0 [isolated checks](../android/VERIFICATION.md) cover mobile sessions, retries, matching, migration and rollback. The [production rollout](android-rollout.md), original Windows signer, [Galaxy acceptance](../android/GALAXY.md) and [hardware measurements](#performance-targets) remain open. No synthetic evidence qualifies a live rule. Posting remains disabled.
 
 | Phase | Milestone | What you can try |
 | --- | --- | --- |
@@ -13,6 +13,7 @@ Build a new **Kotlin + Jetpack Compose** app for personal use first, then releas
 | **5** | **Optional automation** | **Preview rules, scan receipts and enable trusted shortcuts.** |
 | **0.6.0** | **Personal app polish and reliability** | **Check compact layouts, offline upgrades, privacy and Baseline Profiles.** |
 | 0.9.0 | Hosted and device validation | Verify the hosted ledger, phone behavior and performance on hardware. |
+| 1.0.0 | Personal release candidate | Sign with the original identity and verify in-place upgrades, retry recovery and hardware targets before personal use. |
 | Later | Play release | Use the app with every capture permission turned off. |
 
 ## Phase 1 — Build the interface and start capture testing
