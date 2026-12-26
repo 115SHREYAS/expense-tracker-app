@@ -3,7 +3,7 @@ package dev.expense.tracker
 import android.app.Application
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import dev.expense.tracker.capture.BankSms
+import dev.expense.tracker.capture.*
 import dev.expense.tracker.data.Method
 import dev.expense.tracker.data.SampleLedger
 import dev.expense.tracker.sync.InboxState
@@ -56,6 +56,60 @@ class BankSmsTest {
         assertEquals("Asha", d.merchant)
         assertEquals(Method.Transfer, d.method)
         assertNull(parse("A/c XX4321 debited. Avl Bal Rs 421.60"))
+    }
+
+    @Test fun multipartIsBoundedAndCheckedBeforeExtraction() {
+        val sender = "AD-HDFCBK-T"
+        fun parts(vararg pieces: String?) = BankSms.multipart(sender, pieces.map { sender to it }, time)
+        assertEquals("00075918", parts(*debit.chunked(17).toTypedArray())?.reference)
+        assertNull(parts("O", "TP ", debit))
+        assertNull(parts(null, debit))
+        assertNull(parts(*List(13) { "a" }.toTypedArray()))
+        assertNull(BankSms.multipart(sender, listOf(sender to debit, "SBICRD" to "more"), time))
+    }
+
+    @Test fun paymentAppsBanksAndCardIssuersUseTheSameReviewPath() {
+        for (source in packages.values) {
+            val d = requireNotNull(PaymentAlerts.notification(source, "Payment", debit, debit, time))
+            assertEquals(125007L, d.amount)
+            assertEquals("City Cafe", d.merchant)
+            assertEquals(source.takeUnless { it in BankSms.banks }, d.app)
+            assertNull(d.account)
+            assertTrue(d.review)
+            if (source in BankSms.banks) assertEquals("1234", BankSms.parse(source, debit, time)?.hint)
+        }
+        val tap = PaymentAlerts.notification("Samsung Pay", "Spent ₹729.50",
+            "at City Books via contactless card ending in 9012 Ref 00075918", null, time)!!
+        assertEquals("Samsung Wallet", tap.app)
+        assertEquals(Method.Card, tap.method)
+        assertEquals("9012", tap.hint)
+        assertEquals(72950L, tap.amount)
+        assertTrue(PaymentAlerts.notification("Google Pay", "Received ₹100", "from Asha", null, time)!!.credit)
+        assertNull(PaymentAlerts.notification("Unknown", null, debit, null, time))
+        for (unsafe in listOf("OTP", "Pending", "Declined", "Promo", "Cashback", "Content hidden",
+            "Redacted", "Unlock to view", "Payment failed", "₹•••", "Received ₹21", "Paid ₹42")) {
+            assertNull(unsafe, PaymentAlerts.notification("HDFC", unsafe, debit, null, time))
+            assertNull(unsafe, PaymentAlerts.notification("HDFC", null, unsafe, debit, time))
+        }
+    }
+
+    @Test fun allSixDeliveryOrdersPreserveOneDinnerAndSeparateOtherPurchases() {
+        val alerts = listOf(Fixture.Dinner, Fixture.Bank, Fixture.Sms).map {
+            if (it.sms) BankSms.parse(it.source, it.text, time)!!
+            else PaymentAlerts.notification(it.source, null, it.text, null, time)!!
+        }
+        for (a in alerts) for (b in alerts - a) {
+            val state = InboxState().receive(a).receive(b).receive((alerts - a - b).single())
+            val dinner = state.drafts.single()
+            assertEquals(a.id, dinner.id)
+            assertEquals("Samsung Wallet", dinner.app)
+            assertEquals("Kaveri Restaurant", dinner.merchant)
+            assertEquals(60000L, dinner.amount)
+            assertEquals(3, dinner.sources.size)
+            assertEquals(2, state.receive(a.copy(id = "second", reference = "DEMO-003")).drafts.size)
+            assertEquals(2, state.receive(a.copy(id = "other", hint = "0001")).drafts.size)
+            assertTrue(state.finish(dinner, "ignored").receive(a).drafts.isEmpty())
+        }
     }
 
     @Test fun uncertainAndSensitiveMessagesNeverProduceDrafts() {

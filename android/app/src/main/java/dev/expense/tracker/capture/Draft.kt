@@ -22,6 +22,8 @@ data class Draft(
     val hint: String? = account?.digits,
     val receivedAt: Long = 0,
     val suggestion: String? = null,
+    // Opaque notification instance identity. Never store the system tag or key.
+    val delivery: String? = null,
 ) {
     val key get() = if (account != null && reference != null) PaymentKey(account, credit, amount, reference) else null
     fun mayOverlap(other: Draft) = amount == other.amount && credit == other.credit &&

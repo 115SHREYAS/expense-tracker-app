@@ -33,12 +33,25 @@ class CaptureTest {
         }
     }
 
+    @Test fun notificationUpdatesAreDistinctFromSeparateWeakPurchases() {
+        val first = event(Fixture.Incomplete).copy(delivery = "notice-1")
+        val repeat = first.copy(id = "update")
+        val state = InboxState().receive(first).receive(repeat)
+        assertEquals(first.id, state.drafts.single().id)
+        assertTrue(state.finish(state.drafts.single(), "ignored").receive(repeat).drafts.isEmpty())
+        assertEquals(2, state.receive(repeat.copy(delivery = "notice-2")).drafts.size)
+        assertEquals(2, state.receive(repeat.copy(amount = 60001)).drafts.size)
+    }
+
     @Test fun consentIsPerSessionChannelAndSource() {
         val u = Profile("u", "u@example.test", false, "a")
         val c = Consent("a", setOf("Samsung Wallet"), setOf("HDFC"))
         assertTrue(c.accepts(u,"Samsung Wallet",false))
         assertTrue(c.accepts(u,"HDFC",true))
         assertFalse(c.accepts(u,"HDFC",false))
+        assertFalse(c.copy(muteSms = true).accepts(u, "HDFC", true))
+        assertTrue(c.copy(muteSms = true).accepts(u, "Samsung Wallet", false))
+        assertFalse(c.copy(muteNotifications = true).accepts(u, "Samsung Wallet", false))
         assertFalse(c.copy(paused=true).accepts(u,"HDFC",true))
         assertFalse(c.accepts(u.copy(generation="b"),"HDFC",true))
     }

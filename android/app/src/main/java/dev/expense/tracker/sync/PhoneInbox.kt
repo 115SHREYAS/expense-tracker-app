@@ -18,14 +18,18 @@ data class Consent(
     val notifications: Set<String> = emptySet(),
     val sms: Set<String> = emptySet(),
     val paused: Boolean = false,
+    // Defaults preserve prior opt-ins across an upgrade. Empty source sets are always off.
+    val muteSms: Boolean = false,
+    val muteNotifications: Boolean = false,
 ) {
     fun accepts(user: Profile, source: String, incomingSms: Boolean) =
-        generation == user.generation && !paused && source in (if (incomingSms) sms else notifications)
+        generation == user.generation && !paused &&
+            if (incomingSms) !muteSms && source in sms else !muteNotifications && source in notifications
 }
 
 private fun Draft.identity(): String? {
-    if (hint == null || reference == null) return null
-    return "$hint/$credit/$amount/$reference"
+    if (hint != null && reference != null) return "$hint/$credit/$amount/$reference"
+    return delivery?.let { "notice/$it/$credit/$amount/${hint.orEmpty()}/${reference.orEmpty()}" }
 }
 
 data class InboxState(
@@ -44,8 +48,8 @@ data class InboxState(
         if (key != null && key in handled || sending.any { key != null && it.identity() == key }) return this
         val old = drafts.firstOrNull { key != null && it.identity() == key }
         val rows = if (old == null) {
-            val uncertain = key == null || d.method == null || d.suggestion != null ||
-                drafts.any { it.mayOverlap(d) || d.reference != null && it.reference == d.reference }
+            val uncertain = d.review || d.reference == null || d.hint == null || d.method == null || d.suggestion != null ||
+                drafts.any { it.mayOverlap(d) || it.reference == d.reference }
             listOf(d.copy(review = uncertain)) + drafts
         } else {
             val merged = old.copy(sources = old.sources + d.sources, app = old.app ?: d.app,
@@ -54,7 +58,7 @@ data class InboxState(
                     (old.app != null && d.app != null && old.app != d.app))
             drafts.map { if (it.id == old.id) merged else it }
         }
-        return copy(last = d.receivedAt, drafts = rows)
+        return if (rows == drafts) this else copy(last = maxOf(last ?: 0L, d.receivedAt), drafts = rows)
     }
 
     fun finish(d: Draft, decision: String): InboxState {
