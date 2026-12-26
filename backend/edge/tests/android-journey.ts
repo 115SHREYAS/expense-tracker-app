@@ -93,6 +93,18 @@ async function main() {
     await adb("shell", "pm", "clear", pkg);
     await connect();
     await run("setup");
+    if (process.argv[3] === "documents") {
+      const { stdout } = await promisify(execFile)(
+        process.platform === "win32" ? "python" : "python3",
+        ["-B", "../android/tools/emulator_documents.py", serial],
+        { timeout: 300000 },
+      );
+      console.log(stdout);
+      const payments = await db.prepare("SELECT amount,reference,app FROM transactions").all();
+      assert.deepEqual(payments.results, [{ amount: 4207, reference: "00075918", app: "Samsung Wallet" }]);
+      console.log("D1 confirmed one payment, amount 4207 paise.");
+      return;
+    }
     if (process.argv[3] === "ledger") {
       await run("ledger");
       const session = await fetch(url + "auth/login", {
