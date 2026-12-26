@@ -115,7 +115,12 @@ fun ActivityPage(model: TrackerViewModel, entries: List<Entry>, count: Int, inbo
     fun search(value: String) {
         if (filter == null) model.search(value) else mobile?.filter(filter.copy(search = value.take(500)))
     }
-    val rows = if (online != null || query.isBlank()) entries else model.results.collectAsStateWithLifecycle().value
+    val loadingFilter = online != null && filter != null && online.filter != filter
+    val rows = when {
+        loadingFilter -> emptyList()
+        online != null || query.isBlank() -> entries
+        else -> model.results.collectAsStateWithLifecycle().value
+    }
     val list = rememberLazyListState()
     var priorFilter by remember { mutableStateOf(filter?.key ?: query) }
     val requested = filter?.key ?: query
@@ -141,7 +146,7 @@ fun ActivityPage(model: TrackerViewModel, entries: List<Entry>, count: Int, inbo
                 { IconButton({ search("") }) { Glyph(R.drawable.ic_x, "Clear search") } }
             } else null)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Note("${online?.total ?: rows.size} transactions", Modifier.weight(1f))
+            Note(if (loadingFilter) "Searching…" else "${online?.total ?: rows.size} transactions", Modifier.weight(1f))
             if (filter != null && online != null && mobile != null) {
                 var filters by remember { mutableStateOf(false) }
                 val n = filter.copy(search = "").params.size
@@ -175,12 +180,13 @@ fun ActivityPage(model: TrackerViewModel, entries: List<Entry>, count: Int, inbo
                 }
             }
             if (rows.isEmpty() && online?.waiting.isNullOrEmpty()) item {
-                if (online != null && (!online.pageLoaded || online.filter != filter)) {
+                if (loadingFilter) Note("Looking up Activity…")
+                else if (online != null && !online.pageLoaded) {
                     Empty("No cached results", "Refresh when connected or clear your filters.")
                 } else Empty("No transactions", if (query.isNotEmpty() || filter?.params?.isNotEmpty() == true) "Try a different merchant or category." else "Add a transaction to get started.")
             }
             items(minOf(limit, rows.size), key = { rows[it].id }, contentType = { "entry" }) { row(rows[it]) }
-            online?.next?.let { page ->
+            online?.next?.takeUnless { loadingFilter }?.let { page ->
                 item { Link("Load more", Modifier.fillMaxWidth()) { mobile?.next(page) } }
             }
         }

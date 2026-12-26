@@ -18,12 +18,24 @@ internal suspend fun syncBatch(
     client: WorkerApi, db: LedgerDatabase, inbox: PhoneInbox, user: Profile,
     period: Period, filter: Filter, flush: Boolean, queueOnly: Boolean, active: () -> Boolean,
 ) {
+    // Checkpoint long queues before the per-minute Worker limit. A failed
+    // request then replays at most one batch, never the entire accepted prefix.
+    var first = true
+    while (active()) {
+        val batch = if (flush) db.store().waiting(user.id, 50) else emptyList()
+        if (batch.isEmpty() && (queueOnly || !first)) return
+        syncPage(client, db, inbox, user, period, filter, batch, active)
+        if (batch.size < 50) return
+        first = false
+    }
+}
+
+private suspend fun syncPage(
+    client: WorkerApi, db: LedgerDatabase, inbox: PhoneInbox, user: Profile,
+    period: Period, filter: Filter, pending: List<Change>, active: () -> Boolean,
+) {
     val dao = db.store()
     val accepted = mutableListOf<Change>()
-    // One worker drains a burst. Followers check inside the network mutex so a
-    // concurrently enqueued change still gets its turn without another full refresh.
-    val pending = if (flush) dao.waiting(user.id) else emptyList()
-    if (queueOnly && pending.isEmpty()) return
     // Check the bearer owner and server support before releasing offline work.
     suspend fun snapshot() = client.read("auth/me").asJsonObject.snapshotVersion(user.id)
     val before = snapshot()
@@ -54,6 +66,7 @@ internal suspend fun syncBatch(
     val (first, last) = period.range(now)
     val home = JsonObject().apply {
         addProperty("ledgerVersion", version)
+        addProperty("syncedAt", indiaNow().withSecond(0).withNano(0).toString())
         addProperty("period", period.name)
         addProperty("today", now.toString())
         add("overview", client.read("analytics/overview", mapOf("startDate" to "$first", "endDate" to "$last")))
@@ -65,7 +78,10 @@ internal suspend fun syncBatch(
     val page = client.fetch(user.id, Filter(), 1, version)
     val selected = if (filter.params.isEmpty()) null else client.fetch(user.id, filter, 1, version)
     if (active()) db.withTransaction {
-        dao.clear(user.id)
+        // Preserve previously loaded pages across an unchanged resume. Never
+        // combine two different revisions or keep unversioned pre-upgrade pages.
+        val prior = dao.home(user.id)?.let { runCatching { json(it).text("ledgerVersion") }.getOrNull() }
+        if (prior != version.toString()) dao.clear(user.id)
         dao.cache(Cache(user.id, "home", 0, home.toString()), page)
         if (selected != null) dao.cache(selected)
         val captured = accepted.filter { json(it.body).has("captured") }

@@ -33,6 +33,7 @@ data class ConnectedBook(
     val goals: List<Goal>, val asOf: LocalDate,
     val claims: List<Receivable> = emptyList(), val inbox: InboxState = InboxState(),
     val history: List<Entry> = rows, val daily: Long? = null, val pageLoaded: Boolean = true,
+    val syncedAt: String? = null,
 )
 
 fun Period.range(now: LocalDate): Pair<LocalDate, LocalDate> = when (this) {
@@ -130,7 +131,7 @@ fun connectedBook(records: List<Cache>, changes: List<Change>, filter: Filter): 
             .map { Receivable(it.get("id").asString, it.get("person").asString, it.pa("remaining"), it.text("bill").orEmpty()) },
         history = if (filter.params.isEmpty()) rows else records.filter { it.key == Filter().key }
             .flatMap { json(it.json).list("transactions") }.map { it.entry() },
-        pageLoaded = pages.isNotEmpty(),
+        pageLoaded = pages.isNotEmpty(), syncedAt = home.text("syncedAt")?.replace('T', ' '),
         daily = if (period == Period.Previous) null else overview.list("days")
             .filter { it.text("date") == last.toString() }.sumOf { it.pa("amount") })
 }

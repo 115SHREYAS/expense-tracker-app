@@ -75,8 +75,39 @@ class HostJourneyTest {
             val csv = ByteArrayOutputStream()
             client.csv(Filter(), false, csv)
             assertTrue(csv.toString("UTF-8").contains("00075918"))
+            // Exercise a full checkpoint, a permanent rejection and the next
+            // page of work. All accepted payments must survive reopening Room.
+            val jobs = List(52) { index ->
+                val item = dinner.copy(id = UUID.randomUUID().toString(), name = "Queued $index",
+                    reference = "BATCH-" + (1000 + index), amount = 100L, people = emptyList(),
+                    treatment = if (index < 2) sharing("EXPENSE", emptyList(), "one-bill") else null)
+                Change(owner.id, item.id, item.name, item.request())
+            }
+            jobs.forEach { dao.enqueue(it) }
+            db.close()
+            db = open()
+            val store = db.store()
+            val reopened = PhoneInbox(db) { key }
+            suspend fun drain() = syncBatch(client, db, reopened, owner, Period.Month, Filter(), true, false) { true }
+            assertEquals(jobs, store.waiting(owner.id))
+            drain()
+            assertTrue(store.waiting(owner.id).isEmpty())
+            assertEquals(2, store.queue(owner.id).first().count { it.problem != null })
+            val version = json(store.home(owner.id)!!).text("ledgerVersion")!!.toLong()
+            store.cache(client.fetch(owner.id, Filter(), 2, version))
+            drain()
+            val all = decode(store.observe(owner.id, "{}").first())
+            assertEquals(52, all.total)
+            assertEquals(52, all.rows.map { it.id }.distinct().size)
+            assertNotNull(all.syncedAt)
+            val another = dinner.copy(id = UUID.randomUUID().toString(), reference = "BATCH-2000")
+            client.send("transactions", another.request())
+            assertTrue(runCatching { client.fetch(owner.id, Filter(), 2, version) }.exceptionOrNull() is LedgerChanged)
+            drain()
+            assertEquals(1, store.lastPage(owner.id, "{}"))
+            assertEquals(53, decode(store.observe(owner.id, "{}").first()).total)
             client.send("auth/mobile/logout", "{}")
-            assertEquals(401, (runCatching { sync() }.exceptionOrNull() as HttpException).code())
+            assertEquals(401, (runCatching { drain() }.exceptionOrNull() as HttpException).code())
             assertEquals("0", other.read("transactions").asJsonObject.text("total"))
             other.send("auth/mobile/logout", "{}")
             Unit

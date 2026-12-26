@@ -279,3 +279,13 @@ test("10,000 rows and 50 deliveries retain 25 purchases across replay and deep p
   assert.equal(page.transactions.length, 25);
   assert.equal((await get("analytics/overview").expect(200)).body.summary.totalExpense, 25000);
 });
+
+test("weak manual entry after statement stays out of totals for review", async (t) => {
+  const { pay, post, row, db } = await setup(t);
+  const { batch } = (await post("imports", { source: "HDFC", total: 1, accountId: "bank" })).body;
+  await post("imports/" + batch + "/rows", { offset: 0, rows: [row] }).expect(200);
+  await post("imports/" + batch + "/commit", {}).expect(200);
+  await pay({ reference: null }).expect(422);
+  await pay({ reference: "00075919" }).expect(201);
+  assert.equal(await db.prepare("SELECT count(*) n FROM transactions").first("n"), 2);
+});

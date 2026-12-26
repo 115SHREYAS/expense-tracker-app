@@ -35,8 +35,8 @@ android {
         applicationId 'dev.expense.tracker'
         minSdk 26
         targetSdk 35
-        versionCode 14
-        versionName '0.9.0'
+        versionCode 15
+        versionName '1.0.0'
         def server = providers.gradleProperty('expenseServer').getOrElse('')
         if ((smsBeta || server) && !(server ==~ /https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?\//)) {
             throw new GradleException("expenseServer must be an HTTPS origin with a trailing slash")
@@ -99,6 +99,7 @@ android {
         unitTests.all {
             systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
             systemProperty 'recordScreenshots', project.hasProperty('recordScreenshots')
+            if (project.hasProperty('hostJourney')) outputs.upToDateWhen { false }
             if (project.hasProperty('recordScreenshots')) outputs.upToDateWhen { false }
             inputs.dir file('src/test/screenshots')
             maxHeapSize = '1536m'

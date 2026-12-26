@@ -14,6 +14,7 @@ type Candidate = {
   reference: string | null;
   nearby: number;
   captured: number;
+  source: string;
 };
 
 export async function existingPayment(
@@ -27,7 +28,7 @@ export async function existingPayment(
 ) {
   const token = reliable(reference);
   const rows = await l.rows<Candidate>(
-    `SELECT id,kind,amount,reference,abs(julianday(date)-julianday(?))<=1 nearby,
+    `SELECT id,kind,source,amount,reference,abs(julianday(date)-julianday(?))<=1 nearby,
        EXISTS (SELECT 1 FROM capture_requests c WHERE c.userId=t.userId AND c.transactionId=t.id AND c.hash GLOB 'manual:*') captured
      FROM transactions t WHERE userId=? AND accountId=? AND type=? AND kind NOT IN ('FRIEND','MATCHED')
      AND (upper(trim(reference))=? OR (amount=? AND date BETWEEN date(?,'-1 day') AND date(?,'+1 day')))`,
@@ -51,7 +52,7 @@ export async function existingPayment(
   )) throw new Invalid("Possible transfer. Check both accounts before confirming.", 422);
   // Either side may be the alert. Do not merge two weak purchases or
   // interfere with ordinary repeated manual entries unrelated to capture.
-  if (same.length || rows.some((r) => (captured || r.captured) && r.nearby && (!token || !reliable(r.reference))))
+  if (same.length || rows.some((r) => (captured || r.captured || r.source !== "MANUAL") && r.nearby && (!token || !reliable(r.reference))))
     throw new Invalid(
       "Possible duplicate. Check Activity and match the existing payment or correct the details.",
       422,

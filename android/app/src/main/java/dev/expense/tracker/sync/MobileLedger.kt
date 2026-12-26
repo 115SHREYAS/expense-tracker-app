@@ -481,6 +481,8 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
                 if (session === s) message.value = when {
                     e is LedgerChanged || (e is HttpException && e.code() == 409) -> "Activity changed. Refresh to reload."
                     e is UnsupportedLedger -> "Server update required. Waiting changes are safe."
+                    e is HttpException && e.code() == 429 -> "Sync limit reached. Retry in a minute."
+                    e is HttpException && e.code() >= 500 -> "Ledger unavailable. Waiting changes are safe."
                     e is IOException -> "Offline"
                     else -> "Couldn’t refresh"
                 }

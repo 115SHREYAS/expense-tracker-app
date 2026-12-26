@@ -39,8 +39,8 @@ interface Store {
     @Query("SELECT * FROM Change WHERE owner=:owner ORDER BY rowid")
     fun queue(owner: String): Flow<List<Change>>
 
-    @Query("SELECT * FROM Change WHERE owner=:owner AND problem IS NULL ORDER BY rowid")
-    suspend fun waiting(owner: String): List<Change>
+    @Query("SELECT * FROM Change WHERE owner=:owner AND problem IS NULL ORDER BY rowid LIMIT :limit")
+    suspend fun waiting(owner: String, limit: Int = -1): List<Change>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun cache(vararg records: Cache)

@@ -144,7 +144,7 @@ private fun Welcome(appearance: Appearance, choose: (Appearance) -> Unit, model:
 
 @Composable
 private fun Header(title: String, appearance: Appearance, choose: (Appearance) -> Unit, privacy: () -> Unit,
-                   model: TrackerViewModel, user: Profile?) {
+                   model: TrackerViewModel, user: Profile?, online: ConnectedBook?) {
     var menu by remember { mutableStateOf(false) }
     val activity = LocalActivity.current as? FragmentActivity
     val mobile = model.mobile
@@ -171,6 +171,9 @@ private fun Header(title: String, appearance: Appearance, choose: (Appearance) -
                     Text("Theme", fontWeight = FontWeight.Medium)
                     Themes(appearance, choose)
                     if (user != null && mobile != null) {
+                        online?.syncedAt?.let { Note("Last refresh · $it IST") }
+                        val queue = online?.waiting.orEmpty()
+                        if (queue.isNotEmpty()) Note("${queue.count { it.problem == null }} waiting · ${queue.count { it.problem != null }} need review")
                         Link("Refresh") { menu = false; mobile.resume() }
                         val supported by produceState(false, activity, user.biometric) {
                             if (!user.biometric && activity != null) {
@@ -305,7 +308,7 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
         }
     }
     Column(Modifier.fillMaxSize()) {
-        if (editor == null) Header(tab.name, appearance, choose, privacy, model, user)
+        if (editor == null) Header(tab.name, appearance, choose, privacy, model, user, online)
         if (editor == null && online != null && mobile != null) {
             val issue by mobile.message.collectAsStateWithLifecycle()
             val queue = online.waiting
