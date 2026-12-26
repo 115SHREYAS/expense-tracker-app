@@ -7,6 +7,7 @@ plugins {
 
 // Package the same statement reader as the web client. No remote scripts.
 def frontend = rootProject.file('../frontend')
+def smsBeta = providers.gradleProperty('includeSmsBeta').orNull == 'true'
 def statementAssets = layout.buildDirectory.dir('generated/statementAssets')
 def statementFixtures = layout.buildDirectory.dir('generated/statementFixtures')
 def reader = tasks.register('bundleStatementReader', Exec) {
@@ -34,10 +35,10 @@ android {
         applicationId 'dev.expense.tracker'
         minSdk 26
         targetSdk 35
-        versionCode 6
-        versionName '0.4.0'
+        versionCode 7
+        versionName '0.4.1'
         def server = providers.gradleProperty('expenseServer').getOrElse('')
-        if (server && !(server ==~ /https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?\//)) {
+        if ((smsBeta || server) && !(server ==~ /https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?\//)) {
             throw new GradleException("expenseServer must be an HTTPS origin with a trailing slash")
         }
         buildConfigField 'String', 'SERVER', '"' + server + '"'
@@ -50,6 +51,11 @@ android {
             applicationIdSuffix '.personal'
         }
         play { dimension 'distribution' }
+        sms {
+            dimension 'distribution'
+            applicationIdSuffix '.sms'
+            targetSdk 36
+        }
     }
     buildTypes {
         debug {
@@ -71,6 +77,10 @@ android {
         main.assets.srcDir(statementAssets.get().asFile)
         androidTest.assets.srcDir(statementFixtures.get().asFile)
         debug.kotlin.srcDir 'src/testAlerts/java'
+        debug.kotlin.srcDir 'src/bankSms/java'
+        sms.kotlin.srcDir 'src/bankSms/java'
+        play.kotlin.srcDir 'src/noCapture/java'
+        maybeCreate('personalRelease').kotlin.srcDir 'src/noCapture/java'
         benchmark.kotlin.srcDir 'src/testAlerts/java'
     }
     compileOptions {
@@ -101,6 +111,11 @@ tasks.configureEach { task ->
 }
 
 androidComponents {
+    beforeVariants(selector().all()) { variant ->
+        if (variant.productFlavors.any { it.second == 'sms' }) {
+            variant.enable = smsBeta && variant.buildType == 'release'
+        }
+    }
     beforeVariants(selector().withBuildType('benchmark')) { variant ->
         variant.enable = variant.productFlavors.any { it.second == 'personal' }
     }

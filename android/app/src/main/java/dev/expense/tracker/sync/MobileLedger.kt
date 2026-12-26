@@ -65,7 +65,8 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
         }) { book, state -> book?.copy(inbox = state) }
     }.flowOn(Dispatchers.IO)
 
-    val personalCapture = BuildConfig.DEBUG && BuildConfig.FLAVOR == "personal"
+    val personalCapture = (BuildConfig.DEBUG && BuildConfig.FLAVOR == "personal") ||
+        (BuildConfig.FLAVOR == "sms" && BuildConfig.BUILD_TYPE == "release" && BuildConfig.SERVER.startsWith("https://"))
 
     private fun eligible(user: Profile) = personalCapture && current.value == user &&
         session?.let { it.generation == user.generation && it.expires > System.currentTimeMillis() } == true
