@@ -6,9 +6,19 @@
 
 - Deploy React and the Worker together at https://expenses.shreyasbuilds.dev. React shares the paise split calculation with its tests. The browser continues to use same-origin writes and Secure, HttpOnly, SameSite=Strict cookies. No new domain, binding, password cost, secret, registration or email change.
 - Add Android login/logout, 24-hour separately scoped bearer sessions, a route allowlist and mandatory create IDs and edit revisions. Reject browser headers on the native path. Password reset remains on the web and revokes both sessions. Mobile auth/me advertises protocol 1 and the owner ledger version. The phone compares transaction versions before publishing cached reads or completing a rule comparison. Setup data such as budgets can change independently. Refresh after concurrent setup.
-- Change transaction and import matching for both clients. Reliable same-owner, same-account, direction, amount and reference matches preserve original rows and splits. Hold ambiguous captures for review. Replayed creates and precise mobile edits recover the current row. A conflicting edit needs a fresh decision. Review delayed, weak, unassigned or unmatched payments manually.
+- Change transaction and import matching for both clients. Reliable same-owner, same-account, direction, amount and reference matches preserve original rows and splits. Hold ambiguous captures and weak manual copies of imported payments for review. A duplicate external bill returns 422 on mobile so later queued work can continue. Replayed creates and precise mobile edits recover the current row. A conflicting edit needs a fresh decision. Review delayed, weak, unassigned or unmatched payments manually.
 - The only migration added since this main revision is [0009](../backend/migrations/0009_capture_requests.sql). It creates an empty STRICT capture_requests table keyed by (userId,hash), the owner/payment composite foreign key with cascading deletion, and captures_by_payment. No existing row update, reclassification, backfill, credential change or Room migration. New links store opaque create, manual match and edit retry identifiers. No alert bodies. Expected pending set is 0009 alone or empty. Stop on any other result.
 - Workers Builds now checks ordered D1 migration names before and after apply and verifies the new table and index before publishing. Any failed deployment can leave applied migrations in place. Android build/test files are outside the hosted assets. Confirm the final diff with `git diff origin/main HEAD -- backend frontend .github` before approval.
+
+## Local rollback rehearsal
+
+With Node 24, use two clean, trusted source directories, one for the candidate and a separate archive of `2e5c9e23ac30` from Git. Keep private configuration out of both. In each, install both lockfiles with `npm ci`, then from backend run `npm run prisma:generate` and `npm run edge:build` (dry run). From the candidate backend run
+
+```sh
+node --import tsx cloud/rehearse-android.mjs /path/to/old/backend/.wrangler/bundle/worker.js
+```
+
+Passed locally with the two packaged Worker scripts. Miniflare blocks outbound requests. With the old code on 0008 a web session records a ₹600 split. The same browser cookie still reads the original payment and ₹300 due after applying 0009, switching to the candidate, matching a mobile approval and switching back. The previous Worker rejects the bearer. Restoring the candidate and retrying the approval returns the original payment ID, one row and unchanged claims. This tests Worker compatibility with the upgraded D1 schema. It does not exercise production routing, assets, email or a remote restore.
 
 ## Before the main push
 
