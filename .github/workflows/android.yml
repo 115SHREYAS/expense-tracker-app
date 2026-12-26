@@ -1,9 +1,9 @@
 name: Android ledger
 on:
   push:
-    paths: ['android/**', 'frontend/src/lib/statement.worker.ts', 'frontend/tests/android-fixtures.mjs', 'frontend/package-lock.json', '.github/workflows/android.yml']
+    paths: ['android/**', 'backend/edge/**', 'backend/migrations/**', 'backend/src/services/**', 'backend/package-lock.json', 'frontend/src/lib/statement.worker.ts', 'frontend/tests/android-fixtures.mjs', 'frontend/package-lock.json', '.github/workflows/android.yml']
   pull_request:
-    paths: ['android/**', 'frontend/src/lib/statement.worker.ts', 'frontend/tests/android-fixtures.mjs', 'frontend/package-lock.json', '.github/workflows/android.yml']
+    paths: ['android/**', 'backend/edge/**', 'backend/migrations/**', 'backend/src/services/**', 'backend/package-lock.json', 'frontend/src/lib/statement.worker.ts', 'frontend/tests/android-fixtures.mjs', 'frontend/package-lock.json', '.github/workflows/android.yml']
 
 permissions:
   contents: read
@@ -20,6 +20,8 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --prefix ../frontend --no-fund --no-audit
+      - run: npm ci --prefix ../backend --no-fund --no-audit
+      - run: python3 -B tools/test_benchmark_report.py
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -32,7 +34,8 @@ jobs:
           :app:processPersonalBenchmarkManifest
       - run: python3 tools/check_manifests.py
       - run: >
-          bash gradlew :app:testPersonalDebugUnitTest :app:assemblePersonalDebug
+          bash gradlew -PhostJourney=true :app:testPersonalDebugUnitTest :app:testPlayDebugUnitTest
+          :app:assemblePersonalDebug
           :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest :app:assemblePersonalDebugAndroidTest
           :app:assemblePersonalBenchmark :benchmark:assembleBenchmark
           :app:assemblePersonalRelease :app:assemblePlayRelease :app:lintPersonalDebug

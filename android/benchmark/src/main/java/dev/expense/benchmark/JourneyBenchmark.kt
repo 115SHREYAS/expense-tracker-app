@@ -21,7 +21,7 @@ class JourneyBenchmark {
     @Test fun cachedOverview() = benchmark.measureRepeated(
         packageName = TARGET,
         metrics = listOf(StartupTimingMetric()),
-        compilationMode = CompilationMode.Full(),
+        compilationMode = CompilationMode.Partial(BaselineProfileMode.Require),
         startupMode = StartupMode.COLD,
         iterations = 30,
         setupBlock = { pressHome() },
@@ -39,7 +39,7 @@ class JourneyBenchmark {
     ) = benchmark.measureRepeated(
         packageName = TARGET,
         metrics = listOf(FrameTimingMetric()),
-        compilationMode = CompilationMode.Full(),
+        compilationMode = CompilationMode.Partial(BaselineProfileMode.Require),
         iterations = 10,
         setupBlock = {
             killProcess()

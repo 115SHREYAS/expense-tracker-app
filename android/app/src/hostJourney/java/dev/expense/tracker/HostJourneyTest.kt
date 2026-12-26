@@ -11,6 +11,9 @@ import java.util.concurrent.TimeUnit
 import javax.crypto.KeyGenerator
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import okhttp3.RequestBody
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -18,6 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import retrofit2.HttpException
+import retrofit2.Response
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
@@ -86,10 +90,29 @@ class HostJourneyTest {
             jobs.forEach { dao.enqueue(it) }
             db.close()
             db = open()
+            assertEquals(jobs, db.store().waiting(owner.id))
+            // Limit the final POST. The first 50 should already be checkpointed.
+            // POST 51 committed remotely, but has no local acknowledgement yet.
+            val throttled = object : WorkerApi by client {
+                var attempts = 0
+                override suspend fun post(path: String, body: RequestBody): Response<ResponseBody> {
+                    if (path == "transactions" && ++attempts == 52)
+                        return Response.error(429, "{}".toResponseBody())
+                    return client.post(path, body)
+                }
+            }
+            val failure = runCatching {
+                syncBatch(throttled, db, PhoneInbox(db) { key }, owner, Period.Month, Filter(), true, false) { true }
+            }.exceptionOrNull()
+            assertEquals(429, (failure as HttpException).code())
+            db.close()
+            db = open()
             val store = db.store()
+            assertEquals(jobs.takeLast(2), store.waiting(owner.id))
+            assertEquals(50, decode(store.observe(owner.id, "{}").first()).total)
+            assertEquals("51", client.read("transactions").asJsonObject.text("total"))
             val reopened = PhoneInbox(db) { key }
             suspend fun drain() = syncBatch(client, db, reopened, owner, Period.Month, Filter(), true, false) { true }
-            assertEquals(jobs, store.waiting(owner.id))
             drain()
             assertTrue(store.waiting(owner.id).isEmpty())
             assertEquals(2, store.queue(owner.id).first().count { it.problem != null })
