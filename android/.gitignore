@@ -8,5 +8,7 @@ captures/
 *.hprof
 *.jks
 *.keystore
+*.p12
+*.dpapi
 .externalNativeBuild/
 .cxx/

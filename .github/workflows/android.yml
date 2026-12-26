@@ -31,13 +31,15 @@ jobs:
           :app:processPersonalReleaseManifest :app:processPlayReleaseManifest
           :app:processPersonalBenchmarkManifest
       - run: python3 tools/check_manifests.py
-      - run: python3 -B tools/test_manifests.py
       - run: >
           bash gradlew :app:testPersonalDebugUnitTest :app:assemblePersonalDebug
           :app:assemblePlayDebug :app:assemblePlayDebugAndroidTest :app:assemblePersonalDebugAndroidTest
           :app:assemblePersonalBenchmark :benchmark:assembleBenchmark
           :app:assemblePersonalRelease :app:assemblePlayRelease :app:lintPersonalDebug
-      - run: python3 tools/check_manifests.py --apks
+          -PincludeSmsBeta=true -PexpenseServer=https://ledger.example.test/
+          :app:assembleSmsRelease :app:bundleSmsRelease
+      - run: python3 tools/check_manifests.py --apks --sms
+      - run: python3 -B tools/test_manifests.py
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

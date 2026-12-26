@@ -1,4 +1,4 @@
-"""Negative checks against a copy of the real merged Play manifest."""
+"""Negative checks against copies of merged manifests."""
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,19 +8,24 @@ from xml.etree import ElementTree as ET
 import check_manifests as manifests
 
 
-class PlayPermissions(unittest.TestCase):
+class ManifestCase(unittest.TestCase):
+    variant = "playDebug"
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.copy = Path(self.temp.name) / "playDebug/processPlayDebugManifest/AndroidManifest.xml"
+        self.copy = Path(self.temp.name) / self.variant / "processTestManifest/AndroidManifest.xml"
         self.copy.parent.mkdir(parents=True)
-        self.manifest = ET.parse(next((manifests.ROOT / "playDebug").glob("process*Manifest/AndroidManifest.xml")))
+        self.manifest = ET.parse(next((manifests.ROOT / self.variant).glob("process*Manifest/AndroidManifest.xml")))
 
     def rejected(self):
         self.manifest.write(self.copy)
         with patch.object(manifests, "ROOT", Path(self.temp.name)):
             with self.assertRaises(SystemExit):
-                manifests.check("playDebug")
+                manifests.check(self.variant)
+
+
+class PlayPermissions(ManifestCase):
 
     def test_sensitive_permissions(self):
         for name in ("RECEIVE_SMS", "READ_SMS", "POST_NOTIFICATIONS", "READ_CONTACTS"):
@@ -40,6 +45,29 @@ class PlayPermissions(unittest.TestCase):
                 })
                 self.rejected()
                 app.remove(service)
+
+
+@unittest.skipUnless((manifests.ROOT / "smsRelease").exists(), "Opt-in SMS build not assembled")
+class SmsPermissions(ManifestCase):
+    variant = "smsRelease"
+
+    def test_no_history_sending_or_notifications(self):
+        root = self.manifest.getroot()
+        for name in ("READ_SMS", "SEND_SMS", "POST_NOTIFICATIONS"):
+            with self.subTest(name=name):
+                element = ET.SubElement(root, "uses-permission", {manifests.ANDROID + "name": "android.permission." + name})
+                self.rejected()
+                root.remove(element)
+
+    def test_protected_receiver_required(self):
+        receiver = next(r for r in self.manifest.getroot().findall("application/receiver")
+                        if r.get(manifests.ANDROID + "name").endswith(".BankSmsReceiver"))
+        del receiver.attrib[manifests.ANDROID + "permission"]
+        self.rejected()
+
+    def test_debugging_disabled(self):
+        self.manifest.getroot().find("application").set(manifests.ANDROID + "debuggable", "true")
+        self.rejected()
 
 
 if __name__ == "__main__":

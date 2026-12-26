@@ -19,6 +19,8 @@ def check(variant):
     components = {e.get(ANDROID + "name"): e for e in root.find("application")}
     actions = {e.get(ANDROID + "name") for e in root.iter("action")}
     personal_debug = variant == "personalDebug"
+    sms_beta = variant == "smsRelease"
+    receives_sms = personal_debug or sms_beta
     services = root.findall("application/service")
     listeners = [e.get(ANDROID + "name") for e in services
                  if e.get(ANDROID + "permission") == "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"]
@@ -34,6 +36,11 @@ def check(variant):
         "FOREGROUND_SERVICE", "USE_BIOMETRIC", "USE_FINGERPRINT")}
     if personal_debug:
         allowed.update({"android.permission.POST_NOTIFICATIONS", "android.permission.RECEIVE_SMS"})
+    if sms_beta:
+        allowed.add("android.permission.RECEIVE_SMS")
+        require(root.get("package") == "dev.expense.tracker.sms", "separate SMS package")
+        require(root.find("application").get(ANDROID + "debuggable") != "true", "non-debuggable SMS build")
+        require(root.find("uses-sdk").get(ANDROID + "targetSdkVersion") == "36", "SMS target SDK")
     require("android.permission.INTERNET" in permissions, "ledger access")
     require(all(p in allowed or p == root.get("package") + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
                 for p in permissions), "permission allowlist")
@@ -41,20 +48,28 @@ def check(variant):
         app = root.find("application")
         require(app.get(ANDROID + "usesCleartextTraffic") == "false" and
                 app.get(ANDROID + "networkSecurityConfig") is None, "release TLS")
-    if variant.startswith("play"):
+    if variant.startswith("play") or sms_beta:
         require(not any(e.get(ANDROID + "permission") == "android.permission.BIND_ACCESSIBILITY_SERVICE"
                         for e in services), "Play accessibility services")
     telephony = [e for e in root.findall("uses-feature")
                  if e.get(ANDROID + "name") == "android.hardware.telephony"]
-    require(len(telephony) == int(personal_debug) and
+    require(len(telephony) == int(receives_sms) and
             all(e.get(ANDROID + "required") == "false" for e in telephony), "optional telephony")
-    require(sms == ({"android.permission.RECEIVE_SMS"} if personal_debug else set()), "SMS permissions")
-    require(("android.provider.Telephony.SMS_RECEIVED" in actions) == personal_debug, "SMS action")
+    require(sms == ({"android.permission.RECEIVE_SMS"} if receives_sms else set()), "SMS permissions")
+    sms_receivers = [r for r in root.findall("application/receiver")
+                     if any(e.get(ANDROID + "name") == "android.provider.Telephony.SMS_RECEIVED"
+                            for e in r.iter("action"))]
+    expected_receiver = "BankSmsReceiver" if sms_beta else "SampleSmsReceiver"
+    require(len(sms_receivers) == int(receives_sms) and
+            all(r.get(ANDROID + "name") == "dev.expense.tracker.capture." + expected_receiver
+                and r.get(ANDROID + "permission") == "android.permission.BROADCAST_SMS"
+                and r.get(ANDROID + "exported") == "true" for r in sms_receivers), "SMS delivery")
     require(("android.permission.POST_NOTIFICATIONS" in permissions) == personal_debug, "test notification permission")
     require(("android.service.notification.NotificationListenerService" in actions) == personal_debug, "listener action")
     require(listeners == (["dev.expense.tracker.capture.TestListener"] if personal_debug else []), "listener binding")
     for name, expected, permission in (
         ("capture.SampleSmsReceiver", personal_debug, "BROADCAST_SMS"),
+        ("capture.BankSmsReceiver", sms_beta, "BROADCAST_SMS"),
         ("capture.TestListener", personal_debug, "BIND_NOTIFICATION_LISTENER_SERVICE"),
         ("BurstReceiver", variant == "personalBenchmark", "DUMP"),
     ):
@@ -65,16 +80,11 @@ def check(variant):
     print(variant, "manifest passed")
 
 
-def check_apk(variant):
-    flavor = "personal" if variant.startswith("personal") else "play"
-    build_type = variant[len(flavor):].lower()
-    files = list((BUILD / "outputs/apk" / flavor / build_type).glob("*.apk"))
-    if len(files) != 1:
-        raise SystemExit(f"Expected one APK for {variant}. Assemble the app variants first.")
+def check_package(variant, build_type, path, prefix=""):
     # These prototype variants are unminified. Check for their DEX type descriptors,
     # including fixture code that would be invisible in the manifest.
-    with ZipFile(files[0]) as apk:
-        if "assets/statement.js" not in apk.namelist():
+    with ZipFile(path) as apk:
+        if prefix + "assets/statement.js" not in apk.namelist():
             raise SystemExit(f"{variant} missing the local statement reader")
         if any(name.endswith((".xls", ".xlsx")) for name in apk.namelist()):
             raise SystemExit(f"{variant} contains a test workbook")
@@ -87,20 +97,34 @@ def check_apk(variant):
         "capture/TestListener": variant == "personalDebug",
         "capture/TestListenerKt": variant == "personalDebug",
         "capture/SampleSmsReceiver": variant == "personalDebug",
+        "capture/BankSms": variant == "smsRelease" or build_type == "debug",
+        "capture/BankSmsReceiver": variant == "smsRelease",
         "BurstReceiver": build_type == "benchmark",
     }
     for name, allowed in expected.items():
         descriptor = f"Ldev/expense/tracker/{name};".encode("ascii")
         if (descriptor in code) != allowed:
             raise SystemExit(f"{variant} expected {name} to be {'present' if allowed else 'absent'}")
-    print(files[0].name, "code passed")
+    print(path.name, "code passed")
+
+
+def check_apk(variant):
+    flavor = next(f for f in ("personal", "play", "sms") if variant.startswith(f))
+    build_type = variant[len(flavor):].lower()
+    files = list((BUILD / "outputs/apk" / flavor / build_type).glob("*.apk"))
+    if len(files) != 1:
+        raise SystemExit(f"Expected one APK for {variant}. Assemble the app variants first.")
+    check_package(variant, build_type, files[0])
+    if variant == "smsRelease":
+        check_package(variant, build_type, BUILD / "outputs/bundle/smsRelease/app-sms-release.aab", "base/")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apks", action="store_true", help="Also inspect all five assembled app APKs")
+    parser.add_argument("--apks", action="store_true", help="Also inspect assembled app APKs")
+    parser.add_argument("--sms", action="store_true", help="Include the opt-in SMS review build")
     options = parser.parse_args()
-    for name in VARIANTS:
+    for name in VARIANTS + (("smsRelease",) if options.sms else ()):
         check(name)
         if options.apks:
             check_apk(name)
