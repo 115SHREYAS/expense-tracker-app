@@ -1,0 +1,119 @@
+name: Android offline upgrades
+on:
+  push:
+    branches: [release/android-0.4.2]
+    paths: ['.github/workflows/android-avd.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flavor: play
+            journey: manual
+            package: dev.expense.tracker.debug
+          - flavor: personal
+            journey: capture
+            package: dev.expense.tracker.personal.debug
+    env:
+      ANDROID_SERIAL: emulator-5554
+      FLAVOR: ${{ matrix.flavor }}
+      PACKAGE: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d0269f51669ccc4b1bf61e16ccc3f76555fc7940
+          path: previous
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare disposable Android 15 emulator
+        run: |
+          test -c /dev/kvm
+          if [[ ! -w /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-35;default;x86_64"
+          "$tools/sdkmanager" "emulator" "$image"
+          echo no | "$tools/avdmanager" create avd -n Expense_API_35 -k "$image" -d pixel_4
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Build both versions with the same temporary debug identity
+        run: |
+          npm ci --prefix backend --no-fund --no-audit
+          for source in previous .; do
+            npm ci --prefix "$source/frontend" --no-fund --no-audit
+            (cd "$source/android" && bash gradlew ":app:assemble${FLAVOR^}Debug" ":app:assemble${FLAVOR^}DebugAndroidTest")
+          done
+          (cd android && bash gradlew --stop)
+      - name: Boot and install code 13
+        timeout-minutes: 6
+        run: |
+          "$ANDROID_HOME/emulator/emulator" -avd Expense_API_35 -port 5554 -accel on -no-window -no-snapshot -no-audio -gpu software > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; do
+            kill -0 "$pid" || { tail -50 "$RUNNER_TEMP/emulator.log"; exit 1; }
+            sleep 2
+          done
+          test "$(adb emu avd name | head -1 | tr -d '\r')" = Expense_API_35
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+            adb shell settings put global "$scale" 0
+          done
+          cd previous/android/app/build/outputs/apk
+          adb install "$FLAVOR/debug/app-$FLAVOR-debug.apk"
+          adb install "androidTest/$FLAVOR/debug/app-$FLAVOR-debug-androidTest.apk"
+        id: boot
+      - name: Upgrade offline and recover against disposable D1
+        working-directory: backend
+        run: node --import tsx edge/tests/android-journey.ts "$ANDROID_SERIAL" ${{ matrix.journey }} upgrade
+      - name: Check current debug app independently
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' }}
+        run: |
+          cd android/app/build/outputs/apk
+          adb install -r "$FLAVOR/debug/app-$FLAVOR-debug.apk"
+          adb install -r "androidTest/$FLAVOR/debug/app-$FLAVOR-debug-androidTest.apk"
+          adb shell pm clear "$PACKAGE"
+          if [[ "$FLAVOR" == personal ]]; then
+            adb shell am start -W -n "$PACKAGE/dev.expense.tracker.MainActivity"
+            adb shell pm grant "$PACKAGE" android.permission.POST_NOTIFICATIONS
+            adb shell cmd notification allow_listener "$PACKAGE/dev.expense.tracker.capture.TestListener"
+          fi
+          adb shell am instrument -w "$PACKAGE.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/suite.txt"
+          grep -Eq '^OK \([1-9][0-9]* tests?\)' "$RUNNER_TEMP/suite.txt"
+      - name: Check ledger, reconciliation and statements
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' && matrix.flavor == 'play' }}
+        working-directory: backend
+        run: node --import tsx edge/tests/android-journey.ts "$ANDROID_SERIAL" ledger
+      - name: Check document picker and CSV export
+        if: ${{ !cancelled() && steps.boot.outcome == 'success' && matrix.flavor == 'play' }}
+        working-directory: backend
+        run: node --import tsx edge/tests/android-journey.ts "$ANDROID_SERIAL" documents
+      - name: Stop disposable emulator
+        if: always()
+        run: |
+          if [[ "$(adb emu avd name 2>/dev/null | head -1 | tr -d '\r')" == Expense_API_35 ]]; then
+            if [[ "$FLAVOR" == personal ]]; then
+              adb shell cmd notification disallow_listener "$PACKAGE/dev.expense.tracker.capture.TestListener"
+              adb shell pm revoke "$PACKAGE" android.permission.POST_NOTIFICATIONS
+              adb shell pm revoke "$PACKAGE" android.permission.RECEIVE_SMS
+            fi
+            adb emu kill
+          fi
