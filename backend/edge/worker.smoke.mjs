@@ -4,8 +4,9 @@ import { Miniflare, Response } from "miniflare";
 import { setTimeout as delay } from "node:timers/promises";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
+import { checkMcp } from "./mcp.smoke.mjs";
 
-test("packaged Worker uses private password RPC, scoped email codes, isolated ledgers and revocable cookies", async () => {
+async function withWorker(run) {
   const origin = "https://expenses.example.com",
     from = "login@auth.example.com";
   const inbox = new Map();
@@ -62,6 +63,16 @@ test("packaged Worker uses private password RPC, scoped email codes, isolated le
           .map((s) => db.prepare(s)),
       );
     }
+    await run({ mf, db, origin, inbox, getNotices: () => notices });
+  } finally {
+    await mf.dispose();
+  }
+}
+
+test("packaged Worker serves read-only MCP to modern and legacy clients", () => withWorker(checkMcp));
+
+test("packaged Worker uses private password RPC, scoped email codes, isolated ledgers and revocable cookies", () =>
+  withWorker(async ({ mf, db, origin, inbox, getNotices }) => {
     const api = (path, body, cookie = "", site = origin) =>
       mf.dispatchFetch(origin + "/api/" + path, {
         method: body ? "POST" : "GET",
@@ -329,15 +340,12 @@ test("packaged Worker uses private password RPC, scoped email codes, isolated le
     const reset = await signedIn(await api("auth/login", { identifier: first, password: changed }));
     assert.equal(reset.user.id, user.id);
     assert.equal(inbox.size, 3);
-    for (let i = 0; i < 100 && !notices; i++) await delay(40);
-    assert.equal(notices, 1);
+    for (let i = 0; i < 100 && !getNotices(); i++) await delay(40);
+    assert.equal(getNotices(), 1);
     assert.equal(await count(), 2);
     const ignored = await api("auth/recovery/request", {
       email: "unknown@example.com",
     });
     assert.equal(ignored.status, 200);
     assert.deepEqual(Object.keys(await ignored.json()).sort(), ["challengeId", "expiresIn", "resendAfter"]);
-  } finally {
-    await mf.dispose();
-  }
-});
+  }));

@@ -1,7 +1,8 @@
 import EmailLogin from "./pages/EmailLogin";
+import { ConnectedApps, Consent } from "./pages/ConnectedApps";
 import { cloudflare } from "./lib/api";
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
 import { useAuth } from "./context/useAuth";
 import Layout from "./components/Layout";
@@ -17,7 +18,10 @@ const Dashboard = lazy(() => import("./pages/Dashboard"));
 
 function PrivateRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <Pending />;
+  if (!user && cloudflare && (location.pathname === "/connect" || location.pathname === "/transactions"))
+    return <EmailLogin />;
   return user ? <>{children}</> : <Navigate to="/login" replace />;
 }
 
@@ -41,6 +45,7 @@ export default function App() {
         <Routes>
           <Route path="/login" element={<PublicRoute>{cloudflare ? <EmailLogin /> : <Login />}</PublicRoute>} />
           {cloudflare && <Route path="/setup-password" element={<SetupPassword />} />}
+          {cloudflare && <Route path="/connect" element={<PrivateRoute><Consent /></PrivateRoute>} />}
           <Route
             element={
               <PrivateRoute>
@@ -57,6 +62,7 @@ export default function App() {
               }
             />
             <Route path="/transactions" element={<Transactions />} />
+            {cloudflare && <Route path="/connected-apps" element={<ConnectedApps />} />}
             <Route path="/upload" element={<UploadPage />} />
             <Route path="/accounts/check/:id" element={<BalanceCheck />} />
             <Route path="/accounts" element={<Accounts />} />

@@ -4,6 +4,7 @@ import { authRouter } from "./auth";
 import { httpServerHandler } from "cloudflare:node";
 import { env } from "cloudflare:workers";
 import { createApp } from "./app";
+import { integration } from "./mcp";
 import { PasswordHasher, passwordService } from "./password-object";
 import { randomBytes } from "node:crypto";
 export { PasswordHasher };
@@ -54,6 +55,6 @@ export default {
   async fetch(request, bindings, ctx) {
     if (new URL(request.url).origin !== origin || request.headers.get("host") !== "127.0.0.1:8787")
       return new Response("Loopback only", { status: 403 });
-    return server.fetch!(request, bindings, ctx);
+    return (await integration(request, db, origin, async () => true)) ?? server.fetch!(request, bindings, ctx);
   },
 } satisfies ExportedHandler;

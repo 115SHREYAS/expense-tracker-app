@@ -95,6 +95,8 @@ export function filter(query: Record<string, unknown>) {
   }
   if (query.matchAmount) and("t.amount=?", paise(amount.parse(query.matchAmount)));
   if (query.scope === "spending") and("t.kind IN ('EXPENSE','REFUND','FRIEND')");
+  if (query.scope === "uncategorized")
+    and("t.kind IN ('EXPENSE','REFUND','FRIEND') AND t.isSplit=0 AND t.categoryId IS NULL");
   if (query.scope === "unassigned") and("t.accountId IS NULL AND t.kind NOT IN ('FRIEND','MATCHED')");
   if (query.scope === "bank")
     and(
@@ -111,6 +113,9 @@ export function filter(query: Record<string, unknown>) {
   if (query.accountId) {
     const id = z.string().parse(query.accountId);
     and("(t.accountId=? OR t.counterId=?)", id, id);
+  }
+  if (query.merchant) {
+    and("instr(lower(t.description),?)", z.string().max(120).parse(query.merchant).toLowerCase());
   }
   if (query.search) {
     const term = z.string().max(500).parse(query.search).toLowerCase();

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
-import { ArrowLeftRight, ChartPie, LayoutDashboard, LogOut, Users, Wallet, Eye, EyeOff } from "lucide-react";
+import { ArrowLeftRight, ChartPie, LayoutDashboard, LogOut, Plug, Users, Wallet, Eye, EyeOff } from "lucide-react";
 import { useAuth } from "../context/useAuth";
 import ThemeSwitch from "./ThemeSwitch";
 import { Brand } from "./UI";
+import { cloudflare } from "../lib/api";
 
 const navigation = [
   { path: "/", label: "Overview", icon: LayoutDashboard },
@@ -45,6 +46,7 @@ function Account() {
           <p className="break-all">{user?.email}</p>
           {user?.username && <p>@{user.username}</p>}
           <div className="appearance-row">Theme <ThemeSwitch /></div>
+          {cloudflare && <Link to="/connected-apps" className="sign-out" onClick={() => setOpen(false)}><Plug size={16} />Connected Apps</Link>}
           {signOutFailed && <p role="alert">Sign-out failed. Check your connection and try again.</p>}
           <button className="sign-out" onClick={() => {setSignOutFailed(false); void logout().catch(() => setSignOutFailed(true));}}><LogOut size={16} />Sign out</button>
         </div>
@@ -60,7 +62,8 @@ export default function Layout() {
   const active=pathname==="/goals"||pathname==="/schedules"?"/budgets":pathname==="/upload"?"/transactions":pathname.startsWith("/accounts/")?"/accounts":pathname;
   useEffect(() => {
     window.scrollTo(0, 0);
-    document.title = navigation.find(item => item.path === active)?.label + " | Expense Tracker";
+    const title = active === "/connected-apps" ? "Connected Apps" : navigation.find(item => item.path === active)?.label;
+    document.title = title + " | Expense Tracker";
   }, [pathname,active]);
 
   return (

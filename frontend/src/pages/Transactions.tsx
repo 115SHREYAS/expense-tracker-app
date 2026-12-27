@@ -9,7 +9,7 @@ import {
   ChevronRight,
   ChevronDown,
 } from "lucide-react";
-import api, { errorMessage } from "../lib/api";
+import api, { cloudflare, errorMessage } from "../lib/api";
 import {
   getCategories,
   getLedger,
@@ -35,7 +35,7 @@ const limit = 25;
 
 export default function Transactions() {
   const [params, setParams] = useSearchParams();
-  const [show, setShow] = useState(false);
+  const [show, setShow] = useState(() => params.has("merchant") || params.has("startDate"));
   const [editing, edit] = useState<Transaction | null>(null);
   const [initial, setInitial] = useState<"SETTLEMENT" | "MATCHED" | undefined>();
   const [split, divide] = useState<Transaction | null>(null);
@@ -155,6 +155,12 @@ export default function Transactions() {
         </div>
         {show && (
           <div className="filter-fields">
+            {cloudflare && params.has("merchant") && (
+              <label className="field">
+                Description contains
+                <input maxLength={120} {...field("merchant")} />
+              </label>
+            )}
             <label className="field">
               From
               <input type="date" {...field("startDate")} />
@@ -220,6 +226,7 @@ export default function Transactions() {
               <select {...field("scope")}>
                 <option value="">All entries</option>
                 <option value="spending">Personal spending</option>
+                {cloudflare && <option value="uncategorized">Uncategorized spending</option>}
                 <option value="bank">Bank movements</option>
                 <option value="unassigned">No account</option>
               </select>

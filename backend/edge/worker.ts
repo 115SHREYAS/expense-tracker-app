@@ -1,6 +1,7 @@
 import { httpServerHandler } from "cloudflare:node";
 import { env, waitUntil } from "cloudflare:workers";
 import { createApp } from "./app";
+import { integration } from "./mcp";
 import { authRouter } from "./auth";
 import { resend } from "./resend";
 import { PasswordHasher, passwordService } from "./password-object";
@@ -33,4 +34,15 @@ const app = createApp({
   limit: async (key) => (await config.API_LIMIT.limit({ key })).success,
 });
 app.listen(3001);
-export default httpServerHandler({ port: 3001 });
+const server = httpServerHandler({ port: 3001 });
+export default {
+  async fetch(request, bindings, ctx) {
+    const response = await integration(
+      request,
+      config.DB,
+      config.APP_ORIGIN,
+      async (key, auth) => (await (auth ? config.AUTH_LIMIT : config.API_LIMIT).limit({ key })).success,
+    );
+    return response ?? server.fetch!(request, bindings, ctx);
+  },
+} satisfies ExportedHandler;

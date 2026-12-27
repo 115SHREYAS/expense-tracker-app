@@ -7,6 +7,7 @@ import { transactions } from "./transactions";
 import { accounts } from "./accounts";
 import { reports } from "./reports";
 import { goals } from "./goals";
+import { connectedApps } from "./mcp-oauth";
 
 export interface Dependencies {
   db: D1Database;
@@ -108,6 +109,7 @@ export function createApp(deps: Dependencies) {
   app.get("/api/health", (_, res) => {
     res.json({ status: "ok" });
   });
+  app.use("/api/connected-apps", connectedApps(deps.origin));
   app.use("/api/imports", imports);
   app.use("/api/transactions", transactions);
   app.use("/api/ledger", accounts);
