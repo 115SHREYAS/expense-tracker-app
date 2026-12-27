@@ -32,9 +32,19 @@ const request = (path, headers, body) => mf.dispatchFetch(origin + "/api/" + pat
   headers: { "Content-Type": "application/json", ...headers },
   body: body && JSON.stringify(body),
 });
+// Use exactly the two signed-out requests from the hosted rollout checklist.
+async function checkProbes(mixedStatus) {
+  for (const [headers, status] of [[{}, 401], [{ "X-Expense-Client": "android", origin }, mixedStatus]]) {
+    const response = await request("auth/me", headers);
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    await response.text();
+  }
+}
 try {
-  const db = await mf.getD1Database("DB");
   const apply = async (file) => {
+    // setOptions invalidates previously acquired D1 handles.
+    const db = await mf.getD1Database("DB");
     const sql = readFileSync("migrations/" + file, "utf8").replace(/^--.*$/gm, "");
     await db.batch(sql.split(/;\s*(?=CREATE |INSERT |ALTER |DROP |$)/)
       .filter((s) => s.trim()).map((s) => db.prepare(s)));
@@ -42,6 +52,7 @@ try {
   for (const file of readdirSync("migrations").sort().filter((f) => /^000[1-8]_.*\.sql$/.test(f)))
     await apply(file);
   const credentials = { identifier: "diner", password: randomBytes(20).toString("hex") };
+  const db = await mf.getD1Database("DB");
   await db.batch([
     db.prepare("INSERT INTO users(id,email,emailVerifiedAt) VALUES('a','diner@example.test',1)"),
     db.prepare("INSERT INTO user_credentials(userId,username,passwordHash) VALUES('a','diner',?)")
@@ -67,23 +78,39 @@ try {
     assert.deepEqual(list.transactions[0].claims, bill.claims);
   };
   await checkWeb();
+  await checkProbes(401);
+  // An early Worker switch must not tell the phone to start draining its queue.
+  await mf.setOptions(next);
+  await checkProbes(403);
+  const native = { "X-Expense-Client": "android" };
+  const early = await request("auth/mobile/login", native, credentials);
+  assert.equal(early.status, 200);
+  const beforeMigration = await request("auth/me", {
+    ...native, Authorization: "Bearer " + (await early.json()).token,
+  });
+  assert.equal(beforeMigration.status, 503);
+  assert.equal((await beforeMigration.json()).syncProtocol, undefined);
+  await mf.setOptions(previous);
   await apply("0009_capture_requests.sql");
   await checkWeb();
   await mf.setOptions(next);
+  await checkProbes(403);
   await checkWeb();
-  const android = { "X-Expense-Client": "android" };
+  const android = { ...native };
   const session = await (await request("auth/mobile/login", android, credentials)).json();
   android.Authorization = "Bearer " + session.token;
   assert.equal((await (await request("auth/me", android)).json()).syncProtocol, 1);
   const approve = { ...dinner, captured: true, requestId: randomUUID() };
   assert.equal((await (await request("transactions", android, approve)).json()).id, bill.id);
   await mf.setOptions(previous);
+  await checkProbes(401);
   await checkWeb();
   assert.equal((await request("auth/me", android)).status, 401);
   await mf.setOptions(next);
+  await checkProbes(403);
   assert.equal((await (await request("transactions", android, approve)).json()).id, bill.id);
   await checkWeb();
-  console.log("Passed 0008 → 0009, mobile match, web rollback and forward retry on disposable D1");
+  console.log("Passed signed-out probes, 0008 sync refusal, 0009 mobile match, web rollback and forward retry on disposable D1");
 } finally {
   await mf.dispose();
 }
