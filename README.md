@@ -15,7 +15,7 @@ If you pay ₹600 for dinner and split it equally with a friend, your bank balan
 | **Accounts** | Track bank accounts, cards, cash and wallets. Set opening balances, record transfers and check unbilled card activity. |
 | **People** | Split bills equally, by amount, percentage or item. Track partial repayments and settle multiple bills at once. |
 | **Plan** | Set monthly category budgets, forecast recurring payments and EMIs, and track savings goals. |
-| **Connected Apps** | In the Cloudflare build, connect a compatible AI chat, check its last query and revoke access. See the [read-only MCP guide](docs/mcp.md). |
+| **Connected Apps** | In the Cloudflare build, compare spending with an AI chat, approve drafts, manage scheduled reports and revoke access. See the [MCP guide](docs/mcp.md). |
 
 ## Run locally
 

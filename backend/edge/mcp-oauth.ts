@@ -10,6 +10,20 @@ import { Invalid } from "../src/services/domain";
 import type { Ledger } from "./db";
 
 const scope = "spending:read";
+const supported = [scope, "expenses:create", "splits:create", "recurring:create"];
+const permissions = z
+  .string()
+  .max(128)
+  .refine((value) => {
+    const parts = value.split(" ");
+    return (
+      parts.includes(scope) &&
+      parts.every((p) => supported.includes(p)) &&
+      new Set(parts).size === parts.length &&
+      (!parts.includes("splits:create") || parts.includes("expenses:create"))
+    );
+  })
+  .transform((value) => supported.filter((p) => value.split(" ").includes(p)).join(" "));
 const accessSeconds = 3600;
 const grantSeconds = 30 * 86400;
 const secret = (prefix: string) => prefix + randomBytes(32).toString("base64url");
@@ -50,7 +64,7 @@ const registration = OAuthClientMetadataSchema.extend({
     .max(2)
     .refine((types) => types.includes("authorization_code"))
     .default(["authorization_code"]),
-  scope: z.literal(scope).default(scope),
+  scope: permissions.default(scope),
 });
 
 async function register(db: D1Database, raw: string) {
@@ -73,7 +87,15 @@ async function register(db: D1Database, raw: string) {
       ),
   ]);
   return Response.json(
-    { client_id, client_name, redirect_uris, grant_types, response_types, token_endpoint_auth_method, scope },
+    {
+      client_id,
+      client_name,
+      redirect_uris,
+      grant_types,
+      response_types,
+      token_endpoint_auth_method,
+      scope: client.data.scope,
+    },
     { status: 201 },
   );
 }
@@ -85,7 +107,7 @@ async function authorization(db: D1Database, origin: string, raw: string) {
       redirect_uri: z.string(),
       response_type: z.literal("code"),
       resource: z.literal(origin + "/mcp"),
-      scope: z.literal(scope).default(scope),
+      scope: permissions.default(scope),
       code_challenge_method: z.literal("S256"),
       code_challenge: z.string().regex(/^[\w-]{43}$/),
       state: z.string().max(2048).optional(),
@@ -107,11 +129,12 @@ export function connectedApps(origin: string) {
   const router = Router();
   router.post("/consent", async (req, res) => {
     const ledger: Ledger = res.locals.ledger;
-    const { request, decision, owner } = z
+    const { request, decision, owner, allowScopes } = z
       .strictObject({
         request: z.string().max(8192),
         decision: z.enum(["preview", "allow", "deny"]),
         owner: z.string(),
+        allowScopes: permissions.default(scope),
       })
       .parse(req.body);
     if (owner !== ledger.user) throw new Invalid("Account changed. Start again.", 403);
@@ -121,7 +144,7 @@ export function connectedApps(origin: string) {
       res.json({
         name: client.name,
         callback: callback.origin,
-        scope,
+        scope: args.scope,
         seconds: client.refresh ? grantSeconds : accessSeconds,
       });
       return;
@@ -130,10 +153,12 @@ export function connectedApps(origin: string) {
     callback.searchParams.set("iss", origin);
     if (decision === "deny") callback.searchParams.set("error", "access_denied");
     else {
+      if (!allowScopes.split(" ").every((p) => args.scope.split(" ").includes(p)))
+        throw new Invalid("Permission not requested");
       const code = secret("mc_");
       await ledger
         .sql(
-          "INSERT INTO mcp_grants(id,userId,clientId,redirect,resource,scope,challenge,codeHash,expiresAt) VALUES(?,?,?,?,?,?,?,?,unixepoch()+120)",
+          "INSERT INTO mcp_grants(id,userId,clientId,redirect,resource,scope,challenge,codeHash,approved,expiresAt) VALUES(?,?,?,?,?,?,?,?,?,unixepoch()+120)",
           crypto.randomUUID(),
           ledger.user,
           args.client_id,
@@ -142,6 +167,7 @@ export function connectedApps(origin: string) {
           scope,
           args.code_challenge,
           digest(code),
+          allowScopes,
         )
         .run();
       callback.searchParams.set("code", code);
@@ -151,10 +177,24 @@ export function connectedApps(origin: string) {
   router.get("/", async (_, res) => {
     const ledger: Ledger = res.locals.ledger;
     const rows = await ledger.rows<{ redirect: string }>(
-      "SELECT g.id,c.name,g.redirect,g.scope,g.createdAt,g.expiresAt,g.lastUsedAt,g.lastTool FROM mcp_grants g JOIN mcp_clients c ON c.id=g.clientId WHERE g.userId=? AND g.expiresAt>unixepoch() ORDER BY g.createdAt DESC",
+      "SELECT g.id,c.name,g.redirect,g.approved scope,g.createdAt,g.expiresAt,g.lastUsedAt,coalesce(g.recentTool,g.lastTool) lastTool FROM mcp_grants g JOIN mcp_clients c ON c.id=g.clientId WHERE g.userId=? AND g.expiresAt>unixepoch() ORDER BY g.createdAt DESC",
       ledger.user,
     );
     res.json(rows.map(({ redirect, ...row }) => ({ ...row, callback: new URL(redirect).origin })));
+  });
+  router.post("/:id/permissions", async (req, res) => {
+    const l: Ledger = res.locals.ledger;
+    const input = z.strictObject({ owner: z.literal(l.user), scope: permissions }).parse(req.body);
+    const updated = await l.one(
+      `UPDATE mcp_grants SET approved=? WHERE id=? AND userId=? AND expiresAt>unixepoch()
+      AND NOT EXISTS(SELECT 1 FROM json_each(?) WHERE instr(' '||approved||' ',' '||value||' ')=0) RETURNING id`,
+      input.scope,
+      req.params.id,
+      l.user,
+      JSON.stringify(input.scope.split(" ")),
+    );
+    if (!updated) throw new Invalid("Reconnect and review requested access to add permissions.", 403);
+    res.sendStatus(204);
   });
   router.delete("/:id", async (req, res) => {
     const ledger: Ledger = res.locals.ledger;
@@ -171,7 +211,8 @@ function failure(error: string) {
 async function exchange(db: D1Database, resource: string, raw: string) {
   const fields = parameters(raw);
   if (fields.resource !== resource) return failure("invalid_target");
-  if (fields.scope !== undefined && fields.scope !== scope) return failure("invalid_scope");
+  const requested = fields.scope === undefined ? null : permissions.safeParse(fields.scope);
+  if (requested && !requested.success) return failure("invalid_scope");
   const { client_id, grant_type } = fields;
   if (!client_id || fields.client_secret !== undefined) return failure("invalid_client");
   const refresh = grant_type === "refresh_token";
@@ -199,22 +240,31 @@ async function exchange(db: D1Database, resource: string, raw: string) {
         )
         .bind(client_id, resource, hash)
     : db.prepare(`DELETE FROM mcp_grants WHERE accessHash IS NOT NULL AND ${codeBinding}`).bind(...codeArgs);
-  const returning = `RETURNING refreshHash IS NOT NULL AS renewable,
+  const returning = `RETURNING approved, refreshHash IS NOT NULL AS renewable,
     min(accessExpiresAt,expiresAt)-unixepoch() AS expiresIn`;
   const issue = refresh
     ? db
         .prepare(
           `UPDATE mcp_grants SET accessHash=?,refreshHash=?,accessExpiresAt=unixepoch()+?
-      WHERE clientId=? AND resource=? AND scope=? AND refreshHash=? AND expiresAt>unixepoch() ${returning}`,
+      WHERE clientId=? AND resource=? AND scope=? AND refreshHash=? AND approved=coalesce(?,approved) AND expiresAt>unixepoch() ${returning}`,
         )
-        .bind(digest(access_token), digest(refresh_token), accessSeconds, client_id, resource, scope, hash)
+        .bind(
+          digest(access_token),
+          digest(refresh_token),
+          accessSeconds,
+          client_id,
+          resource,
+          scope,
+          hash,
+          requested?.data ?? null,
+        )
     : db
         .prepare(
           `UPDATE mcp_grants SET accessHash=?,accessExpiresAt=unixepoch()+?,
         refreshHash=CASE WHEN c.refresh THEN ? END,
         expiresAt=unixepoch()+CASE WHEN c.refresh THEN ? ELSE ? END
       FROM mcp_clients c WHERE c.id=mcp_grants.clientId AND accessHash IS NULL
-        AND expiresAt>unixepoch() AND ${codeBinding} ${returning}`,
+        AND expiresAt>unixepoch() AND approved=coalesce(?,approved) AND ${codeBinding} ${returning}`,
         )
         .bind(
           digest(access_token),
@@ -222,16 +272,20 @@ async function exchange(db: D1Database, resource: string, raw: string) {
           digest(refresh_token),
           grantSeconds,
           accessSeconds,
+          requested?.data ?? null,
           ...codeArgs,
         );
-  const [, issued] = await db.batch<{ renewable: number; expiresIn: number }>([revokeReplay, issue]);
+  const [, issued] = await db.batch<{ renewable: number; expiresIn: number; approved: string }>([
+    revokeReplay,
+    issue,
+  ]);
   const grant = issued.results[0];
   if (!grant) return failure("invalid_grant");
   return Response.json({
     token_type: "Bearer",
     access_token,
     expires_in: grant.expiresIn,
-    scope,
+    scope: grant.approved,
     ...(grant.renewable ? { refresh_token } : {}),
   });
 }
@@ -262,7 +316,7 @@ export async function oauth(request: Request, db: D1Database, origin: string) {
           grant_types_supported: ["authorization_code", "refresh_token"],
           token_endpoint_auth_methods_supported: ["none"],
           revocation_endpoint_auth_methods_supported: ["none"],
-          scopes_supported: [scope],
+          scopes_supported: supported,
           code_challenge_methods_supported: ["S256"],
           authorization_response_iss_parameter_supported: true,
         }),
@@ -316,10 +370,10 @@ export async function authenticate(request: Request, db: D1Database, origin: str
     token &&
     (await db
       .prepare(
-        "SELECT userId,id FROM mcp_grants WHERE accessHash=? AND resource=? AND scope=? AND expiresAt>unixepoch() AND accessExpiresAt>unixepoch()",
+        "SELECT userId,id,approved,clientId FROM mcp_grants WHERE accessHash=? AND resource=? AND scope=? AND expiresAt>unixepoch() AND accessExpiresAt>unixepoch()",
       )
       .bind(digest(token), origin + "/mcp", scope)
-      .first<{ userId: string; id: string }>());
+      .first<{ userId: string; id: string; approved: string; clientId: string }>());
   if (grant) return grant;
   const challenge = 'Bearer resource_metadata="' + origin + metadataPath + '", scope="' + scope + '"';
   return new Response(null, {

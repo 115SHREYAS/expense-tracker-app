@@ -1,3 +1,6 @@
+import { automation } from "./mcp-jobs";
+import { actions } from "./mcp-actions";
+import { dashboard, dashboardInput } from "./insights";
 import { imports } from "./imports";
 import express from "express";
 import { z } from "zod";
@@ -109,6 +112,11 @@ export function createApp(deps: Dependencies) {
   app.get("/api/health", (_, res) => {
     res.json({ status: "ok" });
   });
+  app.use("/api/connected-apps/reports", automation);
+  app.use("/api/connected-apps/actions", actions);
+  app.post("/api/insights", async (req, res) => {
+    res.json(await dashboard(res.locals.ledger, deps.origin, dashboardInput.parse(req.body)));
+  });
   app.use("/api/connected-apps", connectedApps(deps.origin));
   app.use("/api/imports", imports);
   app.use("/api/transactions", transactions);
@@ -124,8 +132,14 @@ export function createApp(deps: Dependencies) {
       res.status(400).json({ error: err.issues[0]?.message ?? "Check your input" });
     else if (err instanceof Error && /fresh_revision|invalid_receipt/.test(err.message))
       res.status(409).json({ error: "The ledger changed. Refresh before trying again." });
-    else if (res.locals.mobile && err instanceof Error && /UNIQUE constraint failed: .*externalBill/.test(err.message))
-      res.status(422).json({ error: "This external bill is already in Activity. Check the original payment." });
+    else if (
+      res.locals.mobile &&
+      err instanceof Error &&
+      /UNIQUE constraint failed: .*externalBill/.test(err.message)
+    )
+      res
+        .status(422)
+        .json({ error: "This external bill is already in Activity. Check the original payment." });
     else if (err instanceof Error && /UNIQUE constraint failed/.test(err.message))
       res.status(409).json({ error: "This name, bill or record already exists" });
     else if (err instanceof Error && "status" in err && (err.status === 400 || err.status === 413))

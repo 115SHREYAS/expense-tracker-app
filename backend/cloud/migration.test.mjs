@@ -338,3 +338,33 @@ test("0008 to 0009 preserves a populated ledger, sessions, old reads and encrypt
     assert.throws(() => open(after, key));
   } finally { db.close(); }
 });
+
+test("Phase 1 upgrades preserve live read-only grants, refresh history and rollback reads", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const files = readdirSync("migrations")
+      .filter((f) => f.endsWith(".sql"))
+      .sort();
+    for (const file of files.slice(0, 10)) db.exec(readFileSync("migrations/" + file, "utf8"));
+    db.exec(`INSERT INTO users(id,email) VALUES ('owner','owner@example.test');
+ INSERT INTO mcp_clients(id,name,redirects,refresh) VALUES ('client','chat','[]',1);
+ INSERT INTO mcp_grants(id,userId,clientId,redirect,resource,scope,challenge,accessHash,refreshHash,expiresAt,accessExpiresAt,lastTool)
+ VALUES('grant','owner','client','https://chat.example','https://ledger.example/mcp','spending:read','fixture','access','refresh',9999999999,9999999999,'find_payments');
+ UPDATE mcp_grants SET refreshHash='rotated';`);
+    const old = () =>
+      db
+        .prepare(
+          "SELECT id,userId,accessHash,refreshHash,lastTool FROM mcp_grants WHERE scope='spending:read'",
+        )
+        .get();
+    const snapshot = old();
+    for (const file of files.slice(10)) db.exec(readFileSync("migrations/" + file, "utf8"));
+    assert.deepEqual(old(), snapshot);
+    assert.equal(db.prepare("SELECT approved FROM mcp_grants").get().approved, "spending:read");
+    assert.equal(db.prepare("SELECT digest FROM mcp_used_refresh").get().digest, "refresh");
+    assert.equal(db.prepare("SELECT count(*) n FROM mcp_preferences").get().n, 0);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    db.close();
+  }
+});

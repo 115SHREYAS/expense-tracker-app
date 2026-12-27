@@ -1,3 +1,4 @@
+import Insights from "./pages/Insights";
 import EmailLogin from "./pages/EmailLogin";
 import { ConnectedApps, Consent } from "./pages/ConnectedApps";
 import { cloudflare } from "./lib/api";
@@ -20,7 +21,12 @@ function PrivateRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   const location = useLocation();
   if (loading) return <Pending />;
-  if (!user && cloudflare && (location.pathname === "/connect" || location.pathname === "/transactions"))
+  if (
+    !user &&
+    cloudflare &&
+    (location.pathname === "/connect" ||
+      ["/transactions", "/connected-apps", "/insights"].includes(location.pathname))
+  )
     return <EmailLogin />;
   return user ? <>{children}</> : <Navigate to="/login" replace />;
 }
@@ -43,9 +49,21 @@ export default function App() {
     <BrowserRouter>
       <AuthProvider>
         <Routes>
-          <Route path="/login" element={<PublicRoute>{cloudflare ? <EmailLogin /> : <Login />}</PublicRoute>} />
+          <Route
+            path="/login"
+            element={<PublicRoute>{cloudflare ? <EmailLogin /> : <Login />}</PublicRoute>}
+          />
           {cloudflare && <Route path="/setup-password" element={<SetupPassword />} />}
-          {cloudflare && <Route path="/connect" element={<PrivateRoute><Consent /></PrivateRoute>} />}
+          {cloudflare && (
+            <Route
+              path="/connect"
+              element={
+                <PrivateRoute>
+                  <Consent />
+                </PrivateRoute>
+              }
+            />
+          )}
           <Route
             element={
               <PrivateRoute>
@@ -61,6 +79,7 @@ export default function App() {
                 </Suspense>
               }
             />
+            {cloudflare && <Route path="/insights" element={<Insights />} />}
             <Route path="/transactions" element={<Transactions />} />
             {cloudflare && <Route path="/connected-apps" element={<ConnectedApps />} />}
             <Route path="/upload" element={<UploadPage />} />

@@ -128,16 +128,23 @@ transactions.get("/", async (req, res) => {
     })
     .parse(req.query);
   const f = filter(req.query);
-  const version = async () => (await l.one<{ version: number }>("SELECT version FROM users WHERE id=?", l.user))!.version;
+  const version = async () =>
+    (await l.one<{ version: number }>("SELECT version FROM users WHERE id=?", l.user))!.version;
   const ledgerVersion = res.locals.mobile ? await version() : undefined;
   const [list, count] = await Promise.all([
     entries(l, f, limit, (page - 1) * limit),
     l.one<{ n: number }>("SELECT COUNT(*) n FROM transactions t WHERE " + f.where, l.user, ...f.params),
   ]);
   const total = count!.n;
-  if (res.locals.mobile && ledgerVersion !== await version())
+  if (res.locals.mobile && ledgerVersion !== (await version()))
     throw new Invalid("Activity changed. Refresh and try again.", 409);
-  res.json({ ledgerVersion, transactions: list.map(view), total, page, totalPages: Math.ceil(total / limit) });
+  res.json({
+    ledgerVersion,
+    transactions: list.map(view),
+    total,
+    page,
+    totalPages: Math.ceil(total / limit),
+  });
 });
 transactions.get("/export", async (req, res) => {
   const l: Ledger = res.locals.ledger,
@@ -160,120 +167,138 @@ transactions.get("/export", async (req, res) => {
   res.send(!offset ? csv : csv.includes("\r\n") ? csv.slice(csv.indexOf("\r\n")) : "");
 });
 const payment = create.extend({ captured: z.boolean().default(false) });
+export async function queuePayment(
+  l: Ledger,
+  queue: Queue,
+  d: z.infer<typeof payment>,
+  hash: string,
+  mobile: boolean,
+) {
+  const prior = await l.one<{ id: string }>(
+    `SELECT id FROM transactions WHERE userId=? AND hash=?
+       UNION ALL SELECT transactionId FROM capture_requests WHERE userId=? AND hash IN (?,?) LIMIT 1`,
+    l.user,
+    hash,
+    l.user,
+    hash,
+    "match:" + hash,
+  );
+  if (prior) return { id: prior.id, created: false };
+  // A statement may already own this payment. Bind the approval UUID even
+  // then, so a lost response cannot create a new row after an account edit.
+  const confirmed = (paymentId: string, matched = false) => {
+    // MCP preserves a prior match without attaching any new capture link.
+    if ((!matched || !hash.startsWith("mcp:")) && (d.captured || (matched && d.requestId))) {
+      queue(
+        l.sql(
+          "INSERT INTO capture_requests(userId,hash,transactionId) VALUES(?,?,?)",
+          l.user,
+          d.captured ? hash : "match:" + hash,
+          paymentId,
+        ),
+      );
+    }
+    return { id: paymentId, created: !matched };
+  };
+  await l.category(d.categoryId);
+  await l.account(d.accountId);
+  if (d.captured && d.type === "CREDIT" && !d.action)
+    throw new Invalid("Choose how to record this credit", 422);
+  if (d.captured && !d.accountId) throw new Invalid("Choose the funding account");
+  if (d.accountId && d.action?.kind !== "FRIEND") {
+    const existing = await existingPayment(
+      l,
+      d.accountId,
+      d.type,
+      paise(d.amount),
+      dateKey(d.date),
+      d.reference,
+      d.captured,
+    );
+    if (existing) return confirmed(existing, true);
+  }
+  const categoryId = d.categoryId ?? categorize(d.description, await rules(l))?.categoryId ?? null;
+  const t: Entry = {
+    id: id(),
+    userId: l.user,
+    hash,
+    categoryId,
+    source: "MANUAL",
+    isSplit: false,
+    revision: 1,
+    createdAt: new Date(),
+    date: d.date,
+    amount: d.amount,
+    type: d.type,
+    description: d.description,
+    app: d.app,
+    reference: d.reference,
+    accountId: d.accountId,
+    paymentMode: d.paymentMode ?? inferPaymentMode(d.description),
+    kind:
+      d.action?.kind === "FRIEND"
+        ? "FRIEND"
+        : d.action && ["TRANSFER", "SETTLEMENT", "REFUND"].includes(d.action.kind)
+          ? "REVIEW"
+          : d.type === "DEBIT"
+            ? "EXPENSE"
+            : "INCOME",
+    counterId: null,
+    previousKind: null,
+    linkedId: null,
+    externalBill: null,
+    batch: null,
+    balance: null,
+    scheduleId: null,
+    category: null,
+    account: null,
+    linked: null,
+    counter: null,
+    contribution: null,
+    claims: [],
+    allocations: [],
+    splits: [],
+    related: [],
+  };
+  queue(
+    l.sql(
+      `INSERT INTO transactions(id,userId,date,description,amount,type,accountId,categoryId,app,reference,source,hash,kind,paymentMode)
+    VALUES(?,?,?,?,?,?,?,?,?,?,'MANUAL',?,?,?)`,
+      t.id,
+      l.user,
+      dateKey(t.date),
+      t.description,
+      paise(t.amount),
+      t.type,
+      t.accountId,
+      t.categoryId,
+      t.app,
+      t.reference,
+      hash,
+      t.kind,
+      t.paymentMode,
+    ),
+  );
+  if (d.action) {
+    try {
+      await classify(l, queue, t, d.action);
+    } catch (error) {
+      // A stale settlement is a decision for the owner. Only batch contention should be retried.
+      if ((d.captured || mobile) && error instanceof Invalid && error.status === 409)
+        throw new Invalid(error.message, 422);
+      throw error;
+    }
+  }
+  return confirmed(t.id);
+}
 transactions.post("/", async (req, res) => {
   const l: Ledger = res.locals.ledger,
     d = payment.parse(req.body);
   const hash = "manual:" + (d.requestId ?? id());
   // Ledger.change fences the lookup, insert and claims with the same user version.
   // If another device won the batch, re-read its payment before attempting a new insert.
-  const write = () => l.change(async (queue) => {
-    const prior = await l.one<{ id: string }>(
-      `SELECT id FROM transactions WHERE userId=? AND hash=?
-       UNION ALL SELECT transactionId FROM capture_requests WHERE userId=? AND hash IN (?,?) LIMIT 1`,
-      l.user,
-      hash,
-      l.user,
-      hash,
-      "match:" + hash,
-    );
-    if (prior) return prior.id;
-    // A statement may already own this payment. Bind the approval UUID even
-    // then, so a lost response cannot create a new row after an account edit.
-    const confirmed = (paymentId: string, matched = false) => {
-      if (d.captured || (matched && d.requestId)) {
-        queue(
-          l.sql("INSERT INTO capture_requests(userId,hash,transactionId) VALUES(?,?,?)", l.user,
-            d.captured ? hash : "match:" + hash, paymentId),
-        );
-      }
-      return paymentId;
-    };
-    await l.category(d.categoryId);
-    await l.account(d.accountId);
-    if (d.captured && d.type === "CREDIT" && !d.action)
-      throw new Invalid("Choose how to record this credit", 422);
-    if (d.captured && !d.accountId) throw new Invalid("Choose the funding account");
-    if (d.accountId && d.action?.kind !== "FRIEND") {
-      const existing = await existingPayment(
-        l, d.accountId, d.type, paise(d.amount), dateKey(d.date), d.reference, d.captured,
-      );
-      if (existing) return confirmed(existing, true);
-    }
-    const categoryId = d.categoryId ?? categorize(d.description, await rules(l))?.categoryId ?? null;
-    const t: Entry = {
-      id: id(),
-      userId: l.user,
-      hash,
-      categoryId,
-      source: "MANUAL",
-      isSplit: false,
-      revision: 1,
-      createdAt: new Date(),
-      date: d.date,
-      amount: d.amount,
-      type: d.type,
-      description: d.description,
-      app: d.app,
-      reference: d.reference,
-      accountId: d.accountId,
-      paymentMode: d.paymentMode ?? inferPaymentMode(d.description),
-      kind:
-        d.action?.kind === "FRIEND"
-          ? "FRIEND"
-          : d.action && ["TRANSFER", "SETTLEMENT", "REFUND"].includes(d.action.kind)
-            ? "REVIEW"
-            : d.type === "DEBIT"
-              ? "EXPENSE"
-              : "INCOME",
-      counterId: null,
-      previousKind: null,
-      linkedId: null,
-      externalBill: null,
-      batch: null,
-      balance: null,
-      scheduleId: null,
-      category: null,
-      account: null,
-      linked: null,
-      counter: null,
-      contribution: null,
-      claims: [],
-      allocations: [],
-      splits: [],
-      related: [],
-    };
-    queue(
-      l.sql(
-        `INSERT INTO transactions(id,userId,date,description,amount,type,accountId,categoryId,app,reference,source,hash,kind,paymentMode)
-    VALUES(?,?,?,?,?,?,?,?,?,?,'MANUAL',?,?,?)`,
-        t.id,
-        l.user,
-        dateKey(t.date),
-        t.description,
-        paise(t.amount),
-        t.type,
-        t.accountId,
-        t.categoryId,
-        t.app,
-        t.reference,
-        hash,
-        t.kind,
-        t.paymentMode,
-      ),
-    );
-    if (d.action) {
-      try {
-        await classify(l, queue, t, d.action);
-      } catch (error) {
-        // A stale settlement is a decision for the owner. Only batch contention should be retried.
-        if ((d.captured || res.locals.mobile) && error instanceof Invalid && error.status === 409)
-          throw new Invalid(error.message, 422);
-        throw error;
-      }
-    }
-    return confirmed(t.id);
-  });
-  const key = await write().catch((error: unknown) => {
+  const write = () => l.change((queue) => queuePayment(l, queue, d, hash, res.locals.mobile));
+  const { id: key } = await write().catch((error: unknown) => {
     if (error instanceof Error && error.message.includes("fresh_revision")) return write();
     throw error;
   });
@@ -290,10 +315,23 @@ transactions.patch("/:id", async (req, res) => {
     // if a later web edit changed the row again. Return its current state.
     if (res.locals.mobile && req.body.requestId !== undefined) {
       const requestId = z.uuid().parse(req.body.requestId);
-      const hash = "edit:" + createHash("sha256").update(JSON.stringify([key, requestId, d])).digest("hex");
-      if (await l.one("SELECT 1 FROM capture_requests WHERE userId=? AND hash=? AND transactionId=?", l.user, hash, key))
+      const hash =
+        "edit:" +
+        createHash("sha256")
+          .update(JSON.stringify([key, requestId, d]))
+          .digest("hex");
+      if (
+        await l.one(
+          "SELECT 1 FROM capture_requests WHERE userId=? AND hash=? AND transactionId=?",
+          l.user,
+          hash,
+          key,
+        )
+      )
         return;
-      queue(l.sql("INSERT INTO capture_requests(userId,hash,transactionId) VALUES(?,?,?)", l.user, hash, key));
+      queue(
+        l.sql("INSERT INTO capture_requests(userId,hash,transactionId) VALUES(?,?,?)", l.user, hash, key),
+      );
     }
     if (d.revision !== undefined && t.revision !== d.revision)
       throw new Invalid("This payment changed. Refresh and try again.", 409);

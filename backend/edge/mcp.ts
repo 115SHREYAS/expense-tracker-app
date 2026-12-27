@@ -27,12 +27,19 @@ export async function integration(
     if (grant instanceof Response) return grant;
     if (!(await limit("ledger:" + grant.userId, false))) return new Response(null, { status: 429 });
     const ledger = new Ledger(db, grant.userId);
-    return createMcpHandler(() => spendingServer(ledger, origin, grant.id), {
+    return createMcpHandler(() => spendingServer(ledger, origin, grant.id, grant.approved), {
       legacy: "stateless",
       responseMode: "json",
       maxRequestBodySize: 32768,
       logger: {},
-    }).fetch(request);
+    }).fetch(request, {
+      authInfo: {
+        token: request.headers.get("authorization")!.slice(7),
+        clientId: grant.clientId,
+        scopes: grant.approved.split(" "),
+        resource: new URL(origin + "/mcp"),
+      },
+    });
   }
   try {
     const response = await route();

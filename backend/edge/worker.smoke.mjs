@@ -69,7 +69,7 @@ async function withWorker(run) {
   }
 }
 
-test("packaged Worker serves read-only MCP to modern and legacy clients", () => withWorker(checkMcp));
+test("packaged Worker serves MCP dashboards, consent, drafts and durable tasks to modern and legacy clients", () => withWorker(checkMcp));
 
 test("packaged Worker uses private password RPC, scoped email codes, isolated ledgers and revocable cookies", () =>
   withWorker(async ({ mf, db, origin, inbox, getNotices }) => {

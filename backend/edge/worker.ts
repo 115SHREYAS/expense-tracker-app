@@ -1,3 +1,4 @@
+import { runJobs } from "./mcp-jobs";
 import { httpServerHandler } from "cloudflare:node";
 import { env, waitUntil } from "cloudflare:workers";
 import { createApp } from "./app";
@@ -36,6 +37,9 @@ const app = createApp({
 app.listen(3001);
 const server = httpServerHandler({ port: 3001 });
 export default {
+  async scheduled(event) {
+    await runJobs(config.DB, config.APP_ORIGIN, event.scheduledTime);
+  },
   async fetch(request, bindings, ctx) {
     const response = await integration(
       request,

@@ -1,3 +1,5 @@
+import { checkDashboard } from "./dashboard.smoke.mjs";
+import { TasksClientExtension } from "@modelcontextprotocol/client/ext/tasks";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { Client, StreamableHTTPClientTransport, auth } from "@modelcontextprotocol/client";
@@ -149,8 +151,9 @@ export async function checkMcp({ mf, db, origin }) {
   assert.deepEqual(await list(), []);
   const code = await callback("allow");
   assert.equal(code.get("state"), "round-trip");
-  const token = (fields) =>
+  const token = (fields, network = "192.0.2.1") =>
     fetchFn(origin + "/oauth/token", {
+      headers: { "cf-connecting-ip": network },
       method: "POST",
       body: new URLSearchParams({
         client_id: registered.client.client_id,
@@ -211,10 +214,45 @@ export async function checkMcp({ mf, db, origin }) {
     await modern.connect(new StreamableHTTPClientTransport(serverUrl, transportOptions));
     assert.ok((await modern.discover()).supportedVersions.includes("2026-07-28"));
     await legacy.connect(new LegacyTransport(serverUrl, transportOptions));
+    await db.batch([
+      db.prepare(
+        "INSERT INTO budgets(id,userId,categoryId,amount,month,year) VALUES ('budget','me','food',60000,1,2026)",
+      ),
+      db.prepare(
+        "INSERT INTO bank_ranges VALUES ('statement','bank','SBI','2026-01-01','2026-01-02',80000,30100)",
+      ),
+      db.prepare("INSERT INTO schedules VALUES ('plan','me','Internet',99900,date('now','+330 minutes'),12)"),
+    ]);
     for (const client of [modern, legacy]) {
       const { tools } = await client.listTools();
-      assert.deepEqual(tools.map((t) => t.name).sort(), ["find_payments", "summarize_spending"]);
+      assert.deepEqual(tools.map((t) => t.name).sort(), [
+        "analyze_spending",
+        "find_payments",
+        "request_draft_access",
+        "spending_dashboard",
+        "summarize_spending",
+      ]);
       assert.ok(tools.every((t) => t.annotations.readOnlyHint));
+      const uri = tools.find((t) => t.name === "spending_dashboard")._meta.ui.resourceUri;
+      const resource = (await client.readResource({ uri })).contents[0];
+      assert.equal(resource.mimeType, "text/html;profile=mcp-app");
+      assert.match(resource.text, /ui\/initialize/);
+      const report = await client.callTool({
+        name: "spending_dashboard",
+        arguments: { ...january, categoryId: "food" },
+      });
+      assert.ok(!report.isError, JSON.stringify(report));
+      if (client === modern) await checkDashboard(resource.text, report, client);
+      const data = report.structuredContent;
+      assert.equal(data.payments[0].allocatedPaise, 30000);
+      assert.equal(data.changes[0].deltaPaise, 30000);
+      assert.equal(data.shares[0].remainingPaise, 20000);
+      assert.equal(data.prior.startDate, "2025-12-30");
+      assert.equal(data.budgets[0].projectedPaise, 465000);
+      assert.equal(data.reconciliation[0].gapPaise, 100);
+      assert.equal(data.upcoming[0].name, "Internet");
+      assert.doesNotMatch(JSON.stringify(data), /Private|Secret dinner/);
+      assert.equal((await (await api("insights", january)).json()).current.personalPaise, 30000);
       const result = await client.callTool({ name: "summarize_spending", arguments: january });
       assert.ok(!result.isError, JSON.stringify(result));
       const dinner = result.structuredContent;
@@ -295,8 +333,264 @@ export async function checkMcp({ mf, db, origin }) {
       return response.json();
     };
     const second = await connectAgain();
+    const annual = { startDate: "2026-01-01", endDate: "2026-12-31" };
+    const analysis = { name: "analyze_spending", arguments: annual };
+    const inline = await legacy.callTool(analysis);
+    assert.deepEqual(
+      inline.structuredContent.monthly.map((m) => m.personalPaise),
+      [30000, 80000],
+    );
+    const runner = async (access_token) => {
+      const tasks = new TasksClientExtension();
+      const client = new Client(clientInfo, { versionNegotiation: { mode: "auto" }, extensions: [tasks] });
+      await client.connect(
+        new StreamableHTTPClientTransport(serverUrl, {
+          fetch: fetchFn,
+          requestInit: { headers: { authorization: "Bearer " + access_token } },
+        }),
+      );
+      assert.ok((await client.discover()).capabilities.extensions["io.modelcontextprotocol/tasks"]);
+      return { tasks, client };
+    };
+    const a = await runner(bearer),
+      b = await runner(second.access_token);
+    const enqueue = async () => {
+      const response = await a.tasks.callTool(analysis);
+      assert.equal(response.kind, "task", JSON.stringify(response));
+      return response.task.taskId;
+    };
+    const job = await enqueue(),
+      stop = await enqueue();
+    const foreign = await api("connected-apps/consent", { ...approval, owner: "other" }, other);
+    const foreignCode = new URL((await foreign.json()).redirect).searchParams.get("code");
+    const foreignToken = await (await token({ ...redeem, code: foreignCode }, "192.0.2.3")).json();
+    const stranger = await runner(foreignToken.access_token);
+    await assert.rejects(stranger.tasks.get(job), { code: -32602 });
+    await assert.rejects(stranger.tasks.cancel(job), { code: -32602 });
+    await stranger.client.close();
+    await api("connected-apps/" + (await list(other))[0].id, undefined, other, "DELETE");
+    assert.equal((await a.tasks.get(job)).status, "working");
+    await assert.rejects(b.tasks.get(job), { code: -32602 });
+    await assert.rejects(b.tasks.cancel(job), { code: -32602 });
+    await a.tasks.cancel(stop);
+    assert.equal((await a.tasks.get(stop)).status, "cancelled");
+    const worker = await mf.getWorker();
+    const tick = async (now = Date.now()) => {
+      const r = await worker.scheduled({ scheduledTime: now, cron: "* * * * *" });
+      assert.equal(r.outcome, "ok");
+    };
+    const prefs = {
+      grantId: app.id,
+      owner: "me",
+      weekly: true,
+      unusual: true,
+      reminders: true,
+      hour: 0,
+      lead: 3,
+    };
+    const reports = "connected-apps/reports";
+    assert.equal((await api(reports, { ...prefs, owner: "other" }, other)).status, 403);
+    assert.equal((await api(reports, prefs)).status, 204);
+    const inbox = async (cookie = session) => await (await api(reports, undefined, cookie)).json();
+    assert.equal((await inbox()).inbox.length, 0);
+    await tick();
+    const done = await a.tasks.get(job);
+    assert.equal(done.status, "completed", JSON.stringify(done));
+    assert.equal(done.result.structuredContent.current.personalPaise, 110000);
+    assert.equal((await a.tasks.get(stop)).status, "cancelled");
+    assert.equal((await inbox()).inbox.length, 2);
+    assert.equal((await inbox(other)).inbox.length, 0);
+    await db.prepare("UPDATE mcp_preferences SET available=0").run();
+    await tick();
+    assert.equal((await inbox()).inbox.length, 2);
+    assert.equal(
+      (await api(reports, { ...prefs, weekly: false, unusual: false, reminders: false })).status,
+      204,
+    );
+    assert.equal((await inbox()).preferences, null);
+    assert.equal((await api(reports, prefs)).status, 204);
+    const failed = await enqueue();
+    await db.prepare("UPDATE mcp_jobs SET input='broken' WHERE id=?").bind(failed).run();
+    await tick();
+    assert.equal((await a.tasks.get(failed)).status, "working");
+    await tick(Date.now() + 120000);
+    await tick(Date.now() + 300000);
+    assert.equal((await a.tasks.get(failed)).status, "failed");
+    const recovered = await enqueue();
+    await db
+      .prepare("UPDATE mcp_jobs SET lease='crashed',attempts=1,available=0 WHERE id=?")
+      .bind(recovered)
+      .run();
+    await tick();
+    assert.equal((await a.tasks.get(recovered)).status, "completed");
+    await Promise.all([a.client.close(), b.client.close()]);
+    await assert.rejects(
+      query("request_draft_access", { permission: "splits" }),
+      /Insufficient scope.*spending:read expenses:create splits:create/,
+    );
+    const permissions = "spending:read expenses:create splits:create recurring:create";
+    const upgrade = new URLSearchParams(request);
+    upgrade.set("scope", permissions);
+    assert.equal(
+      (await api("connected-apps/" + app.id + "/permissions", { owner: "me", scope: permissions })).status,
+      403,
+    );
+    assert.equal(
+      (await api("connected-apps/consent", { ...approval, allowScopes: permissions })).status,
+      400,
+    );
+    const authorize = async (allowScopes = permissions) => {
+      const response = await api("connected-apps/consent", {
+        ...approval,
+        request: upgrade.toString(),
+        allowScopes,
+      });
+      assert.equal(response.status, 200);
+      const code = new URL((await response.json()).redirect).searchParams.get("code");
+      return (await token({ ...redeem, code }, "192.0.2.2")).json();
+    };
+    const write = await authorize();
+    assert.equal(write.scope, permissions);
+    assert.equal(registered.tokens.scope, "spending:read");
+    const writer = new Client(clientInfo, {
+      versionNegotiation: { mode: "auto" },
+      capabilities: { elicitation: { form: {} } },
+    });
+    let rounds = 0;
+    writer.setRequestHandler("elicitation/create", async () => {
+      rounds++;
+      return { action: "accept", content: { category1: "Food" } };
+    });
+    const oldWriter = new Legacy(clientInfo);
+    const opts = {
+      fetch: fetchFn,
+      requestInit: { headers: { authorization: "Bearer " + write.access_token } },
+    };
+    await writer.connect(new StreamableHTTPClientTransport(serverUrl, opts));
+    await oldWriter.connect(new LegacyTransport(serverUrl, opts));
+    const propose = (items, requestId = crypto.randomUUID(), client = writer) =>
+      client.callTool({ name: "draft_expenses", arguments: { requestId, items } });
+    const bill = {
+      kind: "expense",
+      date: "2026-03-01",
+      amountPaise: 60000,
+      account: "Bank",
+      description: "Kaveri",
+      shares: [{ person: "R", amountPaise: 30000 }],
+    };
+    const plan = { kind: "monthly", description: "Rent", amountPaise: 12345, date: "2026-03-31", months: 6 };
+    assert.equal(
+      (await propose([bill], crypto.randomUUID(), oldWriter)).structuredContent.status,
+      "needs_details",
+    );
+    const key = crypto.randomUUID();
+    const first = await propose([bill, plan], key);
+    assert.ok(!first.isError, JSON.stringify(first));
+    assert.equal(rounds, 1);
+    const draft = first.structuredContent;
+    assert.equal(draft.items[0].personalPaise, 30000);
+    const meal = { ...bill, category: "Food" };
+    assert.equal((await propose([meal, plan], key)).structuredContent.actionId, draft.actionId);
+    assert.ok((await propose([meal], key)).isError);
+    assert.ok((await propose([meal, meal])).isError);
+    assert.ok((await propose([{ ...meal, shares: [{ person: "P", amountPaise: 60001 }] }])).isError);
+    const history = async (id, owner = session) =>
+      (await (await api("connected-apps/actions?action=" + id, undefined, owner)).json()).find(
+        (a) => a.id === id,
+      );
+    const action = await history(draft.actionId);
+    assert.equal(await history(action.id, other), undefined);
+    const decideAction = (a, decision = "approve", cookie = session) =>
+      api("connected-apps/actions/" + a.id, { decision, owner: "me", fingerprint: a.fingerprint }, cookie);
+    assert.equal((await decideAction(action, "approve", other)).status, 400);
+    assert.equal((await decideAction({ ...action, fingerprint: "altered" })).status, 404);
+    const count = () => db.prepare("SELECT count(*) n FROM transactions").first("n");
+    assert.equal(await count(), 6);
+    // Force a failure after queuing the first expense and shares. D1 must
+    // roll back every ledger row, the receipt and the owner revision.
+    await db
+      .prepare(
+        "CREATE TRIGGER fail_plan BEFORE INSERT ON schedules BEGIN SELECT RAISE(ABORT,'fresh_revision'); END",
+      )
+      .run();
+    assert.equal((await decideAction(action)).status, 409);
+    assert.equal(await count(), 6);
+    assert.equal((await history(action.id)).state, "pending");
+    await db.prepare("DROP TRIGGER fail_plan").run();
+    const save = await decideAction(action);
+    assert.equal(save.status, 200, await save.text());
+    assert.equal((await decideAction(action)).status, 200);
+    assert.equal(await count(), 7);
+    assert.ok((await propose([meal])).isError);
+    const review = (actionId, operation) =>
+      writer.callTool({ name: "expense_action", arguments: { actionId, operation } });
+    const previewUndo = (await review(action.id, "undo_review")).structuredContent;
+    assert.equal(previewUndo.status, "posted");
+    assert.equal(previewUndo.reviewUrl, draft.reviewUrl);
+    assert.equal(await count(), 7);
+    const undo = await decideAction(action, "undo");
+    assert.equal(undo.status, 200, await undo.text());
+    assert.equal((await decideAction(action, "undo")).status, 200);
+    assert.equal(await count(), 6);
+    assert.equal(await db.prepare("SELECT count(*) n FROM schedules").first("n"), 1);
+    const make = async (items = [meal]) => history((await propose(items)).structuredContent.actionId);
+    const cancelled = await make();
+    assert.equal((await decideAction(cancelled, "cancel")).status, 200);
+    assert.equal((await decideAction(cancelled)).status, 409);
+    const fromChat = await make();
+    assert.equal((await review(fromChat.id, "cancel")).structuredContent.status, "cancelled");
+    assert.equal((await review(fromChat.id, "status")).structuredContent.status, "cancelled");
+    assert.equal((await decideAction(fromChat)).status, 409);
+    const staleDraft = await make();
+    await db.prepare("UPDATE users SET version=version+1 WHERE id='me'").run();
+    assert.equal((await decideAction(staleDraft)).status, 409);
+    await db.prepare("UPDATE transactions SET reference='REF123456' WHERE id='meal'").run();
+    const matched = await make([{ ...meal, reference: "REF123456" }, plan]);
+    assert.ok(matched.proposal[0].match);
+    assert.equal((await decideAction(matched)).status, 200);
+    assert.equal((await decideAction(matched, "undo")).status, 200);
+    assert.equal(await count(), 6);
+    const timedOut = await make([meal, plan]);
+    await db.prepare("UPDATE mcp_actions SET createdAt=unixepoch()-901 WHERE id=?").bind(timedOut.id).run();
+    assert.equal((await decideAction(timedOut)).status, 409);
+    assert.equal(await count(), 6);
+    const changed = await make();
+    assert.equal((await decideAction(changed)).status, 200);
+    const created = (await history(changed.id)).receipt[0].id;
+    await db
+      .prepare(
+        "INSERT INTO transactions(id,userId,date,description,amount,type,paymentMode,source,hash,kind,accountId,linkedId) VALUES('linked','me','2026-03-01','Refund',50,'CREDIT','BANK','MANUAL','linked','REFUND','bank',?)",
+      )
+      .bind(created)
+      .run();
+    assert.equal((await decideAction(changed, "undo")).status, 409);
+    await db.prepare("DELETE FROM transactions WHERE id='linked'").run();
+    await db.prepare("UPDATE accounts SET verifiedOn='2026-03-01' WHERE id='bank'").run();
+    assert.equal((await decideAction(changed, "undo")).status, 409);
+    await db.prepare("UPDATE accounts SET verifiedOn=NULL WHERE id='bank'").run();
+    await db.prepare("UPDATE transactions SET revision=revision+1 WHERE id=?").bind(created).run();
+    assert.equal((await decideAction(changed, "undo")).status, 409);
+    await db.prepare("DELETE FROM transactions WHERE id=?").bind(created).run();
+    const pending = await make();
+    assert.equal(
+      (
+        await api("connected-apps/" + action.grantId + "/permissions", {
+          owner: "me",
+          scope: "spending:read recurring:create",
+        })
+      ).status,
+      204,
+    );
+    assert.equal((await decideAction(pending)).status, 409);
+    assert.ok((await propose([meal])).isError);
+    const revokedDraft = await make([plan]);
+    await api("connected-apps/" + action.grantId, undefined, session, "DELETE");
+    assert.equal((await decideAction(revokedDraft)).status, 409);
+    await Promise.all([writer.close(), oldWriter.close()]);
     assert.equal((await disconnect(session)).status, 204);
     assert.equal((await probe(bearer)).status, 401);
+    assert.equal((await inbox()).preferences, null);
+    assert.equal(await db.prepare("SELECT count(*) n FROM mcp_jobs").first("n"), 0);
     await assert.rejects(query("find_payments", january), { status: 401 });
     assert.equal(
       (await token({ grant_type: "refresh_token", refresh_token: registered.tokens.refresh_token })).status,

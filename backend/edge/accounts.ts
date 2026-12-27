@@ -272,38 +272,49 @@ accounts.post("/statements", async (req, res) => {
     .parse(req.body);
   if (d.minimum < 0 || d.minimum > d.total || d.due < d.closing || dateKey(d.closing) > today())
     throw new Invalid("Check statement dates, minimum and total due");
-  const row = await l.one(
-    `INSERT INTO card_statements(id,accountId,closing,due,total,minimum)
+  // Fence concurrent undo with the same ledger revision as reconciliation.
+  const [result] = await l.db.batch([
+    l.sql(
+      `INSERT INTO card_statements(id,accountId,closing,due,total,minimum)
  SELECT ?,id,?,?,?,? FROM accounts WHERE userId=? AND id=? AND type='CARD'
  ON CONFLICT(accountId,closing) DO UPDATE SET due=excluded.due,total=excluded.total,minimum=excluded.minimum RETURNING id`,
-    uuid(),
-    dateKey(d.closing),
-    dateKey(d.due),
-    paise(d.total),
-    paise(d.minimum),
-    l.user,
-    d.accountId,
-  );
+      uuid(),
+      dateKey(d.closing),
+      dateKey(d.due),
+      paise(d.total),
+      paise(d.minimum),
+      l.user,
+      d.accountId,
+    ),
+    l.sql("UPDATE users SET version=version+1 WHERE id=? AND changes()>0", l.user),
+  ]);
+  const row = result.results[0];
   if (!row) throw new Invalid("Select your credit card");
   res.json({ ...row, ...d });
+});
+export const scheduleSchema = z.object({
+  name: label,
+  amount,
+  start: day,
+  months: z.coerce.number().int().min(1).max(600).nullable(),
 });
 accounts.post("/schedules", async (req, res) => {
   const l: Ledger = res.locals.ledger,
     id = uuid();
-  const d = z
-    .object({ name: label, amount, start: day, months: z.coerce.number().int().min(1).max(600).nullable() })
-    .parse(req.body);
-  await l
-    .sql(
-      "INSERT INTO schedules(id,userId,name,amount,start,months) VALUES(?,?,?,?,?,?)",
-      id,
-      l.user,
-      d.name,
-      paise(d.amount),
-      dateKey(d.start),
-      d.months,
-    )
-    .run();
+  const d = scheduleSchema.parse(req.body);
+  await l.change(async (q) =>
+    q(
+      l.sql(
+        "INSERT INTO schedules(id,userId,name,amount,start,months) VALUES(?,?,?,?,?,?)",
+        id,
+        l.user,
+        d.name,
+        paise(d.amount),
+        dateKey(d.start),
+        d.months,
+      ),
+    ),
+  );
   res.status(201).json({ ...d, id });
 });
 accounts.delete("/schedules/:id", async (req, res) => {

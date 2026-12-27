@@ -1,6 +1,8 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "expense-tracker",
+  "triggers": { "crons": ["* * * * *"] },
+  "build": { "command": "node edge/build-app.mjs" },
   "main": "edge/worker.ts",
   "compatibility_date": "2026-06-01",
   "compatibility_flags": [

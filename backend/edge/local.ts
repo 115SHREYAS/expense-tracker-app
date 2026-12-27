@@ -1,3 +1,4 @@
+import { runJobs } from "./mcp-jobs";
 import { Router } from "express";
 import { authRouter } from "./auth";
 // Only referenced by wrangler.demo.json. The deployable Worker has no demo identity.
@@ -52,9 +53,14 @@ const app = createApp({ db, origin, auth, limit: async () => true });
 app.listen(3001);
 const server = httpServerHandler({ port: 3001 });
 export default {
+  async scheduled(event) {
+    await runJobs(db, origin, event.scheduledTime);
+  },
   async fetch(request, bindings, ctx) {
     if (new URL(request.url).origin !== origin || request.headers.get("host") !== "127.0.0.1:8787")
       return new Response("Loopback only", { status: 403 });
-    return (await integration(request, db, origin, async () => true)) ?? server.fetch!(request, bindings, ctx);
+    return (
+      (await integration(request, db, origin, async () => true)) ?? server.fetch!(request, bindings, ctx)
+    );
   },
 } satisfies ExportedHandler;
