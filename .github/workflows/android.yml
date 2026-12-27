@@ -27,7 +27,11 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - name: Check Android SDK packages
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/aapt" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"
+          fi
       - run: >
           bash gradlew :app:processPersonalDebugManifest :app:processPlayDebugManifest
           :app:processPersonalReleaseManifest :app:processPlayReleaseManifest
