@@ -217,7 +217,19 @@ test("Workers Builds deploys only main to the bound database and reuses both Wor
     assert.deepEqual(cfg.secrets.required, ["RESEND_API_KEY","OTP_SECRET"]);
     assert.deepEqual(cfg.routes,[{pattern:"expenses.shreyasbuilds.dev",custom_domain:true}]);
     assert.equal(args[args.indexOf("--config")+1], "wrangler.live.json");
-    if (args[0] === "deploy") {
+    const id = "22222222-1234-4123-8123-123456789abc";
+    if (args[0] === "deployments") {
+      assert.equal(args[1], "status");
+      assert(args.includes("--json"));
+      console.log(JSON.stringify({versions:[{version_id:id,percentage:process.env.SPLIT ? 50 : 100}]}));
+    } else if (args[0] === "versions") {
+      assert.deepEqual(args.slice(1,3), ["view",id]);
+      assert(args.includes("--json"));
+      console.log(JSON.stringify({id,resources:{bindings:[
+        {name:"DB",type:"d1",id:process.env.WRONG_DB ? id : process.env.D1_DATABASE_ID},
+        {name:"APP_ORIGIN",text:process.env.WRONG_ORIGIN ? "https://other.example.test" : cfg.vars.APP_ORIGIN},
+      ]}}));
+    } else if (args[0] === "deploy") {
       assert(!args.includes("--secrets-file"));
       assert.equal(args.at(-1), "main " + process.env.WORKERS_CI_COMMIT_SHA);
       console.log("deployed");
@@ -257,6 +269,9 @@ test("Workers Builds deploys only main to the bound database and reuses both Wor
       },
     });
   for (const overrides of [
+    { WRONG_DB: "1" },
+    { WRONG_ORIGIN: "1" },
+    { SPLIT: "1" },
     { DRIFT: "1" },
     { WORKERS_CI_BRANCH: "preview" },
     { WORKERS_CI_COMMIT_SHA: "" },

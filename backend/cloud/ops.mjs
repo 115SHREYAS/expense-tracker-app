@@ -185,6 +185,20 @@ function backup(local = false) {
     return result;
   });
 }
+// Compare the effective build setting with the serving Worker before touching D1.
+function checkServingWorker(cfg) {
+  const inspect = (...args) => JSON.parse(wrangler([...args, "--config", live, "--json"], true));
+  const { versions } = inspect("deployments", "status");
+  assert(versions.length === 1 && versions[0].percentage === 100, "Review split deployments before migration");
+  const id = z.uuid().parse(versions[0].version_id);
+  const version = inspect("versions", "view", id);
+  const bindings = (name) => version.resources.bindings.filter((binding) => binding.name === name);
+  const db = bindings("DB");
+  const origin = bindings("APP_ORIGIN");
+  assert(version.id === id, "Unexpected serving version");
+  assert(db.length === 1 && db[0].type === "d1" && db[0].id === cfg.databaseId, "Serving D1 binding differs");
+  assert(origin.length === 1 && origin[0].text === "https://" + cfg.hostname, "Serving origin differs");
+}
 // Inspect migration metadata only. Never print financial records or owner identifiers.
 function inspectMigrations(complete) {
   const expected = readdirSync("migrations").filter((f) => f.endsWith(".sql")).sort();
@@ -295,10 +309,13 @@ async function main() {
       console.log("D1 matched the conversion report for every ledger.");
       break;
     }
-    case "preflight":
-      target(settings());
+    case "preflight": {
+      const cfg = settings();
+      target(cfg);
+      checkServingWorker(cfg);
       inspectMigrations(false);
       break;
+    }
     case "backup":
       assert(!arg || arg === "--local", "Use --local for a development backup or omit it for D1");
       if (arg !== "--local") target(settings());
@@ -315,6 +332,7 @@ async function main() {
       const cfg = automated ? buildSettings() : settings();
       target(cfg, true);
       if (automated) {
+        checkServingWorker(cfg);
         inspectMigrations(false);
         wrangler(["d1", "migrations", "apply", "DB", "--remote", "--config", live]);
         inspectMigrations(true);
