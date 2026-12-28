@@ -1,10 +1,12 @@
 import { z } from "zod";
-import { dateKey, Invalid, today } from "../src/services/domain";
+import { cycleFor, budgetPace, shift } from "../src/services/cycle";
+import { startDay } from "./planning";
+import { Invalid, today } from "../src/services/domain";
 import type { Ledger } from "./db";
 import { dates, resolve, summary } from "./mcp-read";
 
 export const dashboardInput = dates.extend({ categoryId: z.string().min(1).max(128).nullable().optional() });
-export const shift = (date: string, n: number) => dateKey(new Date(Date.parse(date) + n * 86400000));
+export { shift };
 export const activity = (origin: string, id: string) => origin + "/transactions?id=" + encodeURIComponent(id);
 
 // Plans are owner-wide. A matched month consumes that occurrence, even when posted early.
@@ -17,7 +19,7 @@ export async function bills(l: Ledger, origin: string, asOf: string, through: st
  FROM schedules s JOIN (SELECT m,substr(m,1,8) y FROM months) m
  WHERE s.userId=? AND ? IS NULL AND m.m>=date(s.start,'start of month')
  AND (s.months IS NULL OR m.m<date(s.start,'start of month','+'||s.months||' months'))
- AND NOT EXISTS(SELECT 1 FROM transactions t WHERE t.scheduleId=s.id AND t.userId=s.userId AND substr(t.date,1,7)=substr(m.m,1,7) AND t.kind NOT IN ('PENDING','REVIEW','MATCHED'))),
+ AND NOT EXISTS(SELECT 1 FROM transactions t WHERE t.scheduleId=s.id AND t.userId=s.userId AND substr(t.date,1,7)=substr(m.m,1,7) AND t.kind IN ('EXPENSE','TRANSFER'))),
  cards AS (SELECT s.id,a.name,s.due,s.total-coalesce((SELECT sum(value) FROM movements WHERE userId=a.userId AND accountId=a.id AND date>s.closing AND date<=? AND kind='TRANSFER' AND value>0),0) remaining
  FROM card_statements s JOIN accounts a ON a.id=s.accountId WHERE a.userId=? AND a.id=coalesce(?,a.id)
  AND s.closing=(SELECT max(closing) FROM card_statements WHERE accountId=a.id AND closing<=?))
@@ -73,7 +75,7 @@ export async function dashboard(
   input: z.infer<typeof dashboardInput>,
   asOf = today(),
 ) {
-  const range = await resolve(l, input);
+  const range = await resolve(l, input, asOf);
   const { startDate: start, endDate: end, accountId } = range;
   if (start < "1001-01-01") throw new Invalid("Choose a more recent comparison period.");
   const before = {
@@ -146,22 +148,23 @@ export async function dashboard(
   );
   const through = shift(asOf, 30);
   const upcoming = await bills(l, origin, asOf, through, accountId);
-  const month = end.slice(0, 7),
-    first = month + "-01";
-  const last = shift(shift(first, 32).slice(0, 7) + "-01", -1);
+  const budgetCycle = cycleFor(end, await startDay(l));
+  const { startDate: first } = budgetCycle;
+  const month = first.slice(0, 7);
   const cutoff = end < asOf ? end : asOf;
-  const elapsed = cutoff < first ? 0 : Number(cutoff.slice(8));
+  const { elapsedDays, project } = budgetPace(budgetCycle, cutoff);
   const budgets = accountId
     ? []
     : await l.rows<{ name: string; budgetPaise: number; spentPaise: number }>(
         `
  SELECT c.name,b.amount budgetPaise,coalesce((SELECT sum(value) FROM spending WHERE userId=b.userId AND categoryId=b.categoryId AND date BETWEEN ? AND ?),0) spentPaise
- FROM budgets b JOIN categories c ON c.id=b.categoryId AND c.scope IN ('system',b.userId) WHERE b.userId=? AND b.year=? AND b.month=? ORDER BY spentPaise DESC LIMIT 20`,
+ FROM budgets b JOIN categories c ON c.id=b.categoryId AND c.scope IN ('system',b.userId) WHERE b.userId=? AND b.year=? AND b.month=? AND b.startDay=? ORDER BY spentPaise DESC LIMIT 20`,
         first,
         cutoff,
         l.user,
         Number(month.slice(0, 4)),
         Number(month.slice(5)),
+        budgetCycle.startDay,
       );
   const evidence = await l.rows<{
     accountId: string;
@@ -211,12 +214,13 @@ export async function dashboard(
     patternRule:
       "At least three equal gross expenses on one account with identical normalized descriptions, each 26–35 days apart. Verify before treating as recurring.",
     budgetMonth: month,
-    elapsedDays: elapsed,
+    budgetCycle,
+    elapsedDays,
     budgetAssumption:
-      "All accounts only. Net personal spend from month start through the earlier of end date and today, extrapolated at the same daily rate.",
+      "All accounts only. Net personal spend from financial month start through the earlier of end date and today, extrapolated at the same daily rate.",
     budgets: budgets.map((b) => ({
       ...b,
-      projectedPaise: elapsed ? Math.round((b.spentPaise / elapsed) * Number(last.slice(8))) : null,
+      projectedPaise: project(b.spentPaise),
     })),
     reconciliation: evidence.map((r) => ({
       ...r,

@@ -48,11 +48,19 @@ test("IST delivery respects month-end plans, paid bills, anomaly baseline, priva
       (await bills(l, origin, "2027-03-01", "2027-04-02")).map((x) => x.due),
       ["2027-03-31"],
     );
+    await l.sql("UPDATE users SET startDay=25 WHERE id='owner'").run();
+    const cycle = await dashboard(l, origin, { cycle: "current" }, "2027-02-25");
+    assert.equal(cycle.current.startDate, "2027-02-25");
+    assert.equal(cycle.elapsedDays, 1);
+    assert.equal(cycle.budgetCycle.endDate, "2027-03-24");
     const tick = (iso: string) => runJobs(db, origin, Date.parse(iso));
     const inbox = () =>
       l.rows<{ event: string; message: string }>("SELECT event,message FROM mcp_inbox ORDER BY event");
     await tick("2027-02-24T18:29Z");
-    assert.equal((await inbox()).length, 1);
+    const weekly = await inbox();
+    assert.equal(weekly.length, 1);
+    assert.equal(weekly[0].event, "week:2027-02-22");
+    assert.match(weekly[0].message, /Cycle 2027-01-25 – 2027-02-24/);
     await tick("2027-02-24T18:30Z");
     const sent = await inbox();
     assert.equal(sent.length, 4);

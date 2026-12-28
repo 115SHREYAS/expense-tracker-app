@@ -7,14 +7,10 @@ import Spending, { type Report } from "./Spending";
 const load = async (input: object) => (await api.post<Report>("/insights", input)).data;
 export default function Insights() {
   const { search } = useLocation();
-  const fetchReport = useCallback(() => {
-    const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
-    return load(
-      search
-        ? Object.fromEntries(new URLSearchParams(search))
-        : { startDate: date.slice(0, 8) + "01", endDate: date },
-    );
-  }, [search]);
+  const fetchReport = useCallback(
+    () => load(search ? Object.fromEntries(new URLSearchParams(search)) : { cycle: "current" }),
+    [search],
+  );
   const report = useResource(fetchReport);
   return report.data ? (
     <Spending key={search} initial={report.data} load={load} />

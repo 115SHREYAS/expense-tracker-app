@@ -29,7 +29,9 @@ After upgrading, use **Accounts → Review** to assign historical records. Choos
 
 ## Set up and check balances
 
-From **Overview → Set up account**, add an account and choose the first day to track. Enter the balance before any payments on that date. For a card or loan, enter debt as positive. Leave the date and amount blank together to import first. **Skip for now** hides the prompt in this browser. Resume under **Accounts → Add account**, **Continue setup** or **Check balance**.
+Open **Overview → Start guided setup** or **Account → Guided setup** on the web. Confirm the financial month, add your account, record income received this cycle, reserve recurring bills and add a savings goal. Each step is optional and saves independently. Imported salary already in Activity counts once. Avoid entering it again. A target date gives your goal a savings pace.
+
+To set up a balance, add an account and choose the first day to track. Enter the balance before any payments on that date. For a card or loan, enter debt as positive. Leave the date and amount blank together to import first. **Skip for now** hides the prompt in this browser. Resume under **Accounts → Add account**, **Continue setup** or **Check balance**.
 
 For a new bank account, **Use this month’s statement** previews payments through today and lets you confirm the opening before saving the account and payments together. For any other date range, save the account first.
 
@@ -42,6 +44,12 @@ Choose a statement or enter an end date and closing amount. The check includes t
 The PostgreSQL and D1 reconciliation migrations add optional verification fields and a table for statement figures. Existing accounts start unverified. Apply the matching migration before starting the updated API.
 
 ## Friends
+
+Use **People → New group** for recurring splits. Enter one name per line, excluding yourself. The group is private to your ledger. It syncs across your devices without inviting anyone. Select the group before **New split bill** to prefill the other participants. You can change the participants for one bill or use **Bill group** to assign an existing split in Activity. Editing the member list affects future splits. Removing a group keeps all payments and repayments under **All bills**.
+
+**Net by person** offsets opposite shares within the selected group or across all bills when no group is selected. If you paid ₹600 for three people including yourself, Asha’s share is ₹200. If Asha also paid ₹250.15 for you, you owe Asha ₹50.15. Choose **Record net** after paying. Partial repayments offset the opposite shares first and apply the transfer to the oldest remaining bills. Equal opposite shares show as even and remain in the bill history without creating a zero-value payment.
+
+**Reminder** prepares text you can copy. **Pay via UPI** lets you enter a recipient ID, review the amount and choose a payment app or copy the details. Confirm the recipient in the payment app. Returning from the app leaves balances unchanged. Record the payment once or match it in Activity if already imported. Expense Tracker does not store the recipient ID from this step.
 
 Add friends in **People**. Select a name to see balances and bills for that person, including settled bills when **Show settled** is on. Names also work for past bills. Matching ignores case and repeated spaces, so give people who share a name distinct labels. Removing a saved friend leaves all bills and repayments intact.
 
@@ -77,15 +85,59 @@ For either CSV, keep the headers, replace the examples with completed payments, 
 
 [Google Pay India](https://support.google.com/pay/india/answer/7430307?hl=en) offers a PDF statement under **See transaction history → More → Get Statement**. [Samsung India](https://www.samsung.com/in/samsung-pay/) describes viewing UPI history under **Bank Card → Transactions → View all**. Use those histories to check details against the statement. The tracker cannot read these screens, PDFs or Google Takeout archives directly.
 
+## Everyday web controls
+
+Use **Add transaction** (the plus on smaller screens) from any ledger page. Enter the full amount, select the type, describe the payment and check the account and date. With one account it is selected for you. Use **More details** for the payment app and reference. After saving, the active page refreshes with its current filters.
+
+For a quick expense, pick a category and leave the description blank to use its name. Tap the calculator beside the amount or type an expression like `120+25*2`. Multiplication and division come first. The final amount rounds to the nearest paise. Select **Use** to return to the amount or save the displayed result directly.
+
+Successful manual expenses remember the last account and payment method and up to four recent category choices per user in this browser. To clear these defaults and turn them off, uncheck **Remember account, method and recent categories** under **More details** and save the expense. No amount, merchant, note or reference is stored in these preferences.
+
+**Hide amounts** masks money on ledger screens for this browser tab, including after reload. Charts and sensitive forms require **Show amounts**. Names, descriptions and dates stay visible. This is a display preference. It does not lock the account or redact stored data.
+
 ## Reviewing imports and planning
 
 - **Preview import** shows counts and a sample. Exact repeats from the same source and account are skipped. A repeated reference with the same amount and direction can flag a possible match. Across a manual UPI file and a statement on the same account, the same amount and direction within one day also flags a match, even with different descriptions. These checks work in either upload order. They can miss delayed payments without matching references.
-- **Pending** rows affect no totals. Check the ID and amount in Activity. Use **Match existing payment** for a copy, or classify each genuine payment separately. A linked copy stays visible. **Needs review** changes the account balance while keeping income and spending unchanged.
+- **Pending** rows affect no posted totals. Check the ID and amount in Activity. Use **Match existing payment** for a copy, or classify each genuine payment separately. A linked copy stays visible. **Needs review** changes the account balance while keeping income and spending unchanged.
 - **Manual payment followed by a statement**. Choose the actual account when entering the payment and include the transaction reference if available. For a ₹900 dinner shared three ways, enter the full ₹900 and split it. A same-account ₹900 debit posted within one day is held as a possible copy. Match it to the original manual entry to retain your ₹300 expense and ₹600 receivable. In the hosted Worker, entering the manual payment after import also triggers review if one reference is weak and the account, amount, direction and one-day window agree. Check the original in Activity before retrying. An unassigned entry or a longer posting delay can escape detection.
 - **Refund** links a credit to an expense and reduces spending on the refund date. If friends already settled, share the refund to track the amount you owe them. For a reversed payment, link the credit and retain any successful retry as a separate purchase.
 - **Accounts → Add statement** uses issuer totals and dates. Entering a statement does not create an expense. Outstanding and remaining amounts are estimates based on recorded payments and purchases. Verify them with the issuer. An unknown opening balance shows net change only.
 - **Plan → Recurring** tracks monthly forecasts, including fixed-length EMIs. Link a posted entry to a forecast in Activity to advance the current month. Record loan principal as a transfer and interest or fees as separate expenses. Forecasts do not move money or initiate payments.
 - A goal contribution records progress. You can also associate a transfer with a goal. Use one method for each contribution. **Personal spending** CSV exports signed category allocations, while **All movements** includes original amounts and treatments.
+
+## Financial months and planning
+
+Open **Plan → Budgets → Change** to preview the current and next financial months. The default is day 1. Day 25 covers 25 December through 24 January, with the next cycle beginning on 25 January. Each anchor uses the last available day if the chosen day is missing. Day 31 can start on 29 February and then 31 March. All dates use the India ledger calendar.
+
+A change takes effect immediately. Each budget belongs to its owner, category, start day and the month and year of its first date. **Budget history** shows the other sets read-only. Switch back to a day to resume editing that set. Existing budgets start on day 1. Payments, contribution dates, statement ranges and recurring due dates stay unchanged. A budget’s spent amount includes entries in the full cycle. Its projection uses only spending through today and assumes an unchanged daily rate.
+
+**Overview → Customise** sets the accent colour and visible sections for this account in this browser. Hiding a section leaves its calculations in place. **New category** in the payment editor creates a private category immediately, even if you abandon the payment.
+
+**Spending pace** divides personal spending by elapsed cycle days, including today and days without transactions. On the web the comparison uses the same number of days in both cycles, capped at the shorter period. A missing comparison is shown separately. After seven days, the largest day is highlighted if it reaches twice the average with negative days counted as zero for this check. Select its date to verify the entries in Activity.
+
+**Overview** shows this cycle through today, or the full previous cycle. The year-to-date view still starts on 1 January and groups entries into financial months. **Activity → Filters** offers the two full cycles and accepts manual dates. Choose **Apply filters** to update results. Remove individual filters above the totals. Expand **All totals and calculation** to check the other measures. Export uses the same dates and filters. Search totals cover all matching pages, including when no results match.
+
+- **Gross face value** adds each original amount once, including pending and matched copies. It measures the rows found.
+- **Net account movement** adds posted credits and subtracts debits in the selected accounts. It includes review entries. Pending, matched copies, bills paid by a friend and unassigned movements add nothing. Both legs of a transfer cancel across all accounts. The bank view sums only bank legs unless a specific account is selected.
+- **Net personal spending** uses your share and subtracts refunds. Selecting a category counts only its allocation, while gross and account movement still refer to the whole payment.
+
+### Safe to spend and goal pace
+
+The estimate starts with recorded income through today. It subtracts net personal spending, unmatched scheduled amounts due in this cycle (including overdue occurrences), and this cycle’s savings. It excludes opening balances, future income, pending entries, items needing review, repayment receipts, transfers and card payoffs. Card purchases already count on the purchase date. Check outstanding statements separately for cash needs. Category budgets are limits and never create another deduction.
+
+On the web, open **Overview → Bills this cycle** or **Plan → Summary → Unpaid bills**. Review the date and account before choosing **Link payment**. Suggestions check up to 100 same-amount entries in the bill’s calendar month through today. Only unlinked expenses and transfers appear. For a different amount, edit the original payment in Activity. Use **Record a new expense** only if the payment is missing. Confirm the date, especially for an overdue bill.
+
+Link a posted payment to its recurring plan to clear that calendar month’s occurrence. There is no automatic match by description or amount. A schedule for a transfer or card payoff also reserves money until linked, so avoid creating a second plan for a purchase already counted. Unlinked payments can make the estimate conservative.
+
+For each active dated goal, divide its outstanding amount at cycle start by the number of cycles through the target date, counting both this cycle and the target cycle. Round the quota up to the nearest paise. Current deposits fill it. Reserve deposits already made plus only the unfilled part of each quota. For example, saving ₹4,000 toward a ₹10,000 quota leaves ₹6,000 to set aside. Deposits beyond quota remain reserved. Completed, undated and overdue goals have no additional quota. Future contributions count from their ledger date. Record a deposit manually or link a transfer once.
+
+With ₹90,000 received, ₹32,500 personal spending, ₹18,000 unpaid plans and ₹20,000 savings, ₹19,500 remains. Divide by the remaining days including today and round down to the paise. With 18 days left that gives ₹1,083.33 per day. On the final day the full positive balance is available. A deficit gives zero allowance. Without recorded income the daily estimate is unavailable.
+
+### API and upgrades
+
+Apply [D1 migration 0014](../backend/migrations/0014_salary_cycles.sql) after 0013 or the [Prisma migration](../backend/prisma/migrations/20261227000000_salary_cycles/migration.sql) on PostgreSQL before starting the new backend. D1 copies the existing budget rows into a table with the expanded unique key. No transaction rows are rewritten.
+
+Authenticated `GET /api/analytics/planning` returns the current cycle, India date, budget start days, goal pace, pending and review counts, commitments and allowance in integer paise. `PUT` to that path takes only `{"startDay":25}`. Budget reads accept an optional `startDay` for history. New budget writes may send the expected day to detect stale forms. Omission uses the active setting. Existing explicit date filters and the default all-time Activity search remain available.
 
 ## Reviewing phone alerts
 

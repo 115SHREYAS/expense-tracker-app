@@ -1,3 +1,5 @@
+import { useAmounts } from "../context/ledgerDisplay";
+import { transactionDate } from "../lib/format";
 import { useState, type ReactNode } from "react";
 
 type Period = {
@@ -47,6 +49,7 @@ export type Report = {
   shares: { date: string; direction: string; remainingPaise: number; activityUrl: string }[];
   budgetAssumption: string;
   budgetMonth: string;
+  budgetCycle?: { startDate: string; endDate: string };
   budgets: { name: string; spentPaise: number; budgetPaise: number; projectedPaise: number | null }[];
   reconciliation: {
     name: string;
@@ -62,13 +65,6 @@ export type Report = {
   evidenceRule: string;
   dashboardUrl: string;
 };
-const money = (p: number) =>
-  (p / 100).toLocaleString("en-IN", {
-    style: "currency",
-    currency: "INR",
-    minimumFractionDigits: p % 100 ? 2 : 0,
-  });
-const signed = (p: number) => (p > 0 ? "+" : "") + money(p);
 const css = `
 .spend{max-width:760px;margin:auto;padding:12px;font:14px/1.5 "Geist Variable",system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;--rule:color-mix(in srgb,currentColor 18%,transparent)}
 .spend form,.spend .pair{display:flex;align-items:end;gap:10px;flex-wrap:wrap}
@@ -98,6 +94,8 @@ export default function Spending({
   load: (args: object) => Promise<Report>;
   open?: (href: string) => Promise<void>;
 }) {
+  const { cash: money, hidden } = useAmounts();
+  const signed = (p: number) => (!hidden && p > 0 ? "+" : "") + money(p);
   const [r, set] = useState(initial),
     [busy, wait] = useState(false),
     [error, fail] = useState("");
@@ -136,6 +134,7 @@ export default function Spending({
       <style>{css}</style>
       <h1>Compare spending</h1>
       <form
+        key={c.startDate + c.endDate + (c.accountId ?? "")}
         onSubmit={(e) => {
           e.preventDefault();
           const values = Object.fromEntries(new FormData(e.currentTarget));
@@ -164,15 +163,26 @@ export default function Spending({
         </label>
         <button disabled={busy}>{busy ? "Loading…" : "Compare"}</button>
       </form>
+      <div className="pair mt-2">
+        {(["current", "previous"] as const).map((cycle) => (
+          <button
+            key={cycle}
+            disabled={busy}
+            onClick={() => update({ cycle, ...(c.accountId ? { accountId: c.accountId } : {}) })}
+          >
+            {cycle === "current" ? "This cycle" : "Previous cycle"}
+          </button>
+        ))}
+      </div>
       {error && <p role="alert">{error}</p>}
       <section aria-live="polite">
         <p>
           <strong>{money(c.personalPaise)} personal</strong> · {signed(r.deltaPaise)} vs{" "}
-          {link(p.activityUrl, p.startDate + " – " + p.endDate)}
+          {link(p.activityUrl, transactionDate(p.startDate) + " – " + transactionDate(p.endDate))}
         </p>
         <p>
-          {link(c.activityUrl, c.startDate + " – " + c.endDate)} · {money(c.grossPaidPaise)} paid ·{" "}
-          {money(c.grossRefundedPaise)} refunded
+          {link(c.activityUrl, transactionDate(c.startDate) + " – " + transactionDate(c.endDate))} ·{" "}
+          {money(c.grossPaidPaise)} paid · {money(c.grossRefundedPaise)} refunded
         </p>
         <small>Prior → current personal spending · Select a category to see payments</small>
         {r.changes.map((x) => (
@@ -216,8 +226,8 @@ export default function Spending({
         {selected?.priorUrl && link(selected.priorUrl, "Prior Activity")}
         {r.payments.map((x) => (
           <p key={x.activityUrl}>
-            {link(x.activityUrl, <bdi>{x.description}</bdi>)} · {x.date} · {money(x.allocatedPaise)} of{" "}
-            {money(x.grossPaise)}
+            {link(x.activityUrl, <bdi>{x.description}</bdi>)} · {transactionDate(x.date)} ·{" "}
+            {money(x.allocatedPaise)} of {money(x.grossPaise)}
           </p>
         ))}
         {!r.payments.length && <p>No personal spending in this selection.</p>}
@@ -226,18 +236,18 @@ export default function Spending({
         <summary>Open shares from this period ({r.shares.length})</summary>
         {r.shares.map((x) => (
           <p key={x.activityUrl}>
-            {link(x.activityUrl, x.date)} · {x.direction} {money(x.remainingPaise)}
+            {link(x.activityUrl, transactionDate(x.date))} · {x.direction} {money(x.remainingPaise)}
           </p>
         ))}
       </details>
       <details>
         <summary>
-          Bills due {r.asOf} – {r.through}
+          Bills due {transactionDate(r.asOf)} – {transactionDate(r.through)}
         </summary>
         {c.accountId && <small>Choose all accounts to include monthly plans.</small>}
         {r.upcoming.map((x, i) => (
           <p key={i}>
-            {x.due} · {link(x.url, x.name)} · {money(x.remainingPaise)}
+            {transactionDate(x.due)} · {link(x.url, x.name)} · {money(x.remainingPaise)}
           </p>
         ))}
         {!r.upcoming.length && <p>No upcoming bills found.</p>}
@@ -262,7 +272,12 @@ export default function Spending({
         ))}
       </details>
       <details>
-        <summary>Budget pace · {r.budgetMonth}</summary>
+        <summary>
+          Budget pace ·{" "}
+          {r.budgetCycle
+            ? transactionDate(r.budgetCycle.startDate) + " – " + transactionDate(r.budgetCycle.endDate)
+            : r.budgetMonth}
+        </summary>
         <p>{r.budgetAssumption}</p>
         {r.budgets.map((x, i) => (
           <p key={i}>
@@ -277,8 +292,11 @@ export default function Spending({
         <p>{r.evidenceRule}</p>
         {r.reconciliation.map((x, i) => (
           <p key={i}>
-            {link(x.activityUrl, x.name + " · " + x.firstDay + " – " + x.lastDay)} · Opening{" "}
-            {money(x.openingPaise)} · Movement {signed(x.movementPaise)} · Close{" "}
+            {link(
+              x.activityUrl,
+              x.name + " · " + transactionDate(x.firstDay) + " – " + transactionDate(x.lastDay),
+            )}{" "}
+            · Opening {money(x.openingPaise)} · Movement {signed(x.movementPaise)} · Close{" "}
             {money(x.statementClosePaise)} · Gap {signed(x.gapPaise)} · {x.reviewCount} pending or in review
           </p>
         ))}

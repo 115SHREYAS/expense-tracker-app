@@ -116,7 +116,12 @@ export function scenarios(
       })
       .expect(200);
     const filter = "?category=Travel&startDate=2026-06-01&endDate=2026-06-01";
-    assert.equal((await get("transactions" + filter)).total, 1);
+    assert.deepEqual((await get("transactions" + filter)).totals, {
+      count: 1,
+      grossPaise: 10000,
+      personalPaise: 4001,
+      movementPaise: -10000,
+    });
     const csv = await api
       .get("/api/transactions/export" + filter + "&basis=personal")
       .set(auth())
@@ -152,6 +157,7 @@ export function scenarios(
       action: { kind: "REFUND", linkedId: a.id, claims: [{ person: "X", amount: 300 }] },
     }).expect(201);
     assert.equal(refund.body.personalAmount, -300);
+    assert.equal((await get("transactions?id=" + refund.body.id)).totals.personalPaise, -30000);
     await create({ type: "CREDIT", amount: 800, action: { kind: "REFUND", linkedId: a.id } }).expect(400);
   });
   test("pair imported card payoff, one bank movement, undo and isolation", async () => {
@@ -170,6 +176,15 @@ export function scenarios(
     const totals = await get("analytics/summary?startDate=2026-05-01&endDate=2026-05-31");
     assert.deepEqual([totals.bankChange, totals.totalIncome, totals.totalExpense], [-1700, 0, 0]);
     assert.equal((await get("transactions?id=" + credit.id)).transactions[0].kind, "MATCHED");
+    const period = "transactions?startDate=2026-05-07&endDate=2026-05-07";
+    assert.deepEqual((await get(period)).totals, {
+      count: 2,
+      grossPaise: 340000,
+      personalPaise: 0,
+      movementPaise: 0,
+    });
+    assert.equal((await get(period + "&scope=bank")).totals.movementPaise, -170000);
+    assert.equal((await get(period + "&accountId=card")).totals.movementPaise, 170000);
     await patch(bank.id, { undo: true }).expect(409);
     await patch(credit.id, { undo: true }).expect(200);
     await patch(bank.id, { undo: true }).expect(200);
@@ -309,6 +324,17 @@ export function scenarios(
         .send({ name: "Internet", amount: 499, start, months: 2 })
         .expect(201)
     ).body;
+    const income = { description: "Salary", amount: 1000, type: "CREDIT", date: start };
+    const owner = auth("other");
+    await api
+      .post("/api/transactions")
+      .set(owner)
+      .send({ ...income, scheduleId: schedule.id })
+      .expect(400);
+    const salary = (await api.post("/api/transactions").set(owner).send(income).expect(201)).body;
+    const salaryPath = "/api/transactions/" + salary.id;
+    await api.patch(salaryPath).set(owner).send({ scheduleId: schedule.id }).expect(400);
+    assert.equal((await get("analytics/planning", "other")).commitmentsPaise, 49900);
     const before = await get("analytics/summary", "other");
     assert.equal((await get("ledger", "other")).schedules[0].next.slice(0, 10), start);
     const payment = await api
@@ -325,5 +351,318 @@ export function scenarios(
     const next = new Date(start);
     next.setUTCMonth(next.getUTCMonth() + 1);
     assert.equal((await get("ledger", "other")).schedules[0].next, next.toISOString());
+    const changed = await api
+      .patch("/api/transactions/" + payment.body.id)
+      .set(owner)
+      .send({ action: { kind: "REVIEW" } })
+      .expect(200);
+    assert.equal(changed.body.scheduleId, null);
+    assert.equal((await get("analytics/planning", "other")).commitmentsPaise, 49900);
+  });
+  test("salary-day history, README dinner and search beyond the first page", async () => {
+    const owner = auth("old");
+    const plan = () => get("analytics/planning", "old");
+    const read = (query: string) => get("transactions?" + query, "old");
+    const post = async (path: string, data: object) =>
+      (
+        await api
+          .post("/api/" + path)
+          .set(owner)
+          .send(data)
+          .expect(201)
+      ).body;
+    const set = (startDay: number, status = 200) =>
+      api.put("/api/analytics/planning").set(owner).send({ startDay }).expect(status);
+    const budget = { categoryId: "Dining", year: 2026, month: 11, amount: 900 };
+    assert.equal((await plan()).cycle.startDay, 1);
+    const legacy = await post("budgets", budget);
+    for (const invalid of [0, 32, 1.5]) await set(invalid, 400);
+    await set(25);
+    assert.equal((await get("analytics/planning", "me")).cycle.startDay, 1);
+    assert.deepEqual((await plan()).cycle, {
+      startDay: 25,
+      startDate: "2026-11-25",
+      endDate: "2026-12-24",
+      year: 2026,
+      month: 11,
+    });
+    assert.equal((await get("budgets?year=2026&month=11", "old")).budgets.length, 0);
+    await api
+      .post("/api/budgets")
+      .set(owner)
+      .send({ ...budget, startDay: 1 })
+      .expect(409);
+    await api
+      .put("/api/budgets/" + legacy.id)
+      .set(owner)
+      .send({ amount: 1 })
+      .expect(404);
+    await api
+      .delete("/api/budgets/" + legacy.id)
+      .set(owner)
+      .expect(404);
+    await api
+      .put("/api/budgets/" + legacy.id)
+      .set(auth("me"))
+      .send({ amount: 1 })
+      .expect(404);
+    const changed = await post("budgets", { ...budget, startDay: 25, amount: 1500 });
+    const account = await post("ledger/accounts", { name: "Dinner bank", type: "BANK" });
+    const payment = (data: object) =>
+      post("transactions", {
+        date: "2026-11-29",
+        type: "DEBIT",
+        accountId: account.id,
+        categoryId: "Dining",
+        ...data,
+      });
+    const dinner = await payment({
+      amount: 600,
+      description: "Kaveri Restaurant",
+      action: { kind: "EXPENSE", claims: [{ person: "Asha", amount: 300 }] },
+    });
+    await payment({
+      date: "2026-11-30",
+      description: "From Asha",
+      amount: 100,
+      type: "CREDIT",
+      action: { kind: "SETTLEMENT", allocations: [{ claimId: dinner.claims[0].id, amount: 100 }] },
+    });
+    const query = "startDate=2026-11-29&endDate=2026-11-30&accountId=" + account.id;
+    const first = await read(query + "&limit=1");
+    assert.deepEqual(first.totals, {
+      count: 2,
+      grossPaise: 70000,
+      personalPaise: 30000,
+      movementPaise: -50000,
+    });
+    assert.deepEqual((await read(query + "&limit=1&page=2")).totals, first.totals);
+    assert.equal((await read(query + "&merchant=kaveri")).totals.personalPaise, 30000);
+    assert.equal((await read(query + "&search=missing")).totals.count, 0);
+    assert.equal((await get("ledger", "old")).toCollect, 200);
+    await payment({ amount: 90000, description: "Salary", type: "CREDIT", date: "2026-11-25" });
+    await payment({ amount: 32200, description: "Rent", date: "2026-12-01" });
+    await payment({ amount: 777, description: "Outside", date: "2026-12-25" });
+    const bills = await post("ledger/schedules", {
+      name: "Bills",
+      start: "2026-12-24",
+      amount: 18000,
+      months: null,
+    });
+    const goal = await post("goals", { name: "Trip", targetAmount: 20000, targetDate: "2026-12-24" });
+    await post("goals/" + goal.id + "/contributions", { amount: 100, date: "2026-12-01" });
+    await post("goals/" + goal.id + "/contributions", { amount: 100, date: "2026-12-26" });
+    await payment({ date: "2026-12-01", amount: 25, description: "Check", action: { kind: "REVIEW" } });
+    await payment({ date: "2026-12-01", amount: 45, description: "Check", action: { kind: "PENDING" } });
+    assert.deepEqual((await read("search=Check&limit=1")).totals, {
+      count: 2,
+      grossPaise: 7000,
+      movementPaise: -2500,
+      personalPaise: 0,
+    });
+    const p = await plan();
+    assert.deepEqual([p.review, p.pending], [1, 1]);
+    assert.deepEqual(
+      [
+        p.incomePaise,
+        p.personalPaise,
+        p.commitmentsPaise,
+        p.savingsPaise,
+        p.availablePaise,
+        p.daysLeft,
+        p.dailyPaise,
+      ],
+      [9000000, 3250000, 1800000, 2000000, 1950000, 2, 975000],
+    );
+    assert.deepEqual([p.goals[0].savedPaise, p.goals[0].neededPaise], [10000, 1990000]);
+    const current = (await get("analytics/budget-status", "old"))[0];
+    assert.deepEqual([current.budgetId, current.spent], [changed.id, 32500]);
+    assert.equal(current.projectedPaise, Math.round((3250000 * 30) / 29));
+    const byMonth = await get(
+      "analytics/over-time?groupBy=month&startDate=2026-11-25&endDate=2026-12-25",
+      "old",
+    );
+    assert.deepEqual(
+      byMonth.map((r: { amount: number }) => r.amount),
+      [32500, 777],
+    );
+    const csv = await api
+      .get("/api/transactions/export?basis=personal&startDate=2026-11-25&endDate=2026-12-24")
+      .set(owner)
+      .expect(200);
+    assert.match(csv.text, /Kaveri Restaurant/);
+    assert.doesNotMatch(csv.text, /Outside|From Asha/);
+    await create({ scheduleId: bills.id }).expect(400);
+    const rent = {
+      date: "2026-12-23",
+      amount: 18000,
+      description: "Bills",
+      scheduleId: bills.id,
+      requestId: "linked-bills",
+      action: { kind: "EXPENSE" },
+    };
+    const posted = await payment(rent);
+    assert.equal(posted.scheduleId, bills.id);
+    assert.equal((await payment(rent)).id, posted.id);
+    const after = await plan();
+    assert.equal(after.commitmentsPaise, 0);
+    assert.equal(after.availablePaise, p.availablePaise);
+    await set(1);
+    const saved = (await get("budgets?year=2026&month=11", "old")).budgets[0];
+    assert.deepEqual([saved.id, saved.spent, saved.amount], [legacy.id, 300, 900]);
+    await api
+      .put("/api/budgets/" + legacy.id)
+      .set(owner)
+      .send({ amount: 1000 })
+      .expect(200);
+    await api
+      .delete("/api/budgets/" + legacy.id)
+      .set(owner)
+      .expect(200);
+    assert.deepEqual((await read(query)).totals, first.totals);
+    assert.equal((await get("budgets?year=2026&month=11&startDay=25", "old")).budgets[0].id, changed.id);
+  });
+  test("groups scope bills to one ledger, preserve repayments and survive retries", async () => {
+    const path = "/api/ledger/groups";
+    const group = { name: " Weekend ", members: ["Asha", "Ravi"] };
+    await api
+      .post(path)
+      .set(auth())
+      .send({ ...group, members: ["Ravi", " ravi "] })
+      .expect(400);
+    const { body: g } = await api.post(path).set(auth()).send(group).expect(201);
+    assert.deepEqual(g.members, group.members);
+    assert.equal(g.name, "Weekend");
+    const route = path + "/" + g.id;
+    assert.deepEqual((await get("ledger", "other")).groups, []);
+    await api.put(route).set(auth("other")).send(group).expect(404);
+    await api.delete(route).set(auth("other")).expect(404);
+    const { body: foreign } = await api.post(path).set(auth("other")).send(group).expect(201);
+    const action = { kind: "EXPENSE", claims: [{ person: "Asha", amount: 40.12 }] };
+    await create({ groupId: g.id }).expect(400);
+    await create({ groupId: foreign.id, action }).expect(400);
+    const { body: original } = await create({ groupId: g.id, action }).expect(201);
+    await patch(original.id, { action: { kind: "EXPENSE", claims: [] } }).expect(200);
+    await patch(original.id, { action }).expect(200);
+    const regrouped = (await get("ledger")).claims.find((c: { billId: string }) => c.billId === original.id);
+    assert.equal(regrouped.groupId, null);
+    const input = { requestId: "trip-expense", action, groupId: g.id };
+    const { body: t } = await create(input).expect(201);
+    assert.equal((await create(input).expect(201)).body.id, t.id);
+    const bill = async () => (await get("ledger")).claims.find((c: { billId: string }) => c.billId === t.id);
+    assert.equal((await bill()).groupId, g.id);
+    await patch(t.id, { groupId: foreign.id }).expect(400);
+    await patch(t.id, { groupId: null, revision: t.revision }).expect(200);
+    assert.equal((await bill()).groupId, null);
+    await patch(t.id, { groupId: g.id, revision: t.revision }).expect(409);
+    await patch(t.id, { groupId: g.id }).expect(200);
+    const claimId = (await bill()).id;
+    await create({
+      amount: 20,
+      type: "CREDIT",
+      accountId: "bank",
+      action: { kind: "SETTLEMENT", allocations: [{ claimId, amount: 20 }] },
+    }).expect(201);
+    await api
+      .put(route)
+      .set(auth())
+      .send({ ...group, members: ["Ravi"] })
+      .expect(200);
+    assert.equal((await bill()).person, "Asha");
+    await api.delete(route).set(auth()).expect(204);
+    const after = await bill();
+    assert.equal(after.groupId, null);
+    assert.equal(after.remaining, 20.12);
+    assert.equal(after.receipts.length, 1);
+  });
+  const schedule = async (name: string, start = "2026-12-10") =>
+    (
+      await api
+        .post("/api/ledger/schedules")
+        .set(auth())
+        .send({ name, amount: 50, start, months: 1 })
+        .expect(201)
+    ).body.id;
+  test("a linked card payoff stays paid when paired from the credit side", async () => {
+    const date = "2026-12-10";
+    const scheduleId = await schedule("Card payoff");
+    const debit = (await create({ date, amount: 50, accountId: "bank", scheduleId }).expect(201)).body;
+    const credit = (await create({ date, amount: 50, type: "CREDIT" }).expect(201)).body;
+    const action = { kind: "TRANSFER", counterId: "bank", pairId: debit.id };
+    const read = async (id: string) => (await get("transactions?id=" + id)).transactions[0];
+    const unpaid = async () =>
+      (await get("analytics/planning")).bills.some((b: { id: string }) => b.id === scheduleId);
+    assert.equal(await unpaid(), false);
+    await patch(credit.id, { action, scheduleId: await schedule("Other bill") }).expect(400);
+    await create({ date: "2026-11-30", amount: 50, type: "CREDIT", action }).expect(400);
+    await create({ date: "2026-12-24", amount: 50, type: "CREDIT", action }).expect(400);
+    assert.equal(await unpaid(), false);
+    assert.equal((await read(debit.id)).scheduleId, scheduleId);
+    assert.equal((await read(credit.id)).revision, credit.revision);
+    const transfer = (await patch(credit.id, { action, revision: credit.revision }).expect(200)).body;
+    assert.equal(transfer.scheduleId, scheduleId);
+    const copy = await read(debit.id);
+    assert.equal(copy.kind, "MATCHED");
+    assert.equal(copy.scheduleId, null);
+    assert.equal((await read(credit.id)).scheduleId, scheduleId);
+    assert.equal(await unpaid(), false);
+
+    const match = { action: { kind: "MATCHED", linkedId: credit.id } };
+    await patch(debit.id, match).expect(200);
+    await patch(debit.id, { undo: true, scheduleId }).expect(400);
+    await patch(debit.id, { undo: true }).expect(200);
+    assert.equal((await read(debit.id)).scheduleId, scheduleId);
+    assert.equal((await read(credit.id)).scheduleId, null);
+    await patch(credit.id, { undo: true }).expect(200);
+    assert.equal((await read(debit.id)).scheduleId, scheduleId);
+    assert.equal(await unpaid(), false);
+
+    // The same two movements can also be matched from the bank side in Activity.
+    await patch(credit.id, { action: { kind: "TRANSFER", counterId: "bank" }, scheduleId }).expect(200);
+    await patch(debit.id, match).expect(400);
+    await patch(credit.id, { scheduleId: null }).expect(200);
+    await patch(debit.id, match).expect(200);
+    assert.equal((await read(debit.id)).scheduleId, null);
+    assert.equal((await read(credit.id)).scheduleId, scheduleId);
+    assert.equal(await unpaid(), false);
+
+    // A later edit to the posted payment takes precedence over undo history.
+    const replacement = await schedule("Replacement");
+    await patch(credit.id, { scheduleId: replacement }).expect(200);
+    await patch(debit.id, { undo: true }).expect(200);
+    assert.equal((await read(debit.id)).scheduleId, null);
+    assert.equal((await read(credit.id)).scheduleId, replacement);
+    assert.equal(await unpaid(), true);
+
+    await patch(credit.id, { scheduleId: null }).expect(200);
+    await patch(debit.id, { scheduleId }).expect(200);
+    await patch(debit.id, match).expect(200);
+    await patch(credit.id, { scheduleId: null }).expect(200);
+    await patch(credit.id, { scheduleId }).expect(200);
+    await patch(debit.id, { undo: true }).expect(200);
+    assert.equal((await read(debit.id)).scheduleId, null);
+    assert.equal((await read(credit.id)).scheduleId, scheduleId);
+  });
+  test("future bill payments must post together to move their link", async () => {
+    const date = "2026-12-24";
+    const scheduleId = await schedule("Future payoff", date);
+    const debit = (await create({ date, amount: 50, accountId: "bank", scheduleId }).expect(201)).body;
+    const action = { kind: "TRANSFER", counterId: "bank", pairId: debit.id };
+    const credit = { amount: 50, type: "CREDIT", action };
+    await create({ ...credit, date: "2026-12-26" }).expect(400);
+    assert.equal((await create({ ...credit, date }).expect(201)).body.scheduleId, scheduleId);
+  });
+  test("reclassifying the posted bill invalidates the duplicate's undo history", async () => {
+    const scheduleId = await schedule("Electricity");
+    const payment = { date: "2026-12-10", amount: 50, accountId: "bank" };
+    const posted = (await create(payment).expect(201)).body;
+    const copy = (await create({ ...payment, scheduleId }).expect(201)).body;
+    await patch(copy.id, { action: { kind: "MATCHED", linkedId: posted.id } }).expect(200);
+    await patch(posted.id, { action: { kind: "REVIEW" } }).expect(200);
+    await patch(posted.id, { action: { kind: "EXPENSE" }, scheduleId }).expect(200);
+    assert.equal((await patch(copy.id, { undo: true }).expect(200)).body.scheduleId, null);
+    await api.delete("/api/transactions/" + copy.id).set(auth()).expect(200);
+    assert.equal((await get("transactions?id=" + posted.id)).transactions[0].scheduleId, scheduleId);
+    assert.ok(!(await get("analytics/planning")).bills.some((b: { id: string }) => b.id === scheduleId));
   });
 }

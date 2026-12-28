@@ -1,3 +1,4 @@
+import { indiaToday } from "./cycle";
 import { z } from "zod";
 import type { Prisma, Treatment } from "../generated/prisma/client";
 export class Invalid extends Error {
@@ -11,9 +12,7 @@ export class Invalid extends Error {
 
 export const day = z.iso.date().transform((s) => new Date(s + "T00:00:00Z"));
 export const dateKey = (date: Date) => date.toISOString().slice(0, 10);
-export function today() {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
-}
+export const today = () => indiaToday();
 export const decimal = z
   .union([z.number(), z.string()])
   .transform(String)
@@ -26,6 +25,23 @@ export const friendInput = z.object({ name: label }).transform(({ name }) => ({
   name: name.replace(/\s+/g, " "),
   nameKey: personKey(name),
 }));
+export const groupInput = z
+  .object({
+    name: label,
+    members: z.array(label).min(1).max(100),
+  })
+  .refine(({ members }) => {
+    const keys = new Set(members.map(personKey));
+    return !keys.has("you") && keys.size === members.length;
+  }, "Enter each person once. You are included automatically.")
+  .transform(({ name, members }) => ({
+    name: name.replace(/\s+/g, " "),
+    nameKey: personKey(name),
+    members: JSON.stringify(members.map((m) => m.replace(/\s+/g, " "))),
+  }));
+export function groupView(g: { id: string; name: string; members: string }) {
+  return { id: g.id, name: g.name, members: JSON.parse(g.members) as string[] };
+}
 export const optionalId = z
   .string()
   .max(128)
@@ -69,10 +85,6 @@ export function range(query: Record<string, unknown>) {
     gte: dates.startDate,
     lt: dates.endDate && new Date(dates.endDate.getTime() + 86400000),
   };
-}
-
-export function monthRange(year: number, month: number) {
-  return { gte: new Date(Date.UTC(year, month - 1, 1)), lt: new Date(Date.UTC(year, month, 1)) };
 }
 
 type Category = Entry["category"];
@@ -122,7 +134,8 @@ export function postings(t: Entry): Posting[] {
       break;
     }
   }
-  if (sum(lines, (l) => l.value) !== 0) throw new Invalid("The allocations do not balance. Check the amounts.");
+  if (sum(lines, (l) => l.value) !== 0)
+    throw new Invalid("The allocations do not balance. Check the amounts.");
   return lines;
 }
 
@@ -131,6 +144,7 @@ export function view(t: Entry) {
   const expenses = lines.filter((l) => l.kind === "expense");
   return {
     ...t,
+    scheduleId: t.kind === "MATCHED" ? null : t.scheduleId,
     source: t.source === "MANUAL" && t.batch ? "UPI_CSV" : t.source,
     amount: Number(t.amount),
     splits: t.splits.map((s) => ({ ...s, amount: Number(s.amount) })),

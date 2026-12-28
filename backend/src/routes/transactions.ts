@@ -1,4 +1,4 @@
-import { create, patch, unchanged } from "../services/actions";
+import { billGroup, create, patch, scheduleLink, unchanged } from "../services/actions";
 import { exportCsv } from "../services/csv";
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
@@ -6,7 +6,16 @@ import { z } from "zod";
 import { authenticate, type AuthRequest } from "../middleware/auth";
 import { categorize, inferPaymentMode, learn, rulesFor } from "../services/categorization";
 import { accountAllowed, classify, divide, entry, guard, splitSchema, treatment } from "../services/classify";
-import { categoryAllowed, entryWhere, include, Invalid, label, view, write } from "../services/ledger";
+import {
+  categoryAllowed,
+  entryWhere,
+  searchTotals,
+  include,
+  Invalid,
+  label,
+  view,
+  write,
+} from "../services/ledger";
 import prisma from "../utils/prisma";
 
 const router = Router();
@@ -23,11 +32,21 @@ router.get("/", async (req: AuthRequest, res) => {
       limit: z.coerce.number().int().min(1).max(200).default(50),
     })
     .parse(req.query);
-  const [rows, total] = await Promise.all([
-    prisma.transaction.findMany({ where, include, orderBy, skip: (page - 1) * limit, take: limit }),
-    prisma.transaction.count({ where }),
-  ]);
-  res.json({ transactions: rows.map(view), total, page, totalPages: Math.ceil(total / limit) });
+  const [rows, totals] = await prisma.$transaction(
+    async (db) => {
+      const rows = await db.transaction.findMany({
+        where,
+        include,
+        orderBy,
+        skip: (page - 1) * limit,
+        take: limit,
+      });
+      return [rows, await searchTotals(db, where, req.query)] as const;
+    },
+    { isolationLevel: "RepeatableRead", timeout: 20000 },
+  );
+  const total = totals.count;
+  res.json({ transactions: rows.map(view), total, totals, page, totalPages: Math.ceil(total / limit) });
 });
 
 router.get("/export", async (req: AuthRequest, res) => {
@@ -52,6 +71,9 @@ router.post("/", async (req: AuthRequest, res) => {
     if (existing) return existing;
     await categoryAllowed(db, userId, data.categoryId);
     await accountAllowed(db, userId, data.accountId);
+    scheduleLink(data, { kind: data.type === "DEBIT" ? "EXPENSE" : "INCOME" });
+    if (data.scheduleId && !(await db.schedule.findFirst({ where: { id: data.scheduleId, userId } })))
+      throw new Invalid("Unknown schedule");
     const { date, description, type, amount, accountId, app, reference } = data;
     const categoryId = data.categoryId ?? categorize(description, await rulesFor(userId, db))?.categoryId;
     const kind =
@@ -73,6 +95,7 @@ router.post("/", async (req: AuthRequest, res) => {
         app,
         reference,
         categoryId,
+        scheduleId: data.scheduleId,
         kind,
         hash,
         source: "MANUAL",
@@ -80,6 +103,12 @@ router.post("/", async (req: AuthRequest, res) => {
       },
       include,
     });
+    const groupId = billGroup(data);
+    if (groupId) {
+      if (!(await db.expenseGroup.findFirst({ where: { id: groupId, userId } })))
+        throw new Invalid("Unknown group");
+      await db.expenseGroupBill.create({ data: { transactionId: created.id, groupId } });
+    }
     return data.action ? classify(db, created, data.action) : created;
   });
   res.status(201).json(view(t));
@@ -112,12 +141,30 @@ router.patch("/:id", async (req: AuthRequest, res) => {
         include,
       });
     }
-    if (input.scheduleId !== undefined) {
-      if (input.scheduleId && !(await db.schedule.findFirst({ where: { id: input.scheduleId, userId } })))
+    const scheduleId = scheduleLink(input, row);
+    if (scheduleId !== undefined) {
+      if (scheduleId && !(await db.schedule.findFirst({ where: { id: scheduleId, userId } })))
         throw new Invalid("Unknown schedule");
+      if (row.scheduleId && row.scheduleId !== scheduleId && row.related.length)
+        await db.transaction.updateMany({
+          where: { userId, kind: "MATCHED", linkedId: row.id, scheduleId: row.scheduleId },
+          data: { scheduleId: null, revision: { increment: 1 } },
+        });
       row = await db.transaction.update({
         where: { id: row.id },
-        data: { scheduleId: input.scheduleId, revision: { increment: 1 } },
+        data: { scheduleId, revision: { increment: 1 } },
+        include,
+      });
+    }
+    const groupId = billGroup(input, row.claims.length);
+    if (groupId !== undefined) {
+      if (groupId && !(await db.expenseGroup.findFirst({ where: { id: groupId, userId } })))
+        throw new Invalid("Unknown group");
+      await db.expenseGroupBill.deleteMany({ where: { transactionId: row.id } });
+      if (groupId) await db.expenseGroupBill.create({ data: { transactionId: row.id, groupId } });
+      row = await db.transaction.update({
+        where: { id: row.id },
+        data: { revision: { increment: 1 } },
         include,
       });
     }

@@ -38,6 +38,15 @@ test("Android and web agree on shares, payoff, reversal, matching, verification 
         .expect(code)
     ).body;
   const date = today();
+  assert.equal((await get("analytics/planning")).cycle.startDay, 1);
+  await api.put("/api/analytics/planning").set(phone).send({ startDay: 31 }).expect(200);
+  assert.deepEqual(
+    (await get("ledger?planning=1")).planning.cycle,
+    (await get("analytics/planning", web)).cycle,
+  );
+  assert.equal((await get("ledger?planning=1")).planning.cycle.startDay, 31);
+  assert.equal((await get("ledger")).planning, undefined);
+  await api.put("/api/analytics/planning").set(web).send({ startDay: 1 }).expect(200);
   const account = async (type: string, opening: number) =>
     (
       await post("ledger/accounts", {
@@ -66,6 +75,15 @@ test("Android and web agree on shares, payoff, reversal, matching, verification 
       code,
     );
   await post("ledger/friends", { name: "Asha" });
+  const group = await post("ledger/groups", {name: "Trip", members: ["Asha"]});
+  const groupPath = "/api/ledger/groups/" + group.id;
+  assert.deepEqual((await get("ledger", web)).groups, [group]);
+  await api.put(groupPath).set(phone).send({name: "Weekend",members:["Asha","Bea"]}).expect(200);
+  assert.equal((await get("ledger", web)).groups[0].name,"Weekend");
+  const category = await post("categories", {name: "Camping", icon: "tag"});
+  assert.ok((await get("categories", web)).some((c: {id:string}) => c.id === category.id));
+  await api.delete(groupPath).set(phone).expect(204);
+  assert.deepEqual((await get("ledger", web)).groups, []);
   const claims = ["Asha", "Bea", "Chen", "Dev", "Eli"].map((person) => ({
     person,
     amount: 1000,
@@ -120,7 +138,13 @@ test("Android and web agree on shares, payoff, reversal, matching, verification 
   });
   const linked = await edit(payoff, { scheduleId: schedule.id });
   assert.equal((await get("ledger", web)).schedules[0].next, null);
+  const plan = (await get("ledger?planning=1")).planning;
+  assert.deepEqual(
+    [plan.commitmentsPaise, plan.personalPaise, plan.savingsPaise, plan.dailyPaise],
+    [0, 100000, 10001, null],
+  );
   await edit(linked, { scheduleId: null });
+  assert.equal((await get("analytics/planning", web)).commitmentsPaise, 600000);
   assert.equal((await get("ledger")).schedules[0].next.slice(0, 10), date);
   const splitPath = "transactions/" + dinner.id + "/split";
   const splits = [

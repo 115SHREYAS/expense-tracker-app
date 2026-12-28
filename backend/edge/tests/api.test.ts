@@ -81,6 +81,17 @@ test("CSV continuation has one header and stops when another payment changes the
       "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<76) INSERT INTO transactions(id,userId,date,description,amount,type,paymentMode,source,hash,kind) SELECT 'csv-'||n,'old','2025-01-01','CSV-',100,'DEBIT','CARD','MANUAL','csv-'||n,'EXPENSE' FROM seq",
     )
     .run();
+  const lastPage = await api
+    .get("/api/transactions?search=CSV-&page=4&limit=25")
+    .set(auth("old"))
+    .expect(200);
+  assert.equal(lastPage.body.transactions.length, 1);
+  assert.deepEqual(lastPage.body.totals, {
+    count: 76,
+    grossPaise: 7600,
+    personalPaise: 7600,
+    movementPaise: 0,
+  });
   const start = "/api/transactions/export?search=CSV-";
   const first = await api.get(start).set(auth("old")).expect(200);
   const url =

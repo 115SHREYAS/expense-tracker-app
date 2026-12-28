@@ -5,6 +5,7 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
+    fs: { allow: ['.', '../backend/src/services/cycle.ts'] },
     proxy: {
       '/api': 'http://localhost:3001',
     },

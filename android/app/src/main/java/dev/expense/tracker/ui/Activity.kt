@@ -1,5 +1,6 @@
 package dev.expense.tracker.ui
 
+import java.time.LocalDate
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -75,6 +76,12 @@ fun EntryRow(entry: Entry, choices: List<Option>, desk: Desk? = null, choose: (O
                 }
                 if (desk != null && desk.book.inbox.reversible(entry) && !privateAmounts.current) {
                     Link("Undo rule payment") { desk.open(UndoTrial(entry)) }
+                }
+                if (desk != null && !privateAmounts.current && remote.scheduleId == null &&
+                    remote.kind in listOf("EXPENSE", "TRANSFER")) {
+                    desk.book.billsFor(entry.date).filter { it.amount == entry.amount }.forEach { bill ->
+                        Link("Review possible match · ${bill.name}") { desk.open(ReviewBill(bill)) }
+                    }
                 }
                 if (desk != null) Link("Edit or share") { desk.open(EditPayment(entry)) }
             } else Note(listOfNotNull(entry.account.label, entry.method.name, entry.app, entry.reference).joinToString(" · "))
@@ -159,10 +166,28 @@ fun ActivityPage(model: TrackerViewModel, entries: List<Entry>, count: Int, inbo
         DividerLine()
         LazyColumn(Modifier.fillMaxSize().testTag("activity-list"), state = list,
             contentPadding = PaddingValues(bottom = endPadding)) {
+            if (!loadingFilter && online?.totals != null) item {
+                var details by rememberSaveable { mutableStateOf(false) }
+                val dates = online.filter
+                Note(if (dates.startDate.isEmpty()) "All dates" else
+                    (LocalDate.parse(dates.startDate)..LocalDate.parse(dates.endDate)).displayDates())
+                val income = dates.kind == "INCOME"
+                if (income) SummaryRow("Income received · all matches", online.totals.get("grossPaise").asLong)
+                else SummaryRow("My spending · all matches", online.totals.get("personalPaise").asLong)
+                if (online.waiting.isNotEmpty()) Note("Synced totals only. Unsynced changes are excluded.")
+                Link(if (details) "Hide details" else "All totals and calculation") { details = !details }
+                if (details) {
+                    if (income) SummaryRow("My spending", online.totals.get("personalPaise").asLong)
+                    SummaryRow("Net account movement", online.totals.get("movementPaise").asLong)
+                    SummaryRow("Gross face value · all rows", online.totals.get("grossPaise").asLong)
+                    Note("Spending counts your share after refunds. Gross includes pending and matched copies. Account movement includes review entries.")
+                }
+                DividerLine()
+            }
             if (desk != null) item {
-                Link("Receipt or screenshot") { desk.open(Scan()) }
                 PairRow({ Link("Import statement", it) { desk.open(ImportFile()) } },
                     { Link("Export CSV", it) { desk.open(ExportFile()) } })
+                Link("Receipt or screenshot") { desk.open(Scan()) }
                 DividerLine()
             }
             if (online != null && mobile != null) {
@@ -272,6 +297,14 @@ private fun FilterSheet(book: ConnectedBook, filter: Filter, close: () -> Unit, 
     ModalBottomSheet(onDismissRequest = close, containerColor = colors.surface) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Section("Filters") { Link("Reset") { draft = Filter(filter.search) } }
+            listOf(book.cycle, cycleRange(book.asOf, book.startDay, -1)).forEachIndexed { index, range ->
+                Link((if (index == 0) "This cycle" else "Previous cycle") + " · ${range.displayDates()}") {
+                    draft = draft.copy(startDate = range.start.toString(), endDate = range.endInclusive.toString())
+                }
+            }
+            if (draft.startDate.isNotEmpty()) Link("Clear dates · ${draft.startDate} – ${draft.endDate}") {
+                draft = draft.copy(startDate = "", endDate = "")
+            }
             val accounts = book.accounts.map { it.choice }
             FilterPicker("All accounts", accounts, draft.account) { draft = draft.copy(account = it) }
             FilterPicker("All categories", book.categories, draft.category) { draft = draft.copy(category = it) }

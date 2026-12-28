@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { include, Invalid, postings, type Entry, type Db } from "./ledger";
-import { checkAction, checkPair, checkSplit, type Action, splitSchema } from "./actions";
+import { checkAction, checkSplit, type Action, splitSchema } from "./actions";
 export { guard, splitSchema, treatment } from "./actions";
 export async function entry(db: Db, userId: string, id: string) {
   const t = await db.transaction.findFirst({ where: { id, userId }, include });
@@ -26,7 +26,7 @@ export async function divide(db: Db, t: Entry, splits: z.infer<typeof splitSchem
 
 export async function classify(db: Db, t: Entry, action: Action, accountId = t.accountId, undo = false) {
   const { userId, id } = t;
-  const { shares, categoryId, previous } = await checkAction(
+  const { shares, categoryId, previous, pair, scheduleId, scheduleTarget } = await checkAction(
     {
       account: (id) => accountAllowed(db, userId, id),
       goal: (id) => db.savingsGoal.findFirst({ where: { id, userId } }),
@@ -52,6 +52,7 @@ export async function classify(db: Db, t: Entry, action: Action, accountId = t.a
     where: { id },
     data: {
       kind: action.kind,
+      scheduleId,
       previousKind: previous,
       categoryId,
       accountId: action.kind === "FRIEND" ? null : accountId,
@@ -74,11 +75,22 @@ export async function classify(db: Db, t: Entry, action: Action, accountId = t.a
         note: t.description,
       },
     });
-  if (action.kind === "TRANSFER" && action.pairId) {
-    const other = await entry(db, userId, action.pairId);
-    checkPair(t, other, action);
-    await classify(db, other, { kind: "MATCHED", linkedId: id });
-  }
+  if (scheduleTarget)
+    await db.transaction.update({
+      where: { id: scheduleTarget.id, userId },
+      data: { scheduleId: scheduleTarget.scheduleId, revision: { increment: 1 } },
+    });
+  if (pair)
+    await db.transaction.update({
+      where: { id: pair.id, userId },
+      data: {
+        kind: "MATCHED",
+        scheduleId: pair.kind === "EXPENSE" ? pair.scheduleId : null,
+        previousKind: pair.kind,
+        linkedId: id,
+        revision: { increment: 1 },
+      },
+    });
   postings(updated);
   return updated;
 }

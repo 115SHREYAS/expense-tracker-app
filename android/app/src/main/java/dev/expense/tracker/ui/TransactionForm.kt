@@ -48,9 +48,9 @@ internal fun Field(tag: String, label: String, value: String, max: Int, change: 
 }
 
 @Composable
-internal fun Editor(title: String, back: () -> Unit, privacy: () -> Unit, fields: @Composable ColumnScope.() -> Unit) {
+internal fun Editor(title: String, back: () -> Unit, privacy: () -> Unit, compact: Boolean = false, fields: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             IconButton(back) { Glyph(R.drawable.ic_x, "Cancel") }
@@ -62,19 +62,25 @@ internal fun Editor(title: String, back: () -> Unit, privacy: () -> Unit, fields
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TransactionForm(
     draft: Draft?, owed: Long,
     save: (Entry, String?, (Boolean) -> Unit) -> Unit,
     dismiss: (String) -> Unit, back: () -> Unit, privacy: () -> Unit,
     online: ConnectedBook?, user: Profile?, mobile: MobileLedger?,
+    incomeSetup: Boolean = false, bill: ReservedBill? = null,
 ) {
     val scope = rememberCoroutineScope()
     val saved = onSaved(back)
     val id = rememberSaveable { draft?.id ?: UUID.randomUUID().toString() }
-    var name by rememberSaveable { mutableStateOf(draft?.merchant.orEmpty()) }
-    var input by rememberSaveable { mutableStateOf(draft?.let { money(it.amount).drop(1).replace(",", "") }.orEmpty()) }
-    var kind by rememberSaveable { mutableStateOf(if (draft?.credit == true) null else Kind.Expense) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val manual = draft == null && !incomeSetup && bill == null
+    val prefs = remember(user?.generation) { user?.takeIf { manual }?.let { QuickDefaults(context, it) } }
+    var rememberChoices by rememberSaveable { mutableStateOf(prefs?.enabled ?: true) }
+    var name by rememberSaveable { mutableStateOf(draft?.merchant ?: bill?.name ?: if (incomeSetup) "Salary" else "") }
+    var input by rememberSaveable { mutableStateOf((draft?.amount ?: bill?.amount)?.rupees().orEmpty()) }
+    var kind by rememberSaveable { mutableStateOf(if (incomeSetup) Kind.Income else if (draft?.credit == true) null else Kind.Expense) }
     var account by rememberSaveable { mutableStateOf(if (draft == null) Account.Bank else draft.account) }
     var method by rememberSaveable { mutableStateOf(if (draft == null) Method.UPI else draft.method) }
     var app by rememberSaveable { mutableStateOf(draft?.app ?: apps.first()) }
@@ -83,22 +89,32 @@ fun TransactionForm(
     var spoken by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf("") }
-    var details by rememberSaveable { mutableStateOf(false) }
+    var details by rememberSaveable { mutableStateOf(incomeSetup || bill != null) }
     var reference by rememberSaveable { mutableStateOf(draft?.reference.orEmpty()) }
-    var date by rememberSaveable { mutableStateOf((draft?.date ?: indianDay()).toString()) }
+    var date by rememberSaveable { mutableStateOf((draft?.date ?: bill?.due?.takeIf {
+        it.month != indianDay().month || it.year != indianDay().year
+    } ?: indianDay()).toString()) }
+    var schedule by rememberSaveable { mutableStateOf(bill?.id) }
     var claim by remember { mutableStateOf<Receivable?>(null) }
     var refund by remember { mutableStateOf<Entry?>(null) }
     val captured = draft != null && online != null
     var names by rememberSaveable { mutableStateOf("") }
     val accounts = online?.accounts.orEmpty()
-    var bank by rememberSaveable { mutableStateOf(if (captured) null else accounts.firstOrNull()?.choice?.id) }
+    val lastBank = prefs?.bank?.takeIf { id -> accounts.any { it.choice.id == id } }
+    var bank by rememberSaveable { mutableStateOf(when {
+        captured -> null
+        incomeSetup -> accounts.firstOrNull { it.type == "BANK" }?.choice?.id ?: accounts.singleOrNull()?.choice?.id
+        else -> lastBank ?: accounts.singleOrNull()?.choice?.id
+    }) }
     val selectedBank = accounts.find { it.choice.id == bank }
-    var mode by rememberSaveable(bank) { mutableStateOf(if (captured) when (draft?.method) {
+    val preferredMethod = prefs?.method?.takeIf { bank != null && bank == lastBank &&
+        it in listOf("CARD", "CASH", "BANK", "UPI") }
+    var mode by rememberSaveable(bank, !captured && kind == Kind.Income) { mutableStateOf(if (captured) when (draft?.method) {
         Method.UPI -> "UPI"
         Method.Card -> "CARD"
         Method.Transfer -> "BANK"
         null -> "Choose method"
-    } else when (selectedBank?.type) {
+    } else if (kind == Kind.Income) "BANK" else preferredMethod ?: when (selectedBank?.type) {
         "CASH" -> "CASH"
         "CARD" -> "CARD"
         else -> "UPI"
@@ -110,7 +126,20 @@ fun TransactionForm(
         false -> listOf(Kind.Expense)
         null -> if (online == null) Kind.entries else listOf(Kind.Expense, Kind.Income)
     }
-    Editor(if (draft == null) "Add transaction" else "Review payment", back, privacy) {
+    val whenPaid = runCatching { LocalDate.parse(date) }.getOrNull()
+    val due = if (online != null && kind == Kind.Expense && !captured && whenPaid != null)
+        online.billsFor(whenPaid) else emptyList()
+    val selectedBill = due.find { it.id == schedule }
+    val categoryLabel = if (manual && online != null && kind == Kind.Expense)
+        online.categories.find { it.name == category }?.name else null
+    val description = name.trim().ifBlank { categoryLabel.orEmpty() }
+    Editor(when {
+        incomeSetup -> "Record income"
+        bill != null -> "Record bill"
+        draft == null -> "Add transaction"
+        else -> "Review payment"
+    }, back, privacy, compact = online != null && draft == null) {
+        if (incomeSetup) Note("Only record income received this cycle. Skip entries already in Activity or due to be imported.")
         if (draft != null) {
             Note(listOfNotNull(draft.sources.joinToString(" + "), draft.reference).joinToString(" · "))
             if (online != null && user != null && mobile != null) {
@@ -159,7 +188,30 @@ fun TransactionForm(
         if (draft?.credit == true && kind == null) tips?.repayment?.let {
             Link("Possible repayment · ${it.person} · ${it.bill}") { claim = it; kind = Kind.Repayment }
         }
-        if (kinds.size > 1) Picker(kind?.name ?: "Choose credit type", kinds.map { it.name }) { kind = Kind.valueOf(it) }
+        val quick = manual && online != null
+        if (quick) {
+            Field("amount", "Amount (₹)", input, 18) { input = it }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                kinds.forEach { option ->
+                    val active = option == kind
+                    Surface(onClick = {
+                        if (!active) {
+                            kind = option
+                            category = "Auto category"
+                            schedule = null
+                        }
+                    }, shape = corner, color = if (active) colors.primaryContainer else colors.surfaceVariant,
+                        contentColor = if (active) colors.primary else colors.onSurfaceVariant,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { selected = active }) {
+                        Box(contentAlignment = Alignment.Center) { Text(option.name) }
+                    }
+                }
+            }
+        } else if (kinds.size > 1 && !incomeSetup && bill == null) Picker(kind?.name ?: "Choose credit type", kinds.map { it.name }) {
+            kind = Kind.valueOf(it)
+            schedule = null
+            if (online != null) category = "Auto category"
+        }
         if (online != null && kind == Kind.Repayment) {
             val choices = online.claims.mapIndexed { i, c -> "${i+1}. ${c.person} · ${c.bill} · ${money(c.remaining)}" }
             if (choices.isEmpty()) Note("Sync the original split first.")
@@ -171,13 +223,25 @@ fun TransactionForm(
             if (choices.isEmpty()) Note("Load the original payment in Activity first.")
             else Picker(refund?.merchant ?: "Choose original expense", choices) { refund = expenses[choices.indexOf(it)] }
         }
-        if (draft == null && kind == Kind.Expense) VoiceEntry { value, merchant ->
-            spoken = true
-            input = value
-            name = merchant
+        if (!quick) Field("amount", "Amount (₹)", input, 18) { input = it }
+        Field("merchant", if (categoryLabel == null) "Description" else "Description (defaults to $categoryLabel)", name, 500) { name = it }
+        if (draft == null) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Calculator(input) { input = it }
+                if (manual && kind == Kind.Expense) VoiceEntry { value, merchant ->
+                    spoken = true
+                    input = value
+                    name = merchant
+                }
+            }
+            if (manual && online != null && kind == Kind.Expense)
+                QuickCategories(online.categories, prefs?.recent.orEmpty(), category) { category = it }
+            if (bill != null) Note("Linked to ${bill.name} · due ${bill.due.displayDate()}. Check the payment date.")
+            else if (selectedBill != null) Link("Linked to ${selectedBill.name} · Remove") { schedule = null }
+            else due.filter { it.amount == amount }.forEach { match ->
+                Link("Link bill · ${match.name} · ${match.due}") { schedule = match.id }
+            }
         }
-        Field("amount", "Amount (₹)", input, 18) { input = it }
-        Field("merchant", "Description", name, 500) { name = it }
         if (online == null) {
             PairRow({
                 Picker(account?.label ?: "Choose account", Account.entries.map { a -> a.label }, it) { label ->
@@ -189,9 +253,7 @@ fun TransactionForm(
             if (kind == Kind.Expense || kind == Kind.Refund) Picker(category, categories) { category = it }
         } else {
             PairRow({
-                Picker(selectedBank?.choice?.name ?: "Choose account", accounts.map { b -> b.choice.name }, it) { label ->
-                    bank = accounts.first { b -> b.choice.name == label }.choice.id
-                }
+                Box(it) { Select("Choose account", accounts.map { a -> a.choice }, bank) { id -> bank = id } }
             }, {
                 Picker(mode, listOf("UPI", "CARD", "BANK", "CASH"), it) { label -> mode = label }
             })
@@ -222,7 +284,19 @@ fun TransactionForm(
         Link(if (details) "Fewer details" else "More details") { details = !details }
         if (details) {
             Picker(if (app == apps.first()) "Payment app" else app, apps) { app = it }
-            if (online != null) Field("date", "Date (YYYY-MM-DD)", date, 10) { date = it }
+            if (online != null) Field("date", "Date (YYYY-MM-DD)", date, 10) {
+                if (bill == null && date.take(7) != it.take(7)) schedule = null
+                date = it
+            }
+            if (bill == null && due.isNotEmpty())
+                Select("No recurring bill", due.map { Option(it.id, "${it.name} · ${money(it.amount)}") }, schedule, true) { schedule = it }
+            if (prefs != null && kind == Kind.Expense) Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(rememberChoices, role = Role.Checkbox) { rememberChoices = it },
+                verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(rememberChoices, onCheckedChange = null)
+                Spacer(Modifier.width(10.dp))
+                Text("Remember account, method and recent categories")
+            }
             if (draft == null || online != null) Field("reference", "Reference", reference, 128) { reference = it }
         }
         if (error.isNotEmpty()) Text(error, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = colors.error)
@@ -237,7 +311,7 @@ fun TransactionForm(
             val day = runCatching { LocalDate.parse(date) }.getOrNull()
             error = when {
                 type == null -> "Choose how to record this credit."
-                name.isBlank() -> "Enter a description."
+                description.isBlank() -> "Enter a description."
                 amount == null -> "Enter a positive amount with up to two decimal places."
                 online != null && mode == "Choose method" -> "Choose a payment method."
                 online != null && type == Kind.Repayment && (claim?.remaining ?: 0L) < amount -> "Choose a share with enough remaining."
@@ -256,15 +330,21 @@ fun TransactionForm(
                 }
                 user == null || mobile == null || selectedBank == null -> "Choose an account."
                 day == null || day.year !in 1900..9999 -> "Use YYYY-MM-DD for the date."
+                incomeSetup && (day < online.cycle.start || day > online.asOf) -> "Choose a date in this cycle through ${online.asOf}."
+                schedule != null && selectedBill == null -> "Check the payment month and refresh your unpaid bills."
                 else -> {
-                    val payment = PaymentInput(id, name.trim(), amount, day, selectedBank.choice.id,
+                    val payment = PaymentInput(id, description, amount, day, selectedBank.choice.id,
                         online.categories.find { it.name == category }?.id, type != Kind.Expense, mode, provider, ref, participants,
-                        captured, claim?.id.takeIf { type == Kind.Repayment }, refund?.id.takeIf { type == Kind.Refund })
+                        captured, claim?.id.takeIf { type == Kind.Repayment }, refund?.id.takeIf { type == Kind.Refund },
+                        scheduleId = selectedBill?.id)
                     saving = true
                     scope.launch {
                         try {
                             if (spoken && type == Kind.Expense) mobile.saveSpoken(user, payment)
                             else mobile.save(user, payment)
+                            if (type == Kind.Expense) runCatching {
+                                prefs?.save(rememberChoices, selectedBank.choice.id, mode, payment.categoryId)
+                            }
                             saved()
                         }
                         catch (_: IllegalArgumentException) { error = "Use distinct names and at least one paisa per person." }

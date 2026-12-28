@@ -1,29 +1,34 @@
 import { Router } from "express";
-import { z } from "zod";
 import { authenticate, type AuthRequest } from "../middleware/auth";
 import { budgets, paise, range, report, rupees, today } from "../services/ledger";
 
+import { currentPlan, startDay } from "../services/currentPlan";
+import { cycleFor, groupCycles } from "../services/cycle";
+import { settings, budgetPeriod } from "../services/planning";
+import prisma from "../utils/prisma";
 const router = Router();
 router.use(authenticate);
+router.get("/planning", async (req: AuthRequest, res) => {
+  const userId = req.userId!;
+  const [plan, history] = await Promise.all([
+    currentPlan(userId),
+    prisma.budget.findMany({
+      where: { userId },
+      select: { startDay: true },
+      distinct: ["startDay"],
+      orderBy: { startDay: "asc" },
+    }),
+  ]);
+  res.json({ ...plan, budgetDays: history.map((b) => b.startDay) });
+});
+router.put("/planning", async (req: AuthRequest, res) => {
+  const data = settings.parse(req.body);
+  await prisma.user.update({ where: { id: req.userId! }, data });
+  res.json({ cycle: cycleFor(today(), data.startDay) });
+});
 router.get("/budget-status", async (req: AuthRequest, res) => {
-  const [year, month] = today().split("-");
-  res.json(
-    await budgets(
-      req.userId!,
-      z.coerce
-        .number()
-        .int()
-        .min(1900)
-        .max(9999)
-        .parse(req.query.year ?? year),
-      z.coerce
-        .number()
-        .int()
-        .min(1)
-        .max(12)
-        .parse(req.query.month ?? month),
-    ),
-  );
+  const cycle = budgetPeriod(req.query, await startDay(req.userId!), true);
+  res.json(await budgets(req.userId!, cycle));
 });
 router.get("/:metric", async (req: AuthRequest, res) => {
   const data = await report(req.userId!, range(req.query));
@@ -45,12 +50,17 @@ router.get("/:metric", async (req: AuthRequest, res) => {
         res.json(data.days);
         break;
       }
-      const grouped = new Map<string, number>();
-      for (const d of data.days) {
-        const key = d.date.slice(0, 7);
-        grouped.set(key, (grouped.get(key) ?? 0) + paise(d.amount));
-      }
-      res.json([...grouped].map(([date, n]) => ({ date, amount: rupees(n) })));
+      const grouped = groupCycles(
+        data.days.map((d) => ({ date: d.date, value: paise(d.amount) })),
+        await startDay(req.userId!),
+      );
+      res.json(
+        grouped.map(({ period, value }) => ({
+          date: period.startDate.slice(0, 7),
+          cycle: period,
+          amount: rupees(value),
+        })),
+      );
       break;
     }
     default:

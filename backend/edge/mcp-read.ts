@@ -1,11 +1,19 @@
 import { z } from "zod";
-import { Invalid, dateKey, open, paise, postings, sum } from "../src/services/domain";
+import { Invalid, dateKey, open, paise, postings, sum, today } from "../src/services/domain";
 import { Ledger } from "./db";
-import { entries, filter, period } from "./entries";
+import { cycleFor } from "../src/services/cycle";
+import { startDay } from "./planning";
+import { filter, period, searchPage } from "./entries";
 
 export const dates = z.strictObject({
-  startDate: z.iso.date().describe("First ledger date, inclusive"),
-  endDate: z.iso.date().describe("Last ledger date, inclusive. Maximum 366 days."),
+  cycle: z
+    .enum(["current", "previous"])
+    .optional()
+    .describe(
+      "Owner financial month. Omit dates for this cycle through today, or choose previous for the full previous cycle.",
+    ),
+  startDate: z.iso.date().optional().describe("First ledger date, inclusive"),
+  endDate: z.iso.date().optional().describe("Last ledger date, inclusive. Maximum 366 days."),
   accountId: z.string().min(1).max(128).optional().describe("Account ID returned by find_payments"),
   accountName: z
     .string()
@@ -27,7 +35,17 @@ export const search = dates.extend({
 });
 type Range = z.infer<typeof dates>;
 
-export async function resolve(ledger: Ledger, { startDate, endDate, accountId, accountName }: Range) {
+export async function resolve(
+  ledger: Ledger,
+  { startDate, endDate, accountId, accountName, cycle }: Range,
+  asOf = today(),
+) {
+  if (startDate === undefined && endDate === undefined) {
+    const dates = cycleFor(asOf, await startDay(ledger), cycle === "previous" ? -1 : 0);
+    startDate = dates.startDate;
+    endDate = cycle === "previous" ? dates.endDate : asOf;
+  } else if (!startDate || !endDate || cycle)
+    throw new Invalid("Supply both dates or choose a financial cycle.");
   const days = (Date.parse(endDate) - Date.parse(startDate)) / 86400000;
   if (days < 0 || days >= 366) throw new Invalid("Choose an inclusive range of 1 to 366 days.");
   if (accountName) {
@@ -113,13 +131,14 @@ export async function summary(ledger: Ledger, origin: string, input: Range, with
 export async function find(ledger: Ledger, origin: string, input: z.infer<typeof search>) {
   const range = await resolve(ledger, input);
   const query = { ...range, ...(input.merchant ? { merchant: input.merchant } : {}) };
-  const rows = await entries(ledger, filter(query), input.limit + 1);
+  const { rows, totals } = await searchPage(ledger, query, input.limit);
   return {
     ...query,
     currency: "INR",
     activityUrl: origin + "/transactions?" + new URLSearchParams(query),
-    hasMore: rows.length > input.limit,
-    payments: rows.slice(0, input.limit).map((t) => {
+    totals,
+    hasMore: totals.count > input.limit,
+    payments: rows.map((t) => {
       const allocations = postings(t).filter((p) => p.kind === "expense");
       return {
         date: dateKey(t.date),

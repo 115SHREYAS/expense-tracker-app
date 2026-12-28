@@ -15,6 +15,8 @@ const tables = [
   "savings_goals",
   "budgets",
   "transactions",
+  "expense_groups",
+  "expense_group_bills",
   "transaction_splits",
   "claims",
   "settlements",
@@ -53,10 +55,13 @@ export async function snapshot(pg) {
     const names = new Set(available.rows.map((r) => r.table_name));
     for (const table of ["users", "categories", "transactions"])
       assert(names.has(table), "Missing source table " + table);
+    const day = await pg.query(
+      "SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='users' AND column_name='start_day'",
+    );
     const data = {};
     for (const name of tables) {
       if (!names.has(name)) continue;
-      const fields = name === "users" ? "id,email,created_at" : "*";
+      const fields = name === "users" ? "id,email,created_at" + (day.rows.length ? ",start_day" : "") : "*";
       const result = await pg.query(
         "SELECT row_to_json(src)::text AS record FROM (SELECT " + fields + " FROM public." + name + ") src",
       );
@@ -109,6 +114,11 @@ export function verify(db) {
     "SELECT 1 FROM transactions t WHERE t.isSplit AND t.kind IN ('EXPENSE','REFUND','FRIEND') AND (SELECT coalesce(SUM(amount),0) FROM transaction_splits WHERE transactionId=t.id)<>t.amount-CASE WHEN t.kind='FRIEND' THEN 0 ELSE (SELECT coalesce(SUM(amount),0) FROM claims WHERE transactionId=t.id) END",
     "SELECT 1 FROM transactions t WHERE t.kind='SETTLEMENT' AND t.amount*(CASE WHEN t.type='CREDIT' THEN 1 ELSE -1 END)<>coalesce((SELECT SUM(s.amount*(CASE WHEN b.kind='EXPENSE' THEN 1 ELSE -1 END)) FROM settlements s JOIN claims c ON c.id=s.claimId JOIN transactions b ON b.id=c.transactionId WHERE s.transactionId=t.id),0)",
   ];
+  // Older exports predate group assignments.
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='expense_group_bills'").get())
+    checks.push(
+    "SELECT 1 FROM expense_group_bills b JOIN expense_groups g ON b.groupId=g.id JOIN transactions t ON b.transactionId=t.id WHERE g.userId<>t.userId",
+    );
   for (const [i, sql] of checks.entries())
     assert(!db.prepare(sql + " LIMIT 1").get(), "Ledger consistency check " + (i + 1) + " failed");
   return db.prepare("SELECT count(*) users,(SELECT count(*) FROM transactions) payments FROM users").get();
@@ -159,7 +169,7 @@ export function convert(source, owners) {
         const record = {};
         for (const [k, v] of Object.entries(row)) {
           const f = camel(k);
-          if (table === "users" && !["id", "email", "createdAt"].includes(f)) continue;
+          if (table === "users" && !["id", "email", "createdAt", "startDay"].includes(f)) continue;
           assert(fields.has(f), "Unmapped column " + table + "." + k);
           record[f] = normalize(f, v);
         }

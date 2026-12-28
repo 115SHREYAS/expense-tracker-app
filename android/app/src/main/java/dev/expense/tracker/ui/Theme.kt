@@ -24,7 +24,8 @@ val action = Color(0xFFFF9148)
 val actionInk = Color(0xFF201305)
 val colors: ColorScheme @Composable get() = MaterialTheme.colorScheme
 val privateAmounts = staticCompositionLocalOf { false }
-val chartColor: Color @Composable get() =
+internal val overviewColor = compositionLocalOf<Color?> { null }
+val chartColor: Color @Composable get() = overviewColor.current ?:
     if (colors.background == Color(0xFF131417)) action else Color(0xFFE36314)
 
 private val light = lightColorScheme(

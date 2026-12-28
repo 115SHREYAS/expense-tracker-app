@@ -114,3 +114,28 @@ class SyncProtocolTest {
         assertThrows(LedgerChanged::class.java) { state.requireVersion(null) }
     }
 }
+
+class SalaryCycleTest {
+    @Test fun independentlyClampedMonthsAndFilteredCache() {
+        val march = LocalDate.parse("2024-03-01")
+        assertEquals("2024-02-29..2024-03-30", cycleRange(march, 31).toString())
+        assertEquals("2023-02-28..2023-03-30", cycleRange(march.minusYears(1), 31).toString())
+        val january = LocalDate.parse("2027-01-03")
+        val range = cycleRange(january, 25)
+        assertEquals("2026-12-25..2027-01-24", range.toString())
+        assertEquals(range.start to january, Period.Month.range(january, 25))
+        assertEquals(range.start.minusDays(1), Period.Previous.range(january, 25).second)
+        val filter = Filter("Dinner", startDate = range.start.toString(), endDate = range.endInclusive.toString())
+        assertEquals("2026-12-25", filter.params["startDate"])
+        assertNotEquals(Filter("Dinner").key, filter.key)
+        val home = Cache("one", "home", 0, """{"period":"Month","today":"2027-01-03",
+          "ledger":{"planning":{"cycle":{"startDay":25}}},"budgets":{},
+          "overview":{"summary":{},"days":[{"date":"2026-12-25","amount":300}]}}""")
+        val page = Cache("one", filter.key, 1, """{"transactions":[],"total":51,"totalPages":2,
+          "totals":{"personalPaise":30000,"grossPaise":60000,"movementPaise":-60000}}""")
+        val book = connectedBook(listOf(home, page), emptyList(), filter)!!
+        assertEquals(range, book.cycle)
+        assertEquals(30000L, book.totals!!.get("personalPaise").asLong)
+        assertEquals(2, book.next)
+    }
+}

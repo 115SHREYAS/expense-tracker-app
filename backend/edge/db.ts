@@ -33,7 +33,7 @@ export class Ledger {
     if (batch.length > 1) await this.db.batch(batch);
     return result;
   }
-  async owns(table: "accounts" | "schedules" | "savings_goals" | "budgets", id: string) {
+  async owns(table: "expense_groups" | "accounts" | "schedules" | "savings_goals" | "budgets", id: string) {
     return Boolean(await this.one("SELECT id FROM " + table + " WHERE userId=? AND id=?", this.user, id));
   }
   async category(id: string | null) {

@@ -1,3 +1,11 @@
+import { allocateNet } from "../lib/shares";
+import type { ExpenseGroup } from "../lib/finance";
+import NewCategory from "./NewCategory";
+import AmountEntry from "./AmountEntry";
+import { useAuth } from "../context/useAuth";
+import { evaluateAmount, preferences, shortcuts, readPreference, writePreference } from "../lib/quickEntry";
+import type { DueBill } from "./BillReview";
+import { cycleFor, getPlan } from "../lib/planning";
 import { useCallback, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Plus } from "lucide-react";
@@ -19,7 +27,7 @@ import {
   type Category,
 } from "../lib/finance";
 import { useResource } from "../lib/useResource";
-import { Dialog, Notice, Pending } from "./UI";
+import { CategoryIcon, Dialog, Notice, Pending } from "./UI";
 import { SharingFields } from "./Sharing";
 
 function MatchPicker({
@@ -132,18 +140,22 @@ function PairTransfer({ accountId, amount, credit }: { accountId: string; amount
           </option>
         ))}
       </select>
-      <small>These entries have the same amount and opposite direction. Link only the matching payment.</small>
+      <small>
+        These entries have the same amount and opposite direction. Link only the matching payment.
+      </small>
     </label>
   );
 }
 
 function Allocate({
+  auto,
   claims,
   claim,
   credit,
   amount,
   item,
 }: {
+  auto: boolean;
   claims: Bill[];
   claim?: Bill;
   credit: boolean;
@@ -154,9 +166,11 @@ function Allocate({
   const [manual, set] = useState<Record<string, string> | null>(null);
   const selected: Record<string, string> =
     manual ??
-    (claim
-      ? { [claim.id]: amount > 0 ? String(Math.min(amount, claim.remaining)) : "" }
-      : Object.fromEntries(item?.allocations.map((a) => [a.claimId, String(a.amount)]) ?? []));
+    (auto
+      ? allocateNet(claims, credit, amount)
+      : claim
+        ? { [claim.id]: amount > 0 ? String(Math.min(amount, claim.remaining)) : "" }
+        : Object.fromEntries(item?.allocations.map((a) => [a.claimId, String(a.amount)]) ?? []));
   const bills = claims
     .map((c) => ({
       ...c,
@@ -176,7 +190,8 @@ function Allocate({
   return (
     <>
       <p className="muted">
-        Select one or more shares. Adjust the amount for a partial repayment. Opposite debts offset each other.
+        Select one or more shares. Adjust the amount for a partial repayment. Opposite debts offset each
+        other.
       </p>
       {!bills.length && (
         <Notice>No open shares yet. Share a payment or add a bill someone paid for you.</Notice>
@@ -227,6 +242,10 @@ function Allocate({
 }
 
 interface Props {
+  group?: ExpenseGroup;
+  net?: number;
+  incomeCycle?: { startDate: string; endDate: string };
+  bill?: DueBill;
   defaults?: { accountId: string; date: string };
   item?: Transaction;
   claim?: Bill;
@@ -237,6 +256,10 @@ interface Props {
   onClose: () => void;
 }
 function PaymentForm({
+  group,
+  net,
+  incomeCycle,
+  bill,
   defaults,
   item,
   claim,
@@ -246,24 +269,82 @@ function PaymentForm({
   onAdded,
   onClose,
   ledger,
-  categories,
+  plan,
+  categories: loadedCategories,
   busy,
   setBusy,
-}: Props & { ledger: Ledger; categories: Category[]; busy: boolean; setBusy: (busy: boolean) => void }) {
-  const [kind, setKind] = useState<Kind>(initial ?? item?.kind ?? "EXPENSE");
-  const [direction, setDirection] = useState(item?.type ?? (claim?.receivable ? "CREDIT" : "DEBIT"));
-  const [account, setAccount] = useState(item?.accountId ?? defaults?.accountId ?? "");
+}: Props & {
+  plan: ReturnType<typeof useResource<Awaited<ReturnType<typeof getPlan>>>>;
+  ledger: Ledger;
+  categories: Category[];
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+}) {
+  const { user } = useAuth();
+  const [categories, setCategories] = useState(loadedCategories);
+  const preferenceKey = "expense-defaults:" + user?.id;
+  const [prefs] = useState(() => preferences(readPreference(preferenceKey), ledger.accounts, paymentModes));
+  const [remember, setRemember] = useState(prefs.enabled);
+  const ordinary = !item && !defaults && !bill && !claim && !initial && !startShared && !incomeCycle;
+
+  const today = currentDay();
+  const billMonth = bill && cycleFor(bill.due);
+  const [date, setDate] = useState(
+    item?.date.slice(0, 10) ??
+      defaults?.date ??
+      (bill && billMonth && billMonth.endDate < today ? bill.due : today),
+  );
+  const [category, setCategory] = useState(item?.categoryId ?? "");
+  const previousGroup = item ? ledger.claims.find((c) => c.billId === item.id)?.groupId : undefined;
+  const [groupId, setGroup] = useState(previousGroup ?? group?.id ?? "");
+  const members = ledger.groups?.find((g) => g.id === groupId)?.members ?? [];
+  const contacts = new Map(ledger.friends.map((f) => [personKey(f.name), f]));
+  for (const name of members) {
+    const key = personKey(name);
+    if (!contacts.has(key)) contacts.set(key, { id: "group:" + key, name });
+  }
+  const [schedule, setSchedule] = useState(bill?.id ?? "");
+  const [kind, setKind] = useState<Kind>(incomeCycle ? "INCOME" : (initial ?? item?.kind ?? "EXPENSE"));
+  const [direction, setDirection] = useState(
+    item?.type ?? (claim?.receivable || (net ?? 0) > 0 ? "CREDIT" : "DEBIT"),
+  );
+  const quick = ordinary && kind === "EXPENSE";
+  const soleAccount = ledger.accounts.length === 1 ? ledger.accounts[0].id : "";
+  const [chosenAccount, setAccount] = useState(item ? (item.accountId ?? "") : defaults?.accountId);
+  const account = chosenAccount ?? ((quick ? prefs.account : "") || soleAccount);
+  const [chosenMethod, setMethod] = useState(item?.paymentMode);
+  const method =
+    chosenMethod ??
+    (quick && prefs.method && account === prefs.account
+      ? prefs.method
+      : incomeCycle
+        ? "BANK"
+        : ledger.accounts.find((a) => a.id === account)?.type === "CASH"
+          ? "CASH"
+          : "UPI");
+  const categoryName = quick ? categories.find((c) => c.id === category)?.name : undefined;
   const [counter, setCounter] = useState(item?.counterId ?? "");
-  const [value, setValue] = useState(String(item?.amount ?? claim?.remaining ?? ""));
+  const [value, setValue] = useState(
+    String(
+      item?.amount ?? claim?.remaining ?? (net ? Math.abs(net) / 100 : bill ? bill.amountPaise / 100 : ""),
+    ),
+  );
   const [shared, setShared] = useState(Boolean(startShared || item?.claims.length));
   const [error, setError] = useState("");
   const [requestId] = useState(() => Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"));
-  const amount = Number(value);
+  const { amount, error: amountError } = evaluateAmount(value);
   const credit =
-    kind === "INCOME" || kind === "REFUND" || (!["EXPENSE", "FRIEND"].includes(kind) && direction === "CREDIT");
+    kind === "INCOME" ||
+    kind === "REFUND" ||
+    (!["EXPENSE", "FRIEND"].includes(kind) && direction === "CREDIT");
   const friend = kind === "FRIEND";
   const canShare = kind === "EXPENSE" || kind === "REFUND";
+  const due = plan.data?.bills.filter((b) => b.due.slice(0, 7) === date.slice(0, 7)) ?? [];
+  const suggestion = due.filter((b) => b.amountPaise === cents(amount));
+  const linkable = !item && (kind === "EXPENSE" || kind === "TRANSFER");
+  const quickCategories = shortcuts(categories, prefs.recent);
   const options = (Object.keys(treatments) as Kind[]).filter((k) => {
+    if (bill) return k === "EXPENSE" || k === "TRANSFER";
     if (item?.kind === "FRIEND") return k === "FRIEND";
     if (k === "FRIEND") return !item;
     if (!item) return k !== "MATCHED";
@@ -271,6 +352,18 @@ function PaymentForm({
   });
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || (!item && amountError)) return;
+    if (
+      bill &&
+      (!linkable || bill.id !== schedule || date.slice(0, 7) !== bill.due.slice(0, 7) || date > today)
+    ) {
+      setError("Enter the payment date in the calendar month of this bill, through today.");
+      return;
+    }
+    if (linkable && schedule && !due.some((b) => b.id === schedule)) {
+      setError("This bill is no longer available for that month. Close and check the plan.");
+      return;
+    }
     const form = new FormData(event.currentTarget);
     const field = (key: string) => String(form.get(key) || "");
     const claims = JSON.parse(field("claims") || "[]");
@@ -294,6 +387,10 @@ function PaymentForm({
     try {
       if (item) {
         const data = {
+          groupId:
+            (friend || (canShare && shared)) && groupId !== (previousGroup ?? "")
+              ? groupId || null
+              : undefined,
           revision: item.revision,
           app: form.has("app") ? field("app").trim() || null : undefined,
           paymentMode: form.get("paymentMode") ?? undefined,
@@ -307,12 +404,22 @@ function PaymentForm({
       } else {
         await api.post("/transactions", {
           ...Object.fromEntries(form),
+          groupId: (friend || (canShare && shared)) && groupId ? groupId : undefined,
+          description: field("description").trim() || categoryName,
+          scheduleId: linkable && schedule ? schedule : undefined,
           requestId,
           accountId: account || null,
           amount,
           type: credit ? "CREDIT" : "DEBIT",
           action,
         });
+      }
+      if (quick && user) {
+        const recent = Array.from(new Set([category, ...prefs.recent].filter(Boolean))).slice(0, 4);
+        writePreference(
+          preferenceKey,
+          JSON.stringify(remember ? { account, method, recent } : { enabled: false }),
+        );
       }
       onAdded();
       onClose();
@@ -322,9 +429,9 @@ function PaymentForm({
     }
   }
   return (
-    <form className="form-stack" onSubmit={save}>
+    <form className="form-stack payment-entry" onSubmit={save}>
       <datalist id="saved-friends">
-        {ledger.friends.map((f) => (
+        {[...contacts.values()].map((f) => (
           <option key={f.id} value={f.name} />
         ))}
       </datalist>
@@ -340,73 +447,195 @@ function PaymentForm({
           <span className="amount">{money(amount)}</span>
         </div>
       )}
-      <div className="form-pair">
-        <label className="field">
-          Treatment
-          <select
-            value={kind}
-            onChange={(e) => {
-              const choice = options.find((k) => k === e.target.value);
-              if (choice) setKind(choice);
-            }}
-          >
-            {options.map((k) => (
-              <option key={k} value={k}>
-                {k === "MATCHED" ? "Match existing payment" : treatments[k]}
-              </option>
-            ))}
-          </select>
-        </label>
-        {!item && (
-          <label className="field">
-            {friend ? "My share (₹)" : "Amount (₹)"}
-            <input
-              type="number"
-              required
-              value={value}
-              min=".01"
-              step=".01"
-              placeholder="0.00"
-              onChange={(e) => setValue(e.target.value)}
-            />
-          </label>
-        )}
-        {!item && ["TRANSFER", "SETTLEMENT", "PENDING", "REVIEW"].includes(kind) && (
-          <label className="field">
-            Direction
-            <select
-              value={direction}
-              onChange={(e) => setDirection(e.target.value === "CREDIT" ? "CREDIT" : "DEBIT")}
+      {!item && (
+        <AmountEntry value={value} onChange={setValue} amount={amount} error={amountError} friend={friend} />
+      )}
+      {incomeCycle ? (
+        <p className="muted">
+          Only enter money already received this cycle. Skip income that’s already in Activity or will be
+          imported.
+        </p>
+      ) : (
+        <div
+          className={item || ["SETTLEMENT", "PENDING", "REVIEW"].includes(kind) ? "form-pair" : "entry-type"}
+        >
+          {!item && ["EXPENSE", "INCOME", "TRANSFER"].includes(kind) ? (
+            <div className="payment-types" role="group" aria-label="Payment type">
+              {(["EXPENSE", "INCOME", "TRANSFER"] as const)
+                .filter((type) => options.includes(type))
+                .map((type) => (
+                  <button
+                    type="button"
+                    key={type}
+                    onClick={() => {
+                      if (type !== kind) setCategory("");
+                      setKind(type);
+                      if (type === "INCOME") setSchedule("");
+                    }}
+                    aria-pressed={kind === type}
+                  >
+                    {treatments[type]}
+                  </button>
+                ))}
+              {!bill && (
+                <select
+                  aria-label="More payment types"
+                  value=""
+                  onChange={(e) => {
+                    const choice = options.find((k) => k === e.target.value);
+                    if (choice) {
+                      setCategory("");
+                      setKind(choice);
+                      setSchedule("");
+                    }
+                  }}
+                >
+                  <option value="" disabled>
+                    More
+                  </option>
+                  {options
+                    .filter((k) => !["EXPENSE", "INCOME", "TRANSFER"].includes(k))
+                    .map((k) => (
+                      <option key={k} value={k}>
+                        {treatments[k]}
+                      </option>
+                    ))}
+                </select>
+              )}
+            </div>
+          ) : (
+            <label className="field">
+              {item ? "Treatment" : "Payment type"}
+              <select
+                value={kind}
+                onChange={(e) => {
+                  const choice = options.find((k) => k === e.target.value);
+                  if (choice) {
+                    setKind(choice);
+                    setSchedule("");
+                  }
+                }}
+              >
+                {options.map((k) => (
+                  <option key={k} value={k}>
+                    {k === "MATCHED" ? "Match existing payment" : treatments[k]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {!item && ["TRANSFER", "SETTLEMENT", "PENDING", "REVIEW"].includes(kind) && (
+            <label className="field">
+              Direction
+              <select
+                value={direction}
+                onChange={(e) => setDirection(e.target.value === "CREDIT" ? "CREDIT" : "DEBIT")}
+              >
+                <option value="DEBIT">Paid</option>
+                <option value="CREDIT">Received</option>
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+      {!item && kind === "EXPENSE" && quickCategories.length > 0 && (
+        <div className="quick-categories" role="group" aria-label="Quick categories">
+          {quickCategories.map((c) => (
+            <button
+              type="button"
+              key={c.id}
+              aria-pressed={category === c.id}
+              onClick={() => setCategory(category === c.id ? "" : c.id)}
             >
-              <option value="DEBIT">Paid</option>
-              <option value="CREDIT">Received</option>
-            </select>
-          </label>
-        )}
-      </div>
+              <CategoryIcon name={c.icon} />
+              {c.name}
+            </button>
+          ))}
+        </div>
+      )}
       {!item && (
         <label className="field">
-          Description
+          <span className="sr-only">Description</span>
           <input
             name="description"
-            required
-            defaultValue={claim ? "Settlement with " + claim.person : ""}
-            placeholder="What was this for?"
+            required={!categoryName}
+            maxLength={500}
+            defaultValue={
+              incomeCycle
+                ? "Salary"
+                : claim || net
+                  ? "Settlement with " + (claim?.person ?? friendName)
+                  : (bill?.name ?? "")
+            }
+            placeholder={categoryName ? "Optional · defaults to " + categoryName : "What was this for?"}
           />
         </label>
+      )}
+      {linkable && plan.failed && (
+        <Notice>Bill suggestions unavailable. Check your plan before saving.</Notice>
+      )}
+      {bill && (
+        <div className="bill-suggestion">
+          <b>Linked to {bill.name}</b>
+          <small>Due {transactionDate(bill.due)} · Check the actual payment date before saving.</small>
+        </div>
+      )}
+      {!bill && linkable && (suggestion.length > 0 || schedule) && (
+        <div className={suggestion.length || schedule ? "bill-suggestion" : ""}>
+          {suggestion.length === 1 && !schedule ? (
+            <button type="button" className="link-suggestion" onClick={() => setSchedule(suggestion[0].id)}>
+              <span>
+                Same amount as {suggestion[0].name}
+                <small>Due {transactionDate(suggestion[0].due)}</small>
+              </span>
+              <b>Link bill</b>
+            </button>
+          ) : (
+            <>
+              {due.length > 0 && (
+                <label className="field">
+                  Recurring bill
+                  <select value={schedule} onChange={(e) => setSchedule(e.target.value)}>
+                    <option value="">No bill linked</option>
+                    {due.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name} · {money(b.amountPaise / 100)} · {transactionDate(b.due)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {schedule && <small>Releases the planned amount once posted.</small>}
+            </>
+          )}
+        </div>
       )}
       {(!item || !friend) && (
         <div className="form-pair">
           {!item && (
             <label className="field">
               Date
-              <input type="date" name="date" required defaultValue={defaults?.date ?? currentDay()} />
+              <input
+                type="date"
+                name="date"
+                required
+                min={incomeCycle?.startDate ?? billMonth?.startDate}
+                max={
+                  incomeCycle?.endDate ??
+                  (billMonth && (billMonth.endDate < today ? billMonth.endDate : today))
+                }
+                value={date}
+                onChange={(e) => {
+                  if (!bill && e.target.value.slice(0, 7) !== date.slice(0, 7)) setSchedule("");
+                  setDate(e.target.value);
+                }}
+              />
             </label>
           )}
           {!friend && (
             <label className="field">
               Payment method
-              <select name="paymentMode" defaultValue={item?.paymentMode ?? "UPI"}>
+              <select name="paymentMode" value={method} onChange={(e) => setMethod(e.target.value)}>
                 {Object.entries(paymentModes).map(([k, v]) => (
                   <option key={k} value={k}>
                     {v}
@@ -418,77 +647,107 @@ function PaymentForm({
           {item && <PaymentApp value={item.app} />}
         </div>
       )}
-      {!friend && (
-        <label className="field">
-          {kind === "TRANSFER" ? (credit ? "To account" : "From account") : "Account"}
-          <select required={kind === "TRANSFER"} value={account} onChange={(e) => setAccount(e.target.value)}>
-            <option value="">Unassigned</option>
-            {ledger.accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {!friend && !ledger.accounts.length && (
-        <Link className="text-button" to="/accounts">
-          Set up an account
-        </Link>
-      )}
-      {kind === "TRANSFER" && (
-        <>
+      <div className={kind === "EXPENSE" || kind === "INCOME" ? "entry-account" : "form-stack"}>
+        {!friend && (
           <label className="field">
-            {credit ? "From account" : "To account"}
-            <select required name="counterId" value={counter} onChange={(e) => setCounter(e.target.value)}>
-              <option value="">Select another account</option>
-              {ledger.accounts
-                .filter((a) => a.id !== account)
-                .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
+            {kind === "TRANSFER" ? (credit ? "To account" : "From account") : "Account"}
+            <select
+              required={kind === "TRANSFER"}
+              value={account}
+              onChange={(e) => setAccount(e.target.value)}
+            >
+              <option value="">Unassigned</option>
+              {ledger.accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
             </select>
           </label>
-          {counter && counter !== account && amount > 0 && (
-            <PairTransfer accountId={counter} amount={amount} credit={credit} />
-          )}
-          {ledger.goals.length > 0 && (
+        )}
+        {!friend && !ledger.accounts.length && (
+          <Link className="text-button" to="/accounts">
+            Set up an account
+          </Link>
+        )}
+        {kind === "TRANSFER" && (
+          <>
             <label className="field">
-              Savings goal
-              <select name="goalId" defaultValue={item?.contribution?.goalId ?? ""}>
-                <option value="">No contribution</option>
-                {ledger.goals.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
+              {credit ? "From account" : "To account"}
+              <select required name="counterId" value={counter} onChange={(e) => setCounter(e.target.value)}>
+                <option value="">Select another account</option>
+                {ledger.accounts
+                  .filter((a) => a.id !== account)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            {counter && counter !== account && amount > 0 && (
+              <PairTransfer accountId={counter} amount={amount} credit={credit} />
+            )}
+            {ledger.goals.length > 0 && (
+              <label className="field">
+                Savings goal
+                <select name="goalId" defaultValue={item?.contribution?.goalId ?? ""}>
+                  <option value="">No contribution</option>
+                  {ledger.goals.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <p className="muted">
+              Transfers include card payments, cash withdrawals and wallet top-ups. Both balances update
+              together.
+            </p>
+          </>
+        )}
+        {!item?.isSplit && ["EXPENSE", "FRIEND", "REFUND", "INCOME"].includes(kind) && (
+          <div>
+            <label className="field">
+              Category
+              <select name="categoryId" value={category} onChange={(e) => setCategory(e.target.value)}>
+                <option value="">{item ? "Uncategorized" : "Automatic"}</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
                   </option>
                 ))}
               </select>
             </label>
-          )}
-          <p className="muted">
-            Transfers include card payments, cash withdrawals and wallet top-ups. Both balances update together.
-          </p>
-        </>
-      )}
-      {!item?.isSplit && ["EXPENSE", "FRIEND", "REFUND", "INCOME"].includes(kind) && (
-        <label className="field">
-          Category
-          <select name="categoryId" defaultValue={item?.categoryId ?? ""}>
-            <option value="">{item ? "Uncategorized" : "Categorize automatically"}</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+            <NewCategory
+              categories={categories}
+              created={(c) => {
+                setCategories([...categories, c]);
+                setCategory(c.id);
+              }}
+            />
+          </div>
+        )}
+      </div>
       {item && kind === "EXPENSE" && !item.isSplit && /^[a-z][a-z &.'-]{2,54}$/i.test(item.description) && (
         <label className="check">
           <input type="checkbox" name="learn" />
           Remember this merchant’s category for me
+        </label>
+      )}
+      {(friend || (canShare && shared)) && !!ledger.groups?.length && (
+        <label className="field">
+          Bill group
+          <select value={groupId} onChange={(e) => setGroup(e.target.value)}>
+            <option value="">No group</option>
+            {ledger.groups.map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.name}
+              </option>
+            ))}
+          </select>
+          <small>Changing the group keeps the current participants.</small>
         </label>
       )}
       {friend && (
@@ -520,8 +779,9 @@ function PaymentForm({
           {shared && (
             <SharingFields
               amount={amount}
-              friends={ledger.friends}
+              friends={[...contacts.values()]}
               initialFriend={friendName}
+              initialMembers={members.length ? members : undefined}
               existing={item?.claims}
               reference={item?.externalBill}
               refund={kind === "REFUND"}
@@ -529,22 +789,33 @@ function PaymentForm({
           )}
         </>
       )}
+      {kind === "SETTLEMENT" && (group || net !== undefined) && (
+        <p className="muted">
+          {group?.name ?? "All bills"} · {friendName ?? "All people"} · Record a completed transfer only.
+        </p>
+      )}
       {kind === "SETTLEMENT" && (
         <Allocate
-          claims={
-            friendName
-              ? ledger.claims.filter((c) => personKey(c.person) === personKey(friendName))
-              : ledger.claims
-          }
+          auto={net !== undefined}
+          claims={ledger.claims.filter(
+            (c) =>
+              (!group || group.id === c.groupId) &&
+              (!friendName || personKey(friendName) === personKey(c.person)),
+          )}
           claim={claim}
           amount={amount}
           credit={credit}
           item={item}
         />
       )}
-      {item && ledger.schedules.length > 0 && (
+      {item && (kind === "EXPENSE" || kind === "TRANSFER") && ledger.schedules.length > 0 && (
         <label className="field">
           Recurring payment
+          {!item.scheduleId && suggestion.length > 0 && (
+            <small>
+              Same amount this month as {suggestion.map((b) => b.name).join(", ")}. Check before linking.
+            </small>
+          )}
           <select name="scheduleId" defaultValue={item.scheduleId ?? ""}>
             <option value="">None</option>
             {ledger.schedules.map((s) => (
@@ -557,7 +828,26 @@ function PaymentForm({
       )}
       {!item && !friend && (
         <details>
-          <summary>App and reference</summary>
+          <summary>More details</summary>
+          {quick && (
+            <label className="check mt-3">
+              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+              Remember account, method and recent categories on this device
+            </label>
+          )}
+          {linkable && !bill && !schedule && !suggestion.length && due.length > 0 && (
+            <label className="field mt-3">
+              Recurring bill
+              <select value="" onChange={(e) => setSchedule(e.target.value)}>
+                <option value="">No bill linked</option>
+                {due.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} · {money(b.amountPaise / 100)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="form-pair mt-3">
             <PaymentApp value={null} />
             <label className="field">
@@ -568,14 +858,19 @@ function PaymentForm({
         </details>
       )}
       {error && <Notice>{error}</Notice>}
-      <button className="button primary" disabled={busy}>
+      <button
+        className="button primary"
+        disabled={busy || (!item && !!amountError) || (linkable && !plan.data && !plan.failed)}
+      >
         {busy
           ? "Saving…"
           : item
             ? "Save changes"
             : kind === "SETTLEMENT"
               ? "Record repayment"
-              : "Add transaction"}
+              : amount > 0
+                ? "Save " + money(amount)
+                : "Save payment"}
       </button>
     </form>
   );
@@ -585,7 +880,13 @@ function PaymentApp({ value }: { value: string | null }) {
   return (
     <label className="field">
       Payment app (optional)
-      <input name="app" defaultValue={value ?? ""} maxLength={128} list="payment-apps" placeholder="Unknown" />
+      <input
+        name="app"
+        defaultValue={value ?? ""}
+        maxLength={128}
+        list="payment-apps"
+        placeholder="Unknown"
+      />
       <datalist id="payment-apps">
         {["Google Pay", "Samsung Wallet", "PhonePe", "Paytm", "BHIM"].map((name) => (
           <option key={name} value={name} />
@@ -602,25 +903,28 @@ async function load() {
 
 export function PaymentDialog(props: Props) {
   const state = useResource(load);
+  const plan = useResource(getPlan);
   const [busy, setBusy] = useState(false);
   return (
     <Dialog
       title={
-        props.startShared
-          ? "New split bill"
-          : props.item
-            ? "Payment details"
-            : props.initial === "FRIEND"
-              ? "Someone paid for me"
-              : props.claim
-                ? "Record repayment"
-                : "Add transaction"
+        props.incomeCycle
+          ? "Record income"
+          : props.startShared
+            ? "New split bill"
+            : props.item
+              ? "Payment details"
+              : props.initial === "FRIEND"
+                ? "Someone paid for me"
+                : props.claim || props.initial === "SETTLEMENT"
+                  ? "Record repayment"
+                  : "Add transaction"
       }
       onClose={props.onClose}
       busy={busy}
     >
       {state.data ? (
-        <PaymentForm {...props} {...state.data} busy={busy} setBusy={setBusy} />
+        <PaymentForm {...props} {...state.data} plan={plan} busy={busy} setBusy={setBusy} />
       ) : (
         <Pending {...state} />
       )}
@@ -628,6 +932,8 @@ export function PaymentDialog(props: Props) {
   );
 }
 export default function AddTransaction({
+  group,
+  net,
   onAdded,
   initial,
   claim,
@@ -638,6 +944,8 @@ export default function AddTransaction({
   onAdded: () => void;
   initial?: Kind;
   claim?: Bill;
+  group?: ExpenseGroup;
+  net?: number;
   label?: string;
   startShared?: boolean;
   friendName?: string;
@@ -662,6 +970,8 @@ export default function AddTransaction({
           onAdded={onAdded}
           initial={initial}
           claim={claim}
+          group={group}
+          net={net}
           startShared={startShared}
           friendName={friendName}
         />

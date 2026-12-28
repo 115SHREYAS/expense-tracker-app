@@ -18,6 +18,16 @@ internal fun SetupForm(desk: Desk, task: LedgerTask, close: () -> Unit) {
     var category by remember { mutableStateOf(budget?.categoryId) }
     fun value() = requireNotNull(paise(amount)) { "Enter a positive amount with up to two decimal places." }.rupees()
     when (task) {
+        is NewCategory -> {
+            Field("category", "Category name", name, 80) { name = it }
+            var icon by remember { mutableStateOf("tag") }
+            Picker(icon, listOf("tag", "heart", "car", "home", "book", "utensils", "film", "briefcase", "zap")) { icon = it }
+            val duplicate = desk.book.categories.any { personKey(it.name) == personKey(name) }
+            if (duplicate) Note("This category already exists.")
+            Submit("Create category", name.isNotBlank() && !duplicate, close) {
+                desk.write("categories", mapOf("name" to name.trim(), "icon" to icon))
+            }
+        }
         is Friend -> {
             val friend = task.existing
             if (friend == null) {
@@ -28,16 +38,26 @@ internal fun SetupForm(desk: Desk, task: LedgerTask, close: () -> Unit) {
                 Submit("Remove friend", done = close) { desk.delete("ledger/friends/${friend.id}") }
             }
         }
+        is SalaryDay -> {
+            var day by remember { mutableIntStateOf(desk.book.startDay) }
+            Picker(day.toString(), (1..31).map { it.toString() }) { day = it.toInt() }
+            Note("Current · ${cycleRange(desk.book.asOf, day).displayDates()}")
+            Note("Next · ${cycleRange(desk.book.asOf, day, 1).displayDates()}")
+            Note("Short months use the last day. Changing day switches budgets immediately. Earlier sets stay available in Budget history. Payments and due dates stay unchanged.")
+            Submit("Save start day", day != desk.book.startDay, close) {
+                desk.write("analytics/planning", mapOf("startDay" to day), true)
+            }
+        }
         is Limit -> {
-            val month = desk.book.asOf
-            Note("${month.month} ${month.year}")
+            val month = desk.book.cycle.start
+            Note(desk.book.cycle.displayDates())
             if (budget == null) Select("Choose category", desk.book.categories.filter { c ->
                 desk.book.budgets.none { it.categoryId == c.id }
             }, category) { category = it } else Text(budget.name)
             Field("amount", "Limit (₹)", amount, 16) { amount = it }
             Submit("Save budget", category != null, close) {
                 if (budget == null) desk.write("budgets", mapOf("amount" to value(), "categoryId" to category,
-                    "month" to month.monthValue, "year" to month.year))
+                    "month" to month.monthValue, "year" to month.year, "startDay" to desk.book.startDay))
                 else desk.write("budgets/${budget.id}", mapOf("amount" to value()), true)
             }
             if (budget != null) Remove("budget", "budgets/${budget.id}", desk, close)

@@ -39,6 +39,7 @@ export function createApp(deps: Dependencies) {
             "/api/auth/me",
             "/api/transactions",
             "/api/analytics/overview",
+            "/api/analytics/planning",
             "/api/ledger",
             "/api/categories",
             "/api/budgets",
@@ -54,6 +55,8 @@ export function createApp(deps: Dependencies) {
             "/api/transactions",
             "/api/ledger/accounts",
             "/api/ledger/friends",
+            "/api/ledger/groups",
+            "/api/categories",
             "/api/ledger/statements",
             "/api/ledger/schedules",
             "/api/budgets",
@@ -62,9 +65,11 @@ export function createApp(deps: Dependencies) {
           ].includes(req.path)) ||
         (req.method === "POST" &&
           /^\/api\/(imports\/[\w-]+\/(rows|commit)|goals\/[\w-]+\/contributions)$/.test(req.path)) ||
-        (req.method === "PUT" && /^\/api\/(ledger\/accounts|budgets|goals)\/[\w-]+$/.test(req.path)) ||
+        (req.method === "PUT" && req.path === "/api/analytics/planning") ||
+        (req.method === "PUT" &&
+          /^\/api\/(ledger\/(accounts|groups)|budgets|goals)\/[\w-]+$/.test(req.path)) ||
         (req.method === "DELETE" &&
-          /^\/api\/(ledger\/(friends|schedules)|budgets|goals)\/[\w-]+$/.test(req.path)) ||
+          /^\/api\/(ledger\/(friends|groups|schedules)|budgets|goals)\/[\w-]+$/.test(req.path)) ||
         (["POST", "DELETE"].includes(req.method) && /^\/api\/transactions\/[\w-]+\/split$/.test(req.path)) ||
         (req.method === "PATCH" && /^\/api\/transactions\/[a-zA-Z0-9_-]+$/.test(req.path));
       if (!allowed) throw new Invalid("Unsupported mobile request", 403);

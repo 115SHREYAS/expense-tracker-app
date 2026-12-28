@@ -7,32 +7,6 @@
 .received {
   color: var(--received);
 }
-.private
-  :is(
-    .amount,
-    .numbers,
-    .entry-total,
-    .sample b,
-    .statement-opening:not(:focus),
-    .account-sheet dd,
-    .split-info,
-    .next-strip b,
-    .table-ring strong,
-    .entry-info,
-    .account-sheet,
-    .person-row,
-    .budget-preview,
-    .goal-amount,
-    .budget-row,
-    .budget-total,
-    .category-overview
-  ) {
-  filter: blur(7px);
-  user-select: none;
-}
-.private :is(.person-row small, .receipt, .kind small, .recharts-tooltip-wrapper) {
-  visibility: hidden;
-}
 main small {
   display: block;
   font-size: 12px;
@@ -606,5 +580,27 @@ input[type="checkbox"] {
 .check-payment:hover { color: var(--accent); }
 .check-payment .amount { flex-shrink: 0; }
 .check-payment small { margin-top: 4px; }
-.private .check-payment { filter: blur(7px); user-select: none; }
+
 .check-payment > span { min-width: 0; }
+.plan-summary,.people-overview {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,5vw,70px)}
+.plan-summary .comparison {margin:20px 0}
+.plan-summary .comparison a:hover {color:var(--accent);text-decoration:underline}
+.plan-summary h2 {margin-bottom:6px}
+.plan-summary .schedule-row span {text-align:right}
+.people-overview {margin-bottom:24px;gap:12px}
+.people-overview p {color:var(--muted);overflow-wrap:anywhere}
+.people-overview strong {font-weight:550;font-size:clamp(24px,3vw,38px);letter-spacing:-.05em;overflow-wrap:anywhere}
+@media (max-width:760px) {
+  .plan-summary {grid-template-columns:minmax(0,1fr)}
+  .page .plan-nav {gap:clamp(10px,4vw,20px);overflow-x:auto}
+  .page .plan-nav a {font-size:13px;flex-shrink:0}
+}
+
+.group-picker, .net-balances { margin-bottom: 22px; overflow-wrap: anywhere; }
+.group-picker .actions { align-items: flex-end; flex-wrap: wrap; }
+.group-picker .field { width: min(100%, 260px); min-width: 0; }
+.group-picker select { width: 100%; }
+.group-picker p, .net-balances p { margin-top: 6px; }
+.net-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 24px; padding-block: 12px; border-bottom: 1px solid var(--line); }
+.net-row .actions { gap: 18px; }
+.dialog .field textarea { border: 1px solid var(--line); border-radius: 10px; padding: 12px; width: 100%; resize: vertical; }

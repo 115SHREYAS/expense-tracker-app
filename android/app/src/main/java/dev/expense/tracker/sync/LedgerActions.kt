@@ -49,8 +49,9 @@ fun sharing(kind: String, shares: List<Pair<String, Long>>, reference: String? =
     })
 
 data class Obligation(val id: String, val person: String, val bill: String, val remaining: Long,
-                      val collect: Boolean, val date: String, val receipts: List<Option>)
-data class Settlement(val person: String, val shares: List<Obligation>) {
+                      val collect: Boolean, val date: String, val receipts: List<Option>,
+                      val groupId: String? = null, val billId: String? = null)
+data class Settlement(val person: String, val shares: List<Obligation>, val groupName: String? = null) {
     val net = shares.sumOf { if (it.collect) it.remaining else -it.remaining }
     // Offset opposing balances first, then settle the oldest bills up to the actual receipt.
     fun action(amount: Long): Fields {

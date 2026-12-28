@@ -1,3 +1,4 @@
+import { useAmounts } from "../context/ledgerDisplay";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import {
   BookOpen, BriefcaseBusiness, CarFront, CircleAlert, CreditCard, Film, Heart, House,
@@ -31,11 +32,13 @@ export function Pending({ failed, refresh }: { failed?: boolean; refresh?: () =>
   </div>;
 }
 
-export function Dialog({ title, children, onClose, busy }: {
+export function Dialog({ title, children, onClose, busy, safeWhenHidden }: {
+  safeWhenHidden?:boolean;
   title: string; children: ReactNode; onClose: () => void; busy: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
+  const {hidden} = useAmounts();
 
   useEffect(() => {
     const dialog = ref.current!;
@@ -50,7 +53,7 @@ export function Dialog({ title, children, onClose, busy }: {
         <h2 id={id}>{title}</h2>
         <button type="button" className="icon-button" aria-label="Close" disabled={busy} onClick={onClose}><X size={19} /></button>
       </div>
-      {children}
+      {hidden && !safeWhenHidden ? <p>Close this window and select Show amounts to continue.</p> : children}
     </dialog>
   );
 }

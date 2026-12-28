@@ -329,25 +329,28 @@ private fun LedgerScreens(model: TrackerViewModel, user: Profile?, dashboard: de
         Box(Modifier.weight(1f)) {
             val id = editor
             val active = task
-            if (id == "ledger" && active != null && desk != null) {
+            if (id == "ledger" && active is RecordBill && desk != null) {
+                TransactionForm(null, dashboard.summary.owed, model::save, model::dismiss, back, privacy,
+                    online, user, mobile, bill = active.bill)
+            } else if (id == "ledger" && active != null && desk != null) {
                 key(active) { LedgerEditor(desk, active, back, privacy) }
             } else if (id == "account" && mobile != null && user != null) {
                 AccountForm(mobile, user, privacy, back)
             } else if (id != null) {
                 val draft = drafts.find { it.id == id }
-                if (id == "new" || draft != null) {
+                if (id == "new" || id == "income" || draft != null) {
                     TransactionForm(draft, dashboard.summary.owed, model::save, model::dismiss, back, privacy,
-                        online, user, mobile)
+                        online, user, mobile, incomeSetup = id == "income")
                 } else LaunchedEffect(id) { editor = null }
             } else pages.SaveableStateProvider(if (inbox) "inbox" else tab.name) {
                 when (tab) {
                     Tab.Overview -> BoxWithConstraints(Modifier.fillMaxSize()) {
                         Overview(dashboard, drafts.size, maxHeight - endPadding < 550.dp, endPadding,
-                            { if (online != null) mobile?.choose(it) else model.choose(it) }, openInbox, online, row) { navigate(it) }
+                            { if (online != null) mobile?.choose(it) else model.choose(it) }, openInbox, online, row, user?.id) { navigate(it) }
                     }
                     Tab.Activity -> if (inbox) Inbox(drafts, model, user == null, back, user, online) { editor = it }
                         else ActivityPage(model, entries, drafts.size, openInbox, online, row, endPadding, desk)
-                    else -> if (desk != null) LedgerTab(tab, desk, endPadding) { editor = "account" }
+                    else -> if (desk != null) LedgerTab(tab, desk, endPadding, { editor = "account" }, { editor = "income" })
                         else Secondary(tab, dashboard, entries, row, endPadding)
                 }
             }

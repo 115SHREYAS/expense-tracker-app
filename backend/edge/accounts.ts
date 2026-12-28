@@ -4,6 +4,8 @@ import {
   amount,
   decimal,
   friendInput,
+  groupInput,
+  groupView,
   day,
   dateKey,
   Invalid,
@@ -37,15 +39,16 @@ async function loadCheck(l: Ledger, id: string, date: string) {
   );
   return { account, rows };
 }
+import { currentPlan } from "./planning";
 export const accounts = Router();
 const uuid = () => crypto.randomUUID();
 
-accounts.get("/", async (_, res) => {
+accounts.get("/", async (req, res) => {
   const l: Ledger = res.locals.ledger,
     u = l.user,
     date = today(),
     now = day.parse(date);
-  const [list, statements, shares, schedules, goals, unassigned, friends, ranges, history] =
+  const [list, statements, shares, schedules, goals, unassigned, friends, groups, ranges, history] =
     await Promise.all([
       l.rows<Basis & { name: string; change: number }>(
         `WITH changes AS (
@@ -71,13 +74,13 @@ accounts.get("/", async (_, res) => {
         date,
       ),
       l.rows<{ amount: number; receipts: string; receivable: number }>(
-        `SELECT c.id,c.person,c.amount,t.id billId,t.description bill,t.date,t.externalBill,t.kind='EXPENSE' receivable,
+        `SELECT b.groupId,c.id,c.person,c.amount,t.id billId,t.description bill,t.date,t.externalBill,t.kind='EXPENSE' receivable,
  (SELECT json_group_array(json_object('id',s.transactionId,'amount',s.amount/100.0)) FROM settlements s WHERE s.claimId=c.id) receipts
- FROM claims c JOIN transactions t ON t.id=c.transactionId WHERE t.userId=? ORDER BY t.date,c.person`,
+ FROM claims c JOIN transactions t ON t.id=c.transactionId LEFT JOIN expense_group_bills b ON b.transactionId=t.id WHERE t.userId=? ORDER BY t.date,c.person`,
         u,
       ),
       l.rows<{ start: string; months: number | null; amount: number; matched: string }>(
-        `SELECT s.*, (SELECT json_group_array(DISTINCT substr(t.date,1,7)) FROM transactions t WHERE t.scheduleId=s.id AND t.userId=s.userId AND t.kind NOT IN ('PENDING','MATCHED','REVIEW')) matched FROM schedules s WHERE userId=? ORDER BY start`,
+        `SELECT s.*, (SELECT json_group_array(DISTINCT substr(t.date,1,7)) FROM transactions t WHERE t.scheduleId=s.id AND t.userId=s.userId AND t.kind IN ('EXPENSE','TRANSFER')) matched FROM schedules s WHERE userId=? ORDER BY start`,
         u,
       ),
       l.rows("SELECT id,name FROM savings_goals WHERE userId=?", u),
@@ -86,6 +89,10 @@ accounts.get("/", async (_, res) => {
         u,
       ),
       l.rows("SELECT id,name FROM friends WHERE userId=? ORDER BY nameKey", u),
+      l.rows<{ id: string; name: string; members: string }>(
+        "SELECT id,name,members FROM expense_groups WHERE userId=? ORDER BY nameKey",
+        u,
+      ),
       l.rows<{ accountId: string }>(
         `SELECT b.id,b.accountId,b.source,b.firstDay,b.lastDay,b.opening/100.0 opening,b.balance/100.0 balance
     FROM bank_ranges b JOIN accounts a ON b.accountId=a.id WHERE a.userId=? ORDER BY lastDay DESC`,
@@ -155,8 +162,10 @@ accounts.get("/", async (_, res) => {
   const total = (collect: boolean) =>
     rupees(sum(claims, (c) => (c.receivable === collect ? paise(c.remaining) : 0)));
   res.json({
+    planning: req.query.planning === "1" ? await currentPlan(l, date) : undefined,
     accounts: balances,
     friends,
+    groups: groups.map(groupView),
     claims,
     schedules: planned,
     goals,
@@ -164,6 +173,47 @@ accounts.get("/", async (_, res) => {
     toPay: total(false),
     unassigned: unassigned!.n,
   });
+});
+
+accounts.post("/groups", async (req, res) => {
+  const l: Ledger = res.locals.ledger,
+    id = uuid();
+  const data = groupInput.parse(req.body);
+  await l
+    .sql(
+      "INSERT INTO expense_groups(id,userId,name,nameKey,members) VALUES(?,?,?,?,?)",
+      id,
+      l.user,
+      data.name,
+      data.nameKey,
+      data.members,
+    )
+    .run();
+  res.status(201).json(groupView({ id, ...data }));
+});
+accounts.put("/groups/:id", async (req, res) => {
+  const l: Ledger = res.locals.ledger,
+    id = label.parse(req.params.id);
+  const data = groupInput.parse(req.body);
+  const found = await l.one(
+    "UPDATE expense_groups SET name=?,nameKey=?,members=? WHERE userId=? AND id=? RETURNING id",
+    data.name,
+    data.nameKey,
+    data.members,
+    l.user,
+    id,
+  );
+  if (!found) throw new Invalid("Group not found", 404);
+  res.json(groupView({ id, ...data }));
+});
+accounts.delete("/groups/:id", async (req, res) => {
+  const l: Ledger = res.locals.ledger,
+    id = label.parse(req.params.id);
+  await l.change(async (queue) => {
+    if (!(await l.owns("expense_groups", id))) throw new Invalid("Group not found", 404);
+    queue(l.sql("DELETE FROM expense_groups WHERE userId=? AND id=?", l.user, id));
+  });
+  res.sendStatus(204);
 });
 
 accounts.post("/friends", async (req, res) => {

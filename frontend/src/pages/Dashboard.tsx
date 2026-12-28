@@ -1,22 +1,30 @@
-import { useCallback, useState } from "react";
+import OverviewOptions from "../components/OverviewOptions";
+import { OverviewPreferences } from "../context/ledgerDisplay";
+import { spendingPace } from "../lib/overview";
+import { useCallback, useState, useContext } from "react";
 import { useAuth } from "../context/useAuth";
 import { Link } from "react-router-dom";
 import { ArrowDownLeft, ArrowUpRight, CalendarDays, ChevronDown, ReceiptText, Upload } from "lucide-react";
-import api from "../lib/api";
+import api, { cloudflare } from "../lib/api";
 import { EntryAmount } from "../components/Sharing";
-import {
-  currentDay,
-  getLedger,
-  localDate,
-  money,
-  transactionDate,
-  treatments,
-  type Transaction,
-} from "../lib/finance";
+import { cents, getLedger, transactionDate, treatments, type Transaction } from "../lib/finance";
 import { useResource } from "../lib/useResource";
-import AddTransaction from "../components/AddTransaction";
+import { useAmounts } from "../context/ledgerDisplay";
+import { readPreference, writePreference } from "../lib/quickEntry";
+import BillReview from "../components/BillReview";
 import { CategoryIcon, Pending, Progress } from "../components/UI";
 import { CategoryChart, SpendingChart, type Breakdown, type TimePoint } from "../components/Charts";
+import {
+  cycleFor,
+  dates,
+  daysBetween,
+  shift,
+  monthIndex,
+  cycleAt,
+  getPlan,
+  type Cycle,
+} from "../lib/planning";
+import Allowance from "../components/Allowance";
 import "./Dashboard.css";
 
 interface Summary {
@@ -38,8 +46,8 @@ interface BudgetStatus {
 }
 
 const periods = {
-  month: "This month",
-  last: "Previous month",
+  month: "This cycle",
+  last: "Previous cycle",
   week: "Last 7 days",
   rolling: "Last 30 days",
   year: "Year to date",
@@ -47,16 +55,22 @@ const periods = {
 type Period = keyof typeof periods;
 
 async function loadDashboard(period: Period) {
-  const today = new Date(currentDay() + "T12:00:00");
-  const start = new Date(today);
+  const plan = await getPlan();
+  const day = plan.cycle.startDay;
   const yearly = period === "year";
-  if (yearly) start.setMonth(0, 1);
-  else if (period === "month") start.setDate(1);
-  else if (period === "last") {
-    start.setMonth(start.getMonth() - 1, 1);
-    today.setDate(0);
-  } else start.setDate(today.getDate() - (period === "week" ? 6 : 29));
-  const params = { startDate: localDate(start), endDate: localDate(today) };
+  const { startDate, endDate } =
+    period === "last"
+      ? cycleFor(plan.asOf, day, -1)
+      : {
+          startDate:
+            period === "month"
+              ? plan.cycle.startDate
+              : yearly
+                ? plan.asOf.slice(0, 4) + "-01-01"
+                : shift(plan.asOf, period === "week" ? -6 : -29),
+          endDate: plan.asOf,
+        };
+  const params = { startDate, endDate };
   const [overview, ledger] = await Promise.all([
     api.get<{ summary: Summary; categories: Breakdown[]; days: TimePoint[]; recent: Transaction[] }>(
       "/analytics/overview",
@@ -66,76 +80,176 @@ async function loadDashboard(period: Period) {
   ]);
   const totals = new Map<string, number>();
   for (const d of overview.data.days) {
-    const key = d.date.slice(0, yearly ? 7 : 10);
-    totals.set(key, (totals.get(key) ?? 0) + d.amount);
+    const key = yearly ? cycleFor(d.date, day).startDate.slice(0, 7) : d.date;
+    totals.set(key, (totals.get(key) ?? 0) + cents(d.amount));
   }
   const series: TimePoint[] = [];
-  for (const date = new Date(start); date <= today;) {
-    const key = localDate(date).slice(0, yearly ? 7 : 10);
-    series.push({ date: key, amount: totals.get(key) ?? 0 });
-    if (yearly) date.setMonth(date.getMonth() + 1);
-    else date.setDate(date.getDate() + 1);
+  if (yearly) {
+    for (let i = monthIndex(cycleFor(startDate, day).startDate); i <= monthIndex(plan.cycle.startDate); i++) {
+      const cycle = cycleAt(i, day);
+      const date = cycle.startDate.slice(0, 7);
+      series.push({
+        date,
+        amount: (totals.get(date) ?? 0) / 100,
+        range: dates({
+          startDate: cycle.startDate < startDate ? startDate : cycle.startDate,
+          endDate: cycle.endDate > endDate ? endDate : cycle.endDate,
+        }),
+      });
+    }
+  } else {
+    for (let date = startDate; date <= endDate; date = shift(date, 1))
+      series.push({ date, amount: (totals.get(date) ?? 0) / 100 });
   }
-
-  return { ...overview.data, ledger, series, params, query: new URLSearchParams(params).toString() };
+  return {
+    ...overview.data,
+    ledger,
+    series,
+    params,
+    plan,
+    budgetCycle: cycleFor(params.endDate, day),
+    query: new URLSearchParams(params).toString(),
+  };
 }
 
-function CashFlow({ data }: { data: Awaited<ReturnType<typeof loadDashboard>> }) {
-  const { summary, series, ledger, query } = data;
+function Pace({ data }: { data: Awaited<ReturnType<typeof loadDashboard>> }) {
+  const { cash, money, hidden } = useAmounts();
+  const previous = cycleFor(data.plan.asOf, data.plan.cycle.startDay, -1);
+  const length = Math.min(data.series.length, daysBetween(previous.startDate, previous.endDate) + 1);
+  const startDate = previous.startDate,
+    endDate = shift(startDate, length - 1);
+  const load = useCallback(
+    async () => (await api.get<TimePoint[]>("/analytics/over-time", { params: { startDate, endDate } })).data,
+    [startDate, endDate],
+  );
+  const prior = useResource(load);
+  const { delta, mean, high } = spendingPace(data.series, length, prior.data);
+  if (hidden) return null;
   return (
-    <section className="cash-flow numbers" aria-label="Financial summary">
-      <div className="min-w-0">
-        <SpendingChart data={series} balance={summary.totalExpense} />
-        <Link className="text-button mt-2" to={"/transactions?scope=spending&" + query}>
-          See personal spending
-        </Link>
+    <section className="pace-overview">
+      <div>
+        <h2>Spending pace</h2>
+        <p className="muted">
+          Personal spend over {data.series.length} {data.series.length === 1 ? "day" : "days"}, including
+          today
+        </p>
       </div>
-      <dl className="cash-totals">
-        <div>
-          <dt>
-            Income <ArrowDownLeft size={18} />
-          </dt>
-          <dd>
-            <Link to={"/transactions?kind=INCOME&" + query}>{money(summary.totalIncome)}</Link>
-          </dd>
-        </div>
-        <div>
-          <dt>
-            Bank change <ArrowUpRight size={18} />
-          </dt>
-          <dd>
-            <Link to={"/transactions?scope=bank&" + query}>
-              {ledger.accounts.some((a) => a.type === "BANK") ? money(summary.bankChange) : "—"}
+      <div>
+        <strong className="numbers">{cash(mean)} a day</strong>
+        {delta !== null ? (
+          <p>
+            First {length} {length === 1 ? "day" : "days"} ·{" "}
+            {delta === 0
+              ? "Same spend as"
+              : cash(Math.abs(delta)) + (delta > 0 ? " more than" : " less than")}{" "}
+            <Link
+              className="text-button"
+              to={"/transactions?scope=spending&startDate=" + startDate + "&endDate=" + endDate}
+            >
+              {dates({ startDate, endDate })}
             </Link>
-          </dd>
-        </div>
+          </p>
+        ) : (
+          <p className="muted">
+            {prior.failed
+              ? "Previous cycle unavailable"
+              : prior.data
+                ? "No spending recorded for the same days last cycle"
+                : "Checking the previous cycle…"}
+          </p>
+        )}
+      </div>
+      {high && (
         <div>
-          <dt>Owed to you now</dt>
-          <dd>
-            <Link to="/people" className="received">
-              {money(ledger.toCollect)}
-            </Link>
-          </dd>
+          <Link
+            className="text-button"
+            to={"/transactions?scope=spending&startDate=" + high.date + "&endDate=" + high.date}
+          >
+            Review {transactionDate(high.date)} · {money(high.amount)}
+          </Link>
+          <p className="muted">At least twice the daily average, counting negative days as zero.</p>
         </div>
-      </dl>
+      )}
     </section>
   );
 }
 
-function BudgetTracker({ end }: { end: string }) {
-  const [year, monthNumber] = end.split("-").map(Number);
+function CashFlow({ data }: { data: Awaited<ReturnType<typeof loadDashboard>> }) {
+  const { summary, series, query } = data;
+  return (
+    <section className="cash-flow numbers" aria-label="Financial summary">
+      <div className="min-w-0">
+        <p className="muted data-period">{dates(data.params)}</p>
+        <SpendingChart data={series} balance={summary.totalExpense} />
+        <div className="section-heading">
+          <Link className="text-button" to={"/transactions?scope=spending&" + query}>
+            See personal spending
+          </Link>
+          {cloudflare && (
+            <Link className="text-button" to={"/insights?" + query}>
+              Compare spending
+            </Link>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Totals({ data: { summary, ledger, query } }: { data: Awaited<ReturnType<typeof loadDashboard>> }) {
+  const { money } = useAmounts();
+  return (
+    <dl className="cash-totals">
+      <div>
+        <dt>
+          Income <ArrowDownLeft size={18} />
+        </dt>
+        <dd>
+          <Link to={"/transactions?kind=INCOME&" + query}>{money(summary.totalIncome)}</Link>
+        </dd>
+      </div>
+      <div>
+        <dt>
+          Bank change <ArrowUpRight size={18} />
+        </dt>
+        <dd>
+          <Link to={"/transactions?scope=bank&" + query}>
+            {ledger.accounts.some((a) => a.type === "BANK") ? money(summary.bankChange) : "—"}
+          </Link>
+        </dd>
+      </div>
+      <div>
+        <dt>Owed to you now</dt>
+        <dd>
+          <Link to="/people" className="received">
+            {money(ledger.toCollect)}
+          </Link>
+        </dd>
+      </div>
+    </dl>
+  );
+}
+function BudgetTracker({ cycle }: { cycle: Cycle }) {
+  const { money } = useAmounts();
+  const { year, month: monthNumber, startDay } = cycle;
   const load = useCallback(
     async () =>
-      (await api.get<BudgetStatus[]>("/analytics/budget-status", { params: { month: monthNumber, year } }))
-        .data,
-    [monthNumber, year],
+      (
+        await api.get<BudgetStatus[]>("/analytics/budget-status", {
+          params: { month: monthNumber, year, startDay },
+        })
+      ).data,
+    [monthNumber, year, startDay],
   );
   const budgets = useResource(load);
-  const month = new Date(end + "T12:00:00").toLocaleDateString("en-IN", { month: "long" });
+
   return (
     <section className="budget-tracker">
       <div className="section-heading">
-        <h2>{month} budgets</h2>
+        <div>
+          <h2>Budgets</h2>
+          <p className="muted">{dates(cycle)}</p>
+        </div>
         <Link className="text-button" to="/budgets">
           Manage
         </Link>
@@ -177,12 +291,12 @@ function BudgetTracker({ end }: { end: string }) {
   );
 }
 
-function Recent({ items }: { items: Transaction[] }) {
+function Recent({ items, query }: { items: Transaction[]; query: string }) {
   return (
     <section className="activity">
       <div className="section-heading">
         <h2>Recent transactions</h2>
-        <Link className="text-button" to="/transactions">
+        <Link className="text-button" to={"/transactions?" + query}>
           View all
         </Link>
       </div>
@@ -215,46 +329,52 @@ function Recent({ items }: { items: Transaction[] }) {
   );
 }
 
-function SetupPrompt() {
-  const { user } = useAuth();
-  const key = "balance-setup-skipped:" + user?.id;
-  const [skipped, skip] = useState(() => localStorage.getItem(key) === "yes");
-  if (skipped) return null;
+function SetupPrompt({ onSkip }: { onSkip: () => void }) {
   return (
     <section className="setup-prompt section-heading">
       <div>
-        <h2>Track your first balance</h2>
-        <p>Choose a start date, import a statement and check the closing balance.</p>
+        <h2>Plan your first month</h2>
+        <p>
+          Start with your salary day and an account. Add income, bills and a savings goal to see what’s left
+          to spend.
+        </p>
       </div>
       <div className="actions">
-        <button
-          className="text-button"
-          onClick={() => {
-            localStorage.setItem(key, "yes");
-            skip(true);
-          }}
-        >
+        <Link className="button primary" to="/setup">
+          Start guided setup
+        </Link>
+        <Link className="button" to="/upload">
+          Import statement
+        </Link>
+        <button className="text-button" onClick={onSkip}>
           Skip for now
         </button>
-        <Link className="button primary" to="/accounts?setup=1">
-          Set up account
-        </Link>
       </div>
     </section>
   );
 }
 
 export default function Dashboard() {
+  const { money } = useAmounts();
+  const {
+    settings: { hidden },
+  } = useContext(OverviewPreferences);
+  const [expanded, expand] = useState(false);
   const [period, setPeriod] = useState<Period>("month");
   const load = useCallback(() => loadDashboard(period), [period]);
   const dashboard = useResource(load);
   const { data } = dashboard;
+  const { user } = useAuth();
+  const skipKey = "balance-setup-skipped:" + user?.id;
+  const [skipped, skip] = useState(() => readPreference(skipKey) === "yes");
+  const offerSetup = !skipped && data && !data.ledger.accounts.length && !data.ledger.unassigned;
 
   return (
     <>
       <div className="page-heading">
         <h1>Overview</h1>
         <div className="actions">
+          <OverviewOptions />
           <label className="period">
             <CalendarDays size={16} />
             <select
@@ -270,71 +390,113 @@ export default function Dashboard() {
             </select>
             <ChevronDown size={15} />
           </label>
-          <AddTransaction onAdded={dashboard.refresh} />
         </div>
       </div>
       {!data ? (
         <Pending {...dashboard} />
       ) : (
         <div className="dashboard-grid">
-          {!data.ledger.accounts.length && !data.ledger.unassigned && <SetupPrompt />}
-          <CashFlow data={data} />
-          <section className="next-strip">
-            <Link to="/people">
-              You owe <b className="numbers">{money(data.ledger.toPay)}</b>
-            </Link>
-            {data.ledger.accounts
-              .filter((a) => a.statements[0]?.remaining > 0)
-              .map((a) => (
-                <Link key={a.id} to="/accounts">
-                  {a.name} due {transactionDate(a.statements[0].due)}{" "}
-                  <b className="numbers">{money(a.statements[0].remaining)}</b>
-                </Link>
-              ))}
-            {data.ledger.schedules
-              .filter((s) => s.next)
-              .sort((a, b) => String(a.next).localeCompare(String(b.next)))
-              .slice(0, 2)
-              .map((s) => (
-                <Link key={s.id} to="/schedules">
-                  {s.name} due {transactionDate(s.next!)} <b className="numbers">{money(s.amount)}</b>
-                </Link>
-              ))}
-            {data.summary.review > 0 && (
-              <Link className="text-button" to={"/transactions?kind=REVIEW&" + data.query}>
-                {data.summary.review} to review
-              </Link>
-            )}
-            {data.summary.pending > 0 && (
-              <Link className="text-button" to={"/transactions?kind=PENDING&" + data.query}>
-                {data.summary.pending} pending
-              </Link>
-            )}
-            {data.ledger.accounts
-              .filter((a) => a.verified?.stale)
-              .map((a) => (
-                <Link key={a.id} className="text-button" to={"/accounts/check/" + a.id}>
-                  Recheck {a.name}
-                </Link>
-              ))}
-          </section>
+          {offerSetup && (
+            <SetupPrompt
+              onSkip={() => {
+                writePreference(skipKey, "yes");
+                skip(true);
+              }}
+            />
+          )}
+          {(data.ledger.accounts.length > 0 ||
+            data.summary.transactionCount > 0 ||
+            data.ledger.unassigned > 0 ||
+            data.plan.bills.length > 0) && (
+            <>
+              <div className={"cycle-summary" + (period === "month" ? "" : " single")}>
+                {period === "month" && <Allowance plan={data.plan} />}
+                <CashFlow data={data} />
+              </div>
+              <Totals data={data} />
+              <section className="next-strip">
+                {data.ledger.toPay > 0 && (
+                  <Link to="/people">
+                    You owe <b className="numbers">{money(data.ledger.toPay)}</b>
+                  </Link>
+                )}
+                {data.ledger.accounts
+                  .filter((a) => a.statements[0]?.remaining > 0)
+                  .map((a) => (
+                    <Link key={a.id} to="/accounts">
+                      {a.name} due {transactionDate(a.statements[0].due)}{" "}
+                      <b className="numbers">{money(a.statements[0].remaining)}</b>
+                    </Link>
+                  ))}
+                {data.summary.review > 0 && (
+                  <Link className="text-button" to={"/transactions?kind=REVIEW&" + data.query}>
+                    {data.summary.review} to review
+                  </Link>
+                )}
+                {data.summary.pending > 0 && (
+                  <Link className="text-button" to={"/transactions?kind=PENDING&" + data.query}>
+                    {data.summary.pending} pending
+                  </Link>
+                )}
+                {data.ledger.accounts
+                  .filter((a) => a.verified?.stale)
+                  .map((a) => (
+                    <Link key={a.id} className="text-button" to={"/accounts/check/" + a.id}>
+                      Recheck {a.name}
+                    </Link>
+                  ))}
+              </section>
+              {period === "month" && !hidden.includes("pace") && data.days.length > 0 && <Pace data={data} />}
+              {period === "month" && !hidden.includes("bills") && data.plan.bills.length > 0 && (
+                <section className="upcoming">
+                  <div className="section-heading">
+                    <h2>Bills this cycle</h2>
+                    <Link className="text-button" to="/schedules">
+                      View all
+                    </Link>
+                  </div>
+                  {data.plan.bills.slice(0, expanded ? undefined : 3).map((b) => (
+                    <BillReview
+                      key={b.id + b.due}
+                      bill={b}
+                      asOf={data.plan.asOf}
+                      refresh={dashboard.refresh}
+                    />
+                  ))}
+                  {data.plan.bills.length > 3 && (
+                    <button
+                      className="text-button"
+                      aria-expanded={expanded}
+                      onClick={() => expand(!expanded)}
+                    >
+                      {expanded ? "Show fewer bills" : "Show all " + data.plan.bills.length + " bills"}
+                    </button>
+                  )}
+                </section>
+              )}
+            </>
+          )}
           {data.summary.transactionCount > 0 ? (
             <>
-              <Recent items={data.recent} />
-              <CategoryChart data={data.categories} />
+              {!hidden.includes("recent") && <Recent items={data.recent} query={data.query} />}
+              {!hidden.includes("categories") && <CategoryChart data={data.categories} query={data.query} />}
             </>
           ) : (
-            <section className="empty">
-              <ReceiptText size={32} />
-              <h2>No transactions in this period</h2>
-              <p>Add a transaction or import a bank statement to see your spending here.</p>
-              <Link to="/upload" className="button">
-                <Upload size={16} />
-                Import statement
-              </Link>
-            </section>
+            !offerSetup && (
+              <section className="empty col-span-full">
+                <ReceiptText size={32} />
+                <h2>No transactions in this period</h2>
+                <p>Add a transaction or import a bank statement to see your spending here.</p>
+                <Link to="/upload" className="button">
+                  <Upload size={16} />
+                  Import statement
+                </Link>
+              </section>
+            )
           )}
-          <BudgetTracker end={data.params.endDate} />
+          {!hidden.includes("budgets") && data.ledger.accounts.length > 0 && (
+            <BudgetTracker cycle={data.budgetCycle} />
+          )}
         </div>
       )}
     </>

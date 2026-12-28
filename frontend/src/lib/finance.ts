@@ -39,6 +39,7 @@ export interface Claim {
   remaining: number;
 }
 export interface Bill extends Claim {
+  groupId?: string | null;
   date: string;
   bill: string;
   billId: string;
@@ -50,7 +51,13 @@ export interface Friend {
   id: string;
   name: string;
 }
+export interface ExpenseGroup {
+  id: string;
+  name: string;
+  members: string[];
+}
 export interface Ledger {
+  groups?: ExpenseGroup[];
   friends: Friend[];
   claims: Bill[];
   accounts: Account[];
@@ -89,7 +96,7 @@ export const accountTypes = {
   INVESTMENT: "Investment",
   LOAN: "Loan",
 };
-export const currentDay = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+export { indiaToday as currentDay } from "../../../backend/src/services/cycle";
 
 export interface Category {
   id: string;
@@ -133,28 +140,4 @@ export interface Transaction {
 
 export const paymentModes = { UPI: "UPI", CARD: "Card", CASH: "Cash", BANK: "Bank" };
 
-const currency = new Intl.NumberFormat("en-IN", {
-  style: "currency",
-  currency: "INR",
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 2,
-});
-
-export const money = (value: number) => currency.format(value);
-
-export function localDate(date: Date) {
-  return [
-    date.getFullYear(),
-    String(date.getMonth() + 1).padStart(2, "0"),
-    String(date.getDate()).padStart(2, "0"),
-  ].join("-");
-}
-
-export function transactionDate(value: string) {
-  return new Date(value).toLocaleDateString("en-IN", {
-    timeZone: "UTC",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
-}
+export { money, transactionDate } from "./format";

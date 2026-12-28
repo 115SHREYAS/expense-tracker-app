@@ -1,6 +1,6 @@
 import { Router, Response } from "express";
 import { authenticate, AuthRequest } from "../middleware/auth";
-import { amount as validAmount, paise, rupees, sum } from "../services/ledger";
+import { amount as validAmount, paise, rupees, sum, today } from "../services/ledger";
 import prisma from "../utils/prisma";
 import { z } from "zod";
 import type { Prisma } from "../generated/prisma/client";
@@ -110,7 +110,7 @@ router.post("/:id/contributions", authenticate, async (req: AuthRequest, res: Re
     const id = req.params.id as string;
     const amount = Number(req.body.amount);
     const note = typeof req.body.note === "string" ? req.body.note.trim().slice(0, 160) || null : null;
-    const date = req.body.date ? new Date(req.body.date) : new Date();
+    const date = new Date(req.body.date || today());
 
     if (!validAmount.safeParse(amount).success) {
       res.status(400).json({ error: "Contribution amount must be greater than 0" });

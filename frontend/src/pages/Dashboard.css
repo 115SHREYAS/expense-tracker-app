@@ -12,25 +12,16 @@
 }
 .dashboard-grid > section { min-width: 0; }
 .dashboard-grid .section-heading { min-height: 32px; }
-.section-heading .text-button { color: var(--ink); font-size: 13px; font-weight: 520; }
-.section-heading .text-button:hover { color: var(--accent); }
-.cash-flow, .activity { grid-column: 1 / -1; border-bottom: 1px solid var(--line); }
-.cash-flow {
-  display: grid; grid-template-columns: minmax(0, 1.95fr) minmax(0, 1fr);
-  gap: var(--gutter); padding-bottom: clamp(27px, 3vw, 40px);
-}
+.dashboard-grid .section-heading .text-button { color: var(--ink); font-size: 13px; font-weight: 520; }
+.dashboard-grid .section-heading .text-button:hover { color: var(--accent); }
+.activity { grid-column: 1 / -1; border-bottom: 1px solid var(--line); }
+.cash-flow { min-width: 0; }
 .trend { min-width: 0; }
 .trend-heading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px; }
 .trend-heading h2, .cash-totals dt { color: var(--muted); font-size: 15px; letter-spacing: -.015em; font-weight: 460; }
-.net { font-size: clamp(40px, 4.25vw, 54px); font-weight: 530; letter-spacing: -.06em; line-height: 1.18; margin-top: 6px; overflow-wrap: anywhere; }
-.cash-totals { display: flex; flex-direction: column; justify-content: space-between; border-left: 1px solid var(--line); padding-left: var(--gutter); }
-.cash-totals > div { padding-block: 8px 24px; }
-.cash-totals > div + div { padding-top: 24px; border-top: 1px solid var(--line); }
-.cash-totals dt, .cash-count { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.cash-totals dd { overflow-wrap: anywhere; }
-.cash-totals dd:not(.amount) { font-size: clamp(29px, 2.85vw, 38px); font-weight: 510; letter-spacing: -.05em; line-height: 1.2; margin-top: 10px; }
-.cash-totals .cash-count { padding-bottom: 5px; }
-.cash-count .amount { font-size: 17px; color: var(--accent); }
+.net { font-size:clamp(28px,3vw,40px); font-weight: 530; letter-spacing: -.06em; line-height: 1.18; overflow-wrap: anywhere; }
+.cash-totals dt { display: flex; align-items: center; }
+.cash-totals dd { overflow-wrap: anywhere; font-weight: 510; letter-spacing: -.05em; line-height: 1.2; }
 .chart-options { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; margin-bottom: 5px; }
 .chart-switch { display: flex; align-items: center; padding: 2px; border: 1px solid var(--line); border-radius: 7px; }
 .chart-switch button { display: grid; place-items: center; border-radius: 4px; width: 32px; height: 28px; }
@@ -39,7 +30,6 @@
 .trend-chart { height: 204px; min-width: 0; margin-top: 20px; }
 .chart-empty { color: var(--muted); display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 8px; }
 .trend-chart.chart-empty { border-block: 1px dashed var(--line); height: 145px; }
-.cash-flow:has(.chart-empty) .cash-totals > div { padding-block: 14px; }
 .activity { padding-block: 23px 15px; }
 .activity-list { margin-top: 7px; }
 .activity-list li {
@@ -73,23 +63,14 @@
 .budget-preview p { margin-top: 5px; font-size: 12px; color: var(--status); font-weight: 520; }
 @media (max-width: 900px) {
   .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
-  .cash-flow { grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); }
   .category-overview + .budget-tracker { border: 0; padding-left: 0; }
   .budget-tracker { padding-top: 24px; }
   .dashboard-grid .budget-tracker { border-top: 1px solid var(--line); }
   .category-chart { justify-content: space-evenly; }
   .category-chart ul { max-width: 300px; }
-  .trend-chart { height: 180px; }
 }
 @media (max-width: 700px) {
-  .cash-flow { grid-template-columns: minmax(0,1fr); gap: 22px; }
-  .cash-totals { flex-direction: row; gap: 16px; border: 0; padding: 0; }
-  .cash-totals > div { min-width: 0; }
-  .cash-flow .cash-totals > div, .cash-flow:has(.chart-empty) .cash-totals > div { border: 0; display: block; padding: 0; }
-  .cash-totals dd:not(.amount), .cash-count .amount { margin-top: 7px; font-size: clamp(17px, 4.7vw, 23px); }
-  .cash-totals dt { font-size: 13px; }
-  .cash-totals svg { display: none; }
-  .cash-count { text-align: right; }
+  .dashboard-grid > .cash-totals svg { display: none; }
   .activity-list li { grid-template-columns: minmax(0,1fr) auto; gap: 0 12px; }
   .merchant { grid-column: 1; gap: 11px; }
   .merchant .category-icon { transform: translateY(8px); }
@@ -97,11 +78,9 @@
   .activity-list time { grid-column: 2; grid-row: 2; margin-top: -5px; text-align: right; }
   .activity-list time, .activity-category { font-size: 12px; }
   .activity-list .amount { grid-row: 1; grid-column: 2; }
-  .net { font-size: 36px; }
   .trend-heading h2 { font-size: 14px; }
   .chart-options { gap: 8px; font-size: 12px; }
   .chart-switch button { width: 30px; }
-  .trend-chart { height: 164px; margin-top: 14px; }
   .trend-chart.chart-empty { height: 100px; }
   .period select { font-size: 13px; padding: 0 29px 0 33px; }
   .period svg:first-child { left: 10px; }
@@ -113,13 +92,69 @@
   .donut { width: 182px; }
   .category-chart ul { width: 100%; max-width: none; font-size: 14px; }
   .category-chart li + li { margin-top: 12px; }
-  .cash-totals { gap: 8px; }
   .activity-list .amount { max-width: 37vw; overflow-wrap: anywhere; }
 }
 @media (max-width: 370px) {
   .period svg:first-child { display: none; }
   .period select { padding-left: 8px; }
-  .net { font-size: 31px; }
-  .cash-totals dt { font-size: 12px; }
-  .cash-totals dd:not(.amount), .cash-count .amount { font-size: 15px; }
 }
+
+
+.cycle-summary {
+  grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  column-gap:var(--gutter); align-items:start;
+}
+.cycle-summary.single {grid-template-columns:minmax(0,1fr)}
+.cycle-summary .trend-chart {height:118px;margin:12px 0}
+.cycle-summary .data-period {font-size:13px; margin-bottom:8px}
+.cycle-summary .chart-switch button {width:38px;height:36px}
+.cycle-summary .section-heading .text-button {color:var(--accent)}
+.cycle-summary .section-heading {gap:6px;flex-wrap:wrap}
+.cycle-summary .trend-heading h2 {color:var(--ink);font-weight:550}
+.allowance {
+  padding:clamp(18px,2.1vw,30px); border-radius:20px; background:var(--surface);
+  border:1px solid var(--line); overflow-wrap:anywhere; min-width:0;
+}
+.allowance .available {display:block;font-size:clamp(40px,4.6vw,64px);font-weight:560;letter-spacing:-.06em;line-height:1.15;margin-top:12px}
+.allowance .section-heading a {color:var(--muted); font-weight:480}
+.allowance .section-heading a:hover {color:var(--accent)}
+.allowance summary { color: var(--accent); cursor:pointer; margin-top:14px; font-size:13px }
+.allowance dl, .allowance p { max-width:68ch; margin-top:6px; }
+.allowance dl > div {display:flex;justify-content:space-between;gap:12px;padding-block:5px}
+.allowance dl a {text-decoration:underline;text-underline-offset:3px}
+.allowance dd {font-family:var(--mono)}
+.allowance .muted, .allowance details p {font-size:13px;color:var(--muted)}
+.cycle-days { display:flex; gap:4px; height:23px; margin:22px 0 10px; align-items:center }
+.cycle-days i { background:var(--field-line); height:72%; flex:1; border-radius:3px }
+.cycle-days .elapsed { background:var(--chart) }
+.cycle-days .today { background:var(--accent); height:100% }
+.dashboard-grid .next-strip:empty {display:none}
+.dashboard-grid .upcoming {grid-column:1/-1; padding-top:18px;border-bottom:1px solid var(--line)}
+.dashboard-grid .activity {padding-top:20px}
+.dashboard-grid .setup-prompt .text-button {margin-top:8px}
+.dashboard-grid .setup-prompt {gap:18px}
+.dashboard-grid .setup-prompt p {max-width:56ch}
+.dashboard-grid > .cash-totals {
+  grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+  padding:22px 0;margin-top:18px;border-block:1px solid var(--line);gap:10px;
+}
+.dashboard-grid > .cash-totals dt {font-size:14px;justify-content:start;gap:6px}
+.dashboard-grid > .cash-totals dd {font-size:clamp(20px,2vw,28px);margin-top:4px}
+@media(max-width:850px) {
+  .cycle-summary {grid-template-columns:minmax(0,1fr);gap:22px}
+  .cycle-summary .trend-chart {height:95px;margin:6px 0}
+  .cycle-summary .data-period {margin-bottom:4px}
+  .cycle-summary .chart-options {font-size:12px}
+  .dashboard-grid > .cash-totals {padding-block:14px;margin-top:12px;gap:6px}
+  .dashboard-grid > .cash-totals dt {font-size:12px}
+  .dashboard-grid > .cash-totals dd {font-size:clamp(15px,4.6vw,22px)}
+  .allowance .available {margin-top:6px}
+  .allowance summary {margin-top:10px}
+  .cycle-days {margin-top:14px;height:18px;gap:3px}
+}
+
+.pace-overview { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 16px 36px; border-block: 1px solid var(--line); padding-block: 20px; }
+.pace-overview > div { flex: 1 1 230px; overflow-wrap: anywhere; }
+.pace-overview p { margin-top: 4px; font-size: 13px; }
+.pace-overview .numbers { font-size: 18px; font-weight: 550; }
+.dialog button[aria-pressed=true]:has(.category-icon) { border-color: var(--accent); background: var(--tint); }

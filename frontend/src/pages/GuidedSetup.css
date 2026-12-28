@@ -1,0 +1,98 @@
+.guided {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.3fr);
+  gap: clamp(28px, 6vw, 88px);
+  align-items: start;
+  max-width: 1040px;
+  margin: auto;
+}
+.guide-summary {
+  padding: clamp(20px, 3vw, 38px);
+  position: sticky;
+  top: 105px;
+  border-radius: 20px;
+}
+.guided h1 {
+  margin: 10px 0;
+}
+.guided p {
+  color: var(--muted);
+  max-width: 58ch;
+  overflow-wrap: anywhere;
+}
+.guide-meter {
+  display: flex;
+  gap: 6px;
+  margin: 22px 0 8px;
+}
+.guide-meter i {
+  flex: 1;
+  background: var(--line);
+  height: 6px;
+  border-radius: 6px;
+}
+.guide-meter i.checked {
+  background: var(--chart);
+}
+.guide-summary .button {
+  margin-top: 20px;
+  width: 100%;
+}
+.guide-total {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.guide-total strong {
+  font-size: clamp(32px, 3.8vw, 54px);
+  letter-spacing: -0.05em;
+  overflow-wrap: anywhere;
+  font-weight: 580;
+}
+.guided li {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+.guided li + li {
+  margin-top: 14px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.guided li > span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--soft);
+  font-weight: 600;
+}
+.guided li > span.checked {
+  background: var(--tint);
+  color: var(--accent);
+}
+.guided li > div {
+  min-width: 0;
+}
+.guided li p {
+  margin-top: 4px;
+}
+.guided li .text-button {
+  min-height: 42px;
+}
+@media (max-width: 760px) {
+  .guided {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .guide-summary {
+    position: static;
+  }
+  .guided li {
+    gap: 12px;
+  }
+  .guided li .actions {
+    gap: 0 12px;
+  }
+}

@@ -131,15 +131,18 @@ export function filter(query: Record<string, unknown>) {
   return { where: where.join(" AND "), params };
 }
 
-export async function entries(l: Ledger, f: ReturnType<typeof filter>, limit: number, offset = 0) {
-  const rows = await l.rows<Stored>(
+function entryPage(l: Ledger, f: ReturnType<typeof filter>, limit: number, offset: number) {
+  return l.sql(
     columns + " WHERE " + f.where + " ORDER BY t.date DESC,t.createdAt DESC,t.id DESC LIMIT ? OFFSET ?",
     l.user,
     ...f.params,
     limit,
     offset,
   );
-  return rows.map(decode);
+}
+export async function entries(l: Ledger, f: ReturnType<typeof filter>, limit: number, offset = 0) {
+  const rows = await entryPage(l, f, limit, offset).all<Stored>();
+  return rows.results.map(decode);
 }
 export async function entry(l: Ledger, id: string) {
   const row = await l.one<Stored>(columns + " WHERE t.userId=? AND t.id=?", l.user, id);
@@ -175,4 +178,38 @@ export function rules(l: Ledger) {
     l.user,
     l.user,
   );
+}
+
+// Sum each matching parent exactly once. Category filters restrict the personal
+// allocations only. A transfer has two opposite account legs but one face value.
+export async function searchPage(l: Ledger, query: Record<string, unknown>, limit: number, offset = 0) {
+  const f = filter(query);
+  const account = query.accountId ? z.string().parse(query.accountId) : null;
+  const category = query.category ? z.string().parse(query.category) : null;
+  const bankOnly = query.scope === "bank" && !account;
+  const [page, summary] = await l.db.batch([
+    entryPage(l, f, limit, offset),
+    l.sql(
+      `
+    WITH matches AS MATERIALIZED (SELECT t.id,t.amount,t.userId FROM transactions t WHERE ${f.where})
+    SELECT count(*) count,coalesce(sum(amount),0) grossPaise,
+      (SELECT coalesce(sum(s.value),0) FROM matches m JOIN spending s ON m.id=s.id AND m.userId=s.userId
+       WHERE (? IS NULL OR s.categoryId=?)) personalPaise,
+      (SELECT coalesce(sum(a.value),0) FROM matches m JOIN movements a ON m.id=a.id AND m.userId=a.userId
+       WHERE (? IS NULL OR a.accountId=?) AND (?=0 OR EXISTS(
+         SELECT 1 FROM accounts b WHERE b.userId=m.userId AND b.id=a.accountId AND b.type='BANK'))) movementPaise
+    FROM matches`,
+      l.user,
+      ...f.params,
+      category,
+      category,
+      account,
+      account,
+      Number(bankOnly),
+    ),
+  ]);
+  const totals = z
+    .object({ count: z.int(), grossPaise: z.int(), personalPaise: z.int(), movementPaise: z.int() })
+    .parse(summary.results[0]);
+  return { rows: (page.results as Stored[]).map(decode), totals };
 }

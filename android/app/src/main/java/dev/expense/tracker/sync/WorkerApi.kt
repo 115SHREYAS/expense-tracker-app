@@ -82,8 +82,10 @@ fun retrofit2.Response<ResponseBody>.result(): JsonObject {
         else throw IOException("Missing response")
 }
 
-data class Filter(val search: String = "", val account: String = "", val category: String = "", val kind: String = "") {
-    val params get() = mapOf("search" to search.trim(), "accountId" to account, "category" to category, "kind" to kind)
+data class Filter(val search: String = "", val account: String = "", val category: String = "", val kind: String = "",
+                  val startDate: String = "", val endDate: String = "") {
+    val params get() = mapOf("search" to search.trim(), "accountId" to account, "category" to category, "kind" to kind,
+        "startDate" to startDate, "endDate" to endDate)
         .filterValues { it.isNotBlank() }
     val key get() = Gson().toJson(params)
 }
@@ -93,7 +95,7 @@ data class PaymentInput(
     val accountId: String, val categoryId: String?, val income: Boolean,
     val method: String, val app: String?, val reference: String?, val people: List<String>,
     val captured: Boolean = false, val claimId: String? = null, val refundId: String? = null,
-    val treatment: Fields? = null,
+    val treatment: Fields? = null, val scheduleId: String? = null, val groupId: String? = null,
 ) {
     // The web assigns the first spare paise to the payer, then follows participant order.
     fun shares() = people.mapIndexed { index, person ->
@@ -102,7 +104,7 @@ data class PaymentInput(
     }
 
     fun request(): String {
-        require(!income || people.isEmpty())
+        require(!income || (people.isEmpty() && scheduleId == null))
         require(people.size <= 100 && people.all { it.isNotBlank() && it.length <= 160 })
         require(people.distinctBy { java.text.Normalizer.normalize(it, java.text.Normalizer.Form.NFC)
             .trim().replace(Regex("\\s+"), " ").lowercase() }.size == people.size)
@@ -112,7 +114,7 @@ data class PaymentInput(
             "requestId" to id, "date" to date.toString(), "amount" to amount.rupees(),
             "description" to name, "type" to if (income) "CREDIT" else "DEBIT",
             "accountId" to accountId, "categoryId" to categoryId, "paymentMode" to method,
-            "app" to app, "reference" to reference,
+            "app" to app, "reference" to reference, "scheduleId" to scheduleId, "groupId" to groupId,
             "captured" to true.takeIf { captured },
             "action" to (treatment ?: when {
                 claimId != null -> mapOf("kind" to "SETTLEMENT", "allocations" to listOf(

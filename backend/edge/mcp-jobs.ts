@@ -4,6 +4,8 @@ import { TasksExtension, type TaskStore, type DetailedTask } from "@modelcontext
 import { dateKey, Invalid } from "../src/services/domain";
 import { Ledger } from "./db";
 import { bills, dashboard, shift, unusual } from "./insights";
+import { groupCycles } from "../src/services/cycle";
+import { currentPlan } from "./planning";
 import { dates, summary } from "./mcp-read";
 
 const day = 86400000,
@@ -98,16 +100,22 @@ export function taskExtension(l: Ledger, grantId: string) {
 export async function analyze(l: Ledger, origin: string, input: z.infer<typeof dates>) {
   const report = await dashboard(l, origin, input);
   const { startDate, endDate, accountId } = report.current;
-  const monthly = await l.rows<{ month: string; personalPaise: number }>(
+  const days = await l.rows<{ date: string; value: number }>(
     `
- SELECT substr(t.date,1,7) month,sum(s.value) personalPaise FROM spending s JOIN transactions t ON t.id=s.id AND t.userId=s.userId
- WHERE t.userId=? AND t.date BETWEEN ? AND ? AND (? IS NULL OR t.accountId=?) GROUP BY month ORDER BY month`,
+ SELECT t.date,sum(s.value) value FROM spending s JOIN transactions t ON t.id=s.id AND t.userId=s.userId
+ WHERE t.userId=? AND t.date BETWEEN ? AND ? AND (? IS NULL OR t.accountId=?) GROUP BY t.date ORDER BY t.date`,
     l.user,
     startDate,
     endDate,
     accountId ?? null,
     accountId ?? null,
   );
+  const monthly = groupCycles(days, report.budgetCycle.startDay).map(({ period, value }) => ({
+    month: period.startDate.slice(0, 7),
+    startDate: period.startDate < startDate ? startDate : period.startDate,
+    endDate: period.endDate > endDate ? endDate : period.endDate,
+    personalPaise: value,
+  }));
   return { ...report, monthly };
 }
 async function runAnalysis(db: D1Database, origin: string, now: number) {
@@ -227,6 +235,7 @@ async function deliver(l: Ledger, origin: string, p: Preference, now: number) {
       const monday = shift(date, -((local.getUTCDay() + 6) % 7));
       const range = { startDate: shift(monday, -7), endDate: shift(monday, -1) };
       const r = await summary(l, origin, range);
+      const plan = await currentPlan(l, date);
       send(
         "week:" + monday,
         "Weekly report · " + range.startDate + " – " + range.endDate,
@@ -235,7 +244,19 @@ async function deliver(l: Ledger, origin: string, p: Preference, now: number) {
           money(r.grossPaidPaise) +
           " paid · " +
           money(r.grossRefundedPaise) +
-          " refunded",
+          " refunded. Cycle " +
+          plan.cycle.startDate +
+          " – " +
+          plan.cycle.endDate +
+          " as of " +
+          date +
+          (plan.dailyPaise === null
+            ? " · no income recorded"
+            : " · " +
+              money(plan.availablePaise) +
+              " after commitments and savings · " +
+              money(plan.dailyPaise) +
+              "/day"),
         origin + "/insights?" + new URLSearchParams(range),
       );
     }

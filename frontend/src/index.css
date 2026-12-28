@@ -262,3 +262,8 @@ body:has(dialog[open]) { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+:root[data-accent="teal"] { --accent: #006659; --action: #55d5bd; --action-hover: #78e2ce; --chart: #008474; --tint: #d3f5ef; }
+:root.dark[data-accent="teal"] { --accent: #74dfce; --chart: #55d5bd; --tint: #143832; }
+:root[data-accent="blue"] { --accent: #2452b6; --action: #8db4ff; --action-hover: #adcaff; --chart: #396ad3; --tint: #dfebff; }
+:root.dark[data-accent="blue"] { --accent: #a4c5ff; --chart: #8db4ff; --tint: #1c304e; }

@@ -46,3 +46,56 @@ export function calculate(state: Sharing, total: number) {
     amount: (Math.floor(total / count) + (i + 1 < total % count ? 1 : 0)) / 100,
   }));
 }
+
+type OpenShare = { id: string; person: string; receivable: boolean; remaining: number };
+export function balances(claims: OpenShare[]) {
+  const people = new Map<string, { person: string; net: number; count: number }>();
+  for (const c of claims) {
+    if (c.remaining <= 0) continue;
+    const key = personKey(c.person);
+    const row = people.get(key) ?? { person: c.person, net: 0, count: 0 };
+    row.net += (c.receivable ? 1 : -1) * cents(c.remaining);
+    row.count++;
+    people.set(key, row);
+  }
+  return [...people.values()];
+}
+
+// Claims arrive oldest first. Offset the opposite side in full before
+// applying the cash amount, so partial transfers stay exact to one paise.
+export function allocateNet(claims: OpenShare[], credit: boolean, amount: number) {
+  const result: Record<string, string> = {};
+  if (amount <= 0) return result;
+  let left = cents(amount);
+  for (const c of claims)
+    if (c.receivable !== credit && c.remaining > 0) {
+      result[c.id] = String(c.remaining);
+      left += cents(c.remaining);
+    }
+  for (const c of claims)
+    if (c.receivable === credit && c.remaining > 0 && left > 0) {
+      const part = Math.min(left, cents(c.remaining));
+      result[c.id] = String(part / 100);
+      left -= part;
+    }
+  return result;
+}
+
+export function upiLink(id: string, person: string, paise: number) {
+  const address = id.trim();
+  if (
+    !/^[a-z0-9][a-z0-9._-]{0,127}@[a-z0-9][a-z0-9.-]{0,63}$/i.test(address) ||
+    !Number.isSafeInteger(paise) ||
+    paise <= 0
+  )
+    return null;
+  return (
+    "upi://pay?pa=" +
+    encodeURIComponent(address) +
+    "&pn=" +
+    encodeURIComponent(person) +
+    "&am=" +
+    (paise / 100).toFixed(2) +
+    "&cu=INR"
+  );
+}

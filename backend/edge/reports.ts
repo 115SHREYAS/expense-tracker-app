@@ -1,29 +1,36 @@
 import { Router } from "express";
-import { z } from "zod";
-import {
-  amount,
-  dateKey,
-  Invalid,
-  label,
-  monthRange,
-  paise,
-  rupees,
-  today,
-  view,
-} from "../src/services/domain";
+import { amount, Invalid, label, paise, rupees, today, view } from "../src/services/domain";
 import { entries, filter, period } from "./entries";
 import { Ledger } from "./db";
 
+import { currentPlan, startDay } from "./planning";
+import { budgetPace, cycleFor, groupCycles } from "../src/services/cycle";
+import { settings, budgetPeriod, budgetInput } from "../src/services/planning";
+
 export const reports = Router();
-const month = z.coerce.number().int().min(1).max(12),
-  year = z.coerce.number().int().min(1900).max(9999);
+reports.get("/analytics/planning", async (_, res) => {
+  const l: Ledger = res.locals.ledger;
+  const [plan, history] = await Promise.all([
+    currentPlan(l),
+    l.rows<{ startDay: number }>(
+      "SELECT DISTINCT startDay FROM budgets WHERE userId=? ORDER BY startDay",
+      l.user,
+    ),
+  ]);
+  res.json({ ...plan, budgetDays: history.map((b) => b.startDay) });
+});
+reports.put("/analytics/planning", async (req, res) => {
+  const l: Ledger = res.locals.ledger;
+  const { startDay } = settings.parse(req.body);
+  await l.sql("UPDATE users SET startDay=?,version=version+1 WHERE id=?", startDay, l.user).run();
+  res.json({ cycle: cycleFor(today(), startDay) });
+});
 reports.get(["/budgets", "/analytics/budget-status"], async (req, res) => {
   const l: Ledger = res.locals.ledger;
-  const [y, m] = today().split("-");
+  const asOf = today();
   const budgets = req.path === "/budgets";
-  const yy = year.parse(req.query.year ?? (budgets ? undefined : y)),
-    mm = month.parse(req.query.month ?? (budgets ? undefined : m));
-  const dates = monthRange(yy, mm);
+  const cycle = budgetPeriod(req.query, await startDay(l), !budgets, asOf);
+  const { project } = budgetPace(cycle, asOf);
   const rows = await l.rows<{
     id: string;
     categoryId: string;
@@ -31,20 +38,24 @@ reports.get(["/budgets", "/analytics/budget-status"], async (req, res) => {
     categoryIcon: string;
     amount: number;
     spent: number;
+    actual: number;
   }>(
     `WITH totals AS (
-   SELECT categoryId,SUM(value) spent FROM spending WHERE userId=? AND date>=? AND date<? GROUP BY categoryId)
-   SELECT b.*,c.name categoryName,c.icon categoryIcon,coalesce(t.spent,0) spent FROM budgets b JOIN categories c ON b.categoryId=c.id
-   LEFT JOIN totals t ON t.categoryId=b.categoryId WHERE b.userId=? AND b.year=? AND b.month=?`,
+   SELECT categoryId,SUM(value) spent,SUM(value) FILTER (WHERE date<=?) actual FROM spending WHERE userId=? AND date>=? AND date<? GROUP BY categoryId)
+   SELECT b.*,c.name categoryName,c.icon categoryIcon,coalesce(t.spent,0) spent,coalesce(t.actual,0) actual FROM budgets b JOIN categories c ON b.categoryId=c.id
+   LEFT JOIN totals t ON t.categoryId=b.categoryId WHERE b.userId=? AND b.year=? AND b.month=? AND b.startDay=?`,
+    asOf,
     l.user,
-    dateKey(dates.gte),
-    yy === 9999 && mm === 12 ? "9999-99-99" : dateKey(dates.lt),
+    ...period(cycle),
     l.user,
-    yy,
-    mm,
+    cycle.year,
+    cycle.month,
+    cycle.startDay,
   );
-  const list = rows.map((b) => ({
+  const list = rows.map(({ actual, ...b }) => ({
+    projectedPaise: project(actual),
     ...b,
+    cycle,
     category: { id: b.categoryId, name: b.categoryName, icon: b.categoryIcon },
     amount: rupees(b.amount),
     budgetAmount: rupees(b.amount),
@@ -53,31 +64,31 @@ reports.get(["/budgets", "/analytics/budget-status"], async (req, res) => {
     percentage: Math.round((b.spent * 100) / b.amount),
     status: b.spent >= b.amount ? "over" : b.spent >= b.amount * 0.8 ? "warning" : "under",
   }));
-  res.json(budgets ? { budgets: list } : list);
+  res.json(budgets ? { budgets: list, cycle } : list);
 });
 reports.post("/budgets", async (req, res) => {
   const l: Ledger = res.locals.ledger,
-    d = z.object({ month, year, amount, categoryId: label }).parse(req.body),
+    d = budgetInput.parse(req.body),
     id = crypto.randomUUID();
   await l.category(d.categoryId);
-  await l
-    .sql(
-      "INSERT INTO budgets(id,userId,categoryId,amount,month,year) VALUES(?,?,?,?,?,?)",
-      id,
-      l.user,
-      d.categoryId,
-      paise(d.amount),
-      d.month,
-      d.year,
-    )
-    .run();
-  res.status(201).json({ id, ...d });
+  const row = await l.one<{ startDay: number }>(
+    "INSERT INTO budgets(id,userId,categoryId,amount,month,year,startDay) SELECT ?,id,?,?,?,?,startDay FROM users WHERE id=? AND startDay=coalesce(?,startDay) RETURNING startDay",
+    id,
+    d.categoryId,
+    paise(d.amount),
+    d.month,
+    d.year,
+    l.user,
+    d.startDay ?? null,
+  );
+  if (!row) throw new Invalid("Financial month changed. Refresh your budgets.", 409);
+  res.status(201).json({ id, ...d, startDay: row.startDay });
 });
 reports.put("/budgets/:id", async (req, res) => {
   const l: Ledger = res.locals.ledger,
     value = amount.parse(req.body?.amount);
   const row = await l.one(
-    "UPDATE budgets SET amount=? WHERE userId=? AND id=? RETURNING *",
+    "UPDATE budgets SET amount=? WHERE userId=? AND id=? AND startDay=(SELECT startDay FROM users WHERE id=budgets.userId) RETURNING *",
     paise(value),
     l.user,
     label.parse(req.params.id),
@@ -89,7 +100,7 @@ reports.delete("/budgets/:id", async (req, res) => {
   const l: Ledger = res.locals.ledger;
   if (
     !(await l.one(
-      "DELETE FROM budgets WHERE userId=? AND id=? RETURNING id",
+      "DELETE FROM budgets WHERE userId=? AND id=? AND startDay=(SELECT startDay FROM users WHERE id=budgets.userId) RETURNING id",
       l.user,
       label.parse(req.params.id),
     ))
@@ -125,12 +136,19 @@ reports.get("/analytics/:metric", async (req, res) => {
       `SELECT paymentMode,SUM(value)/100.0 total,COUNT(DISTINCT id) count FROM spending WHERE ${where} AND value<>0 GROUP BY paymentMode`,
       ...args,
     );
-  const days = () =>
-    l.rows(
-      `SELECT substr(date,1,?) date,SUM(value)/100.0 amount FROM spending WHERE ${where} AND value<>0 GROUP BY 1 ORDER BY 1`,
-      metric === "over-time" && req.query.groupBy === "month" ? 7 : 10,
+  const days = async () => {
+    const rows = await l.rows<{ date: string; value: number }>(
+      `SELECT date,SUM(value) value FROM spending WHERE ${where} AND value<>0 GROUP BY 1 ORDER BY 1`,
       ...args,
     );
+    if (metric === "over-time" && req.query.groupBy === "month")
+      return groupCycles(rows, await startDay(l)).map(({ period, value }) => ({
+        date: period.startDate.slice(0, 7),
+        cycle: period,
+        amount: rupees(value),
+      }));
+    return rows.map(({ date, value }) => ({ date, amount: rupees(value) }));
+  };
   switch (metric) {
     case "summary":
       res.json(await summary());

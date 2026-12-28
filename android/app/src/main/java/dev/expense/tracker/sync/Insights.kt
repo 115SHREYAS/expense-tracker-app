@@ -52,10 +52,10 @@ data class Reminders(
 data class Reminder(val key: String, val title: String, val amount: Long)
 
 fun reminders(settings: Reminders, now: LocalDateTime, snapshot: LocalDate, budgets: List<Budget>,
-              forecasts: List<Forecast>, rows: List<Entry>, daily: Long?): List<Reminder> = buildList {
+              forecasts: List<Forecast>, rows: List<Entry>, daily: Long?, startDay: Int = 1): List<Reminder> = buildList {
     val day = now.toLocalDate()
-    val month = YearMonth.from(day)
-    if (settings.budget > 0 && YearMonth.from(snapshot) == month) budgets.forEach {
+    val month = YearMonth.from(cycleStart(day, startDay))
+    if (settings.budget > 0 && snapshot in cycleRange(day, startDay)) budgets.forEach {
         if (it.limit > 0 && it.spent >= (it.limit * settings.budget + 99) / 100)
             add(Reminder("budget/$month/${it.id}", "${it.name} · ≥${settings.budget}% spent", it.spent))
     }
@@ -74,4 +74,4 @@ fun reminders(settings: Reminders, now: LocalDateTime, snapshot: LocalDate, budg
 }
 
 fun ConnectedBook.remindersAt(now: LocalDateTime) =
-    reminders(inbox.reminders, now, asOf, budgets, forecasts, history, daily)
+    reminders(inbox.reminders, now, asOf, budgets, forecasts, history, daily, startDay)

@@ -62,6 +62,20 @@ test("two request IDs for one reliable payment return the original split", async
   assert.equal(await db.prepare("SELECT count(*) FROM transactions").first("count(*)"), 1);
 });
 
+test("matching a reference cannot silently skip group or settlement details", async (t) => {
+  const { pay, post, get } = await setup(t);
+  const group = (await post("ledger/groups", {name: "Trip", members: ["Ana"]}).expect(201)).body;
+  const action = {kind: "EXPENSE", claims: [{person: "Ana", amount: 50}, {person: "Raj", amount: 50}]};
+  const bill = (await pay({action}).expect(201)).body;
+  await pay({action, groupId: group.id}).expect(422);
+  const receipt = {type: "CREDIT", amount: 50, reference: "PAY-1234"};
+  const settle = (claimId: string) => ({...receipt, action: {kind:"SETTLEMENT", allocations:[{claimId, amount: 50}]}});
+  const first = (await pay(settle(bill.claims[0].id)).expect(201)).body;
+  assert.equal((await pay(settle(bill.claims[0].id)).expect(201)).body.id, first.id);
+  await pay(settle(bill.claims[1].id)).expect(422);
+  assert.equal((await get("ledger").expect(200)).body.toCollect, 50);
+});
+
 test("concurrent phones, replay, weak evidence, distinct purchases and owners", async (t) => {
   const { db, pay } = await setup(t);
   const requestId = crypto.randomUUID();
@@ -162,7 +176,11 @@ for (const statementFirst of [false, true]) {
     await pay({ ...credit, captured: true }).expect(422);
     const settle = { kind: "SETTLEMENT", allocations: [{ claimId: bill.claims[0].id, amount: 100 }] };
     const receipt = { ...credit, app: "Google Pay", captured: true, action: settle, requestId: crypto.randomUUID() };
-    const payment = await classify((await pay(receipt).expect(201)).body, "Google Pay", settle);
+    if (statementFirst) await pay(receipt).expect(422);
+    const original = statementFirst
+      ? (await get("transactions?search=From%20Asha").expect(200)).body.transactions[0]
+      : (await pay(receipt).expect(201)).body;
+    const payment = await classify(original, "Google Pay", settle);
     assert.equal(payment.app, "Google Pay");
     await statement(2);
     assert.equal((await pay(receipt).expect(201)).body.id, payment.id);

@@ -1,136 +1,57 @@
-import { Router, Response } from "express";
-import { authenticate, AuthRequest } from "../middleware/auth";
-import prisma from "../utils/prisma";
-
-import { amount as validAmount, budgets } from "../services/ledger";
-import { z } from "zod";
+import { Router } from "express";
+import { authenticate, type AuthRequest } from "../middleware/auth";
+import { startDay } from "../services/currentPlan";
+import { amount, budgets, categoryAllowed, type Db, Invalid, label, write } from "../services/ledger";
+import { budgetInput, budgetPeriod } from "../services/planning";
 
 const router = Router();
+router.use(authenticate);
+const include = { category: { select: { id: true, name: true, icon: true } } };
 
-router.get("/", authenticate, async (req: AuthRequest, res) => {
-  const year = z.coerce.number().int().min(1900).max(9999).parse(req.query.year);
-  const month = z.coerce.number().int().min(1).max(12).parse(req.query.month);
-  res.json({ budgets: await budgets(req.userId!, year, month) });
+router.get("/", async (req: AuthRequest, res) => {
+  const userId = req.userId!;
+  const cycle = budgetPeriod(req.query, await startDay(userId));
+  res.json({ cycle, budgets: await budgets(userId, cycle) });
 });
 
-// POST / — Create a budget
-router.post("/", authenticate, async (req: AuthRequest, res: Response) => {
-  try {
-    const { categoryId, amount, month, year } = req.body;
-
-    if (!categoryId || !amount || !month || !year) {
-      res.status(400).json({ error: "categoryId, amount, month, and year are required" });
-      return;
-    }
-
-    if (amount <= 0) {
-      res.status(400).json({ error: "Amount must be greater than 0" });
-      return;
-    }
-
-    if (month < 1 || month > 12) {
-      res.status(400).json({ error: "Month must be between 1 and 12" });
-      return;
-    }
-
-    if (
-      !validAmount.safeParse(amount).success ||
-      !Number.isInteger(month) ||
-      !Number.isInteger(year) ||
-      typeof categoryId !== "string" ||
-      !(await prisma.category.findFirst({ where: { id: categoryId, scope: { in: ["system", req.userId!] } } }))
-    ) {
-      res.status(400).json({ error: "Check the category, amount and period" });
-      return;
-    }
-    // Check for duplicate
-    const existing = await prisma.budget.findUnique({
-      where: {
-        userId_categoryId_month_year: {
-          userId: req.userId!,
-          categoryId,
-          month,
-          year,
-        },
-      },
-    });
-
-    if (existing) {
-      res.status(409).json({ error: "Budget already exists for this category and month" });
-      return;
-    }
-
-    const budget = await prisma.budget.create({
-      data: {
-        userId: req.userId!,
-        categoryId,
-        amount,
-        month,
-        year,
-      },
-      include: { category: { select: { id: true, name: true, icon: true } } },
-    });
-
-    res.status(201).json({ ...budget, amount: Number(budget.amount) });
-  } catch (error) {
-    console.error("Create budget error:", error);
-    res.status(500).json({ error: "Internal server error" });
-  }
+router.post("/", async (req: AuthRequest, res) => {
+  const userId = req.userId!;
+  const input = budgetInput.parse(req.body);
+  const budget = await write(userId, async (db) => {
+    await categoryAllowed(db, userId, input.categoryId);
+    const day = await startDay(userId, db);
+    if (input.startDay !== undefined && input.startDay !== day)
+      throw new Invalid("Financial month changed. Refresh your budgets.", 409);
+    return db.budget.create({ data: { ...input, userId, startDay: day }, include });
+  });
+  res.status(201).json({ ...budget, amount: Number(budget.amount) });
 });
 
-// PUT /:id — Update budget amount
-router.put("/:id", authenticate, async (req: AuthRequest, res: Response) => {
-  try {
-    const id = req.params.id as string;
-    const { amount } = req.body;
-
-    if (!validAmount.safeParse(amount).success) {
-      res.status(400).json({ error: "Amount must be greater than 0" });
-      return;
-    }
-
-    const budget = await prisma.budget.findFirst({
-      where: { id, userId: req.userId! },
-    });
-
-    if (!budget) {
-      res.status(404).json({ error: "Budget not found" });
-      return;
-    }
-
-    const updated = await prisma.budget.update({
-      where: { id },
-      data: { amount },
-      include: { category: { select: { id: true, name: true, icon: true } } },
-    });
-
-    res.json({ ...updated, amount: Number(updated.amount) });
-  } catch (error) {
-    console.error("Update budget error:", error);
-    res.status(500).json({ error: "Internal server error" });
-  }
+// The owner lock also serializes these edits against a change of start day.
+async function activeBudget(db: Db, userId: string, id: string) {
+  const where = { id, userId, startDay: await startDay(userId, db) };
+  if (!(await db.budget.findFirst({ where, select: { id: true } })))
+    throw new Invalid("Budget not found", 404);
+  return where;
+}
+router.put("/:id", async (req: AuthRequest, res) => {
+  const userId = req.userId!;
+  const value = amount.parse(req.body?.amount);
+  const updated = await write(userId, async (db) =>
+    db.budget.update({
+      where: await activeBudget(db, userId, label.parse(req.params.id)),
+      data: { amount: value },
+      include,
+    }),
+  );
+  res.json({ ...updated, amount: Number(updated.amount) });
 });
 
-// DELETE /:id — Delete budget
-router.delete("/:id", authenticate, async (req: AuthRequest, res: Response) => {
-  try {
-    const id = req.params.id as string;
-
-    const budget = await prisma.budget.findFirst({
-      where: { id, userId: req.userId! },
-    });
-
-    if (!budget) {
-      res.status(404).json({ error: "Budget not found" });
-      return;
-    }
-
-    await prisma.budget.delete({ where: { id } });
-    res.json({ success: true });
-  } catch (error) {
-    console.error("Delete budget error:", error);
-    res.status(500).json({ error: "Internal server error" });
-  }
+router.delete("/:id", async (req: AuthRequest, res) => {
+  const userId = req.userId!;
+  await write(userId, async (db) =>
+    db.budget.delete({ where: await activeBudget(db, userId, label.parse(req.params.id)) }),
+  );
+  res.json({ success: true });
 });
-
 export default router;

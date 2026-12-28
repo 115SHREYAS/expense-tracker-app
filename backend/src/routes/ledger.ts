@@ -9,6 +9,8 @@ import {
   day,
   decimal,
   friendInput,
+  groupInput,
+  groupView,
   include,
   Invalid,
   label,
@@ -66,7 +68,7 @@ router.get("/", async (req: AuthRequest, res) => {
   const userId = req.userId!;
   const date = today();
   const now = day.parse(date);
-  const [accounts, rows, schedules, goals, friends] = await Promise.all([
+  const [accounts, rows, schedules, goals, friends, groups] = await Promise.all([
     prisma.account.findMany({
       where: { userId },
       include: { statements: { orderBy: { closing: "desc" } }, ranges: { orderBy: { lastDay: "desc" } } },
@@ -77,7 +79,7 @@ router.get("/", async (req: AuthRequest, res) => {
         userId,
         OR: [{ accountId: { not: null } }, { claims: { some: {} } }, { scheduleId: { not: null } }],
       },
-      include,
+      include: { ...include, groupBill: true },
       orderBy: { date: "asc" },
     }),
     prisma.schedule.findMany({ where: { userId }, orderBy: { start: "asc" } }),
@@ -87,6 +89,7 @@ router.get("/", async (req: AuthRequest, res) => {
       select: { id: true, name: true },
       orderBy: { nameKey: "asc" },
     }),
+    prisma.expenseGroup.findMany({ where: { userId }, orderBy: { nameKey: "asc" } }),
   ]);
   const claims = rows.flatMap((t) =>
     t.claims.map((c) => ({
@@ -95,6 +98,7 @@ router.get("/", async (req: AuthRequest, res) => {
       amount: Number(c.amount),
       remaining: rupees(open(c)),
       billId: t.id,
+      groupId: t.groupBill?.groupId ?? null,
       bill: t.description,
       date: t.date,
       receivable: receivable(t.kind),
@@ -165,7 +169,7 @@ router.get("/", async (req: AuthRequest, res) => {
       (now.getUTCFullYear() - start.getUTCFullYear()) * 12 + now.getUTCMonth() - start.getUTCMonth();
     const matched = new Set(
       rows
-        .filter((r) => r.scheduleId === s.id && !["PENDING", "MATCHED", "REVIEW"].includes(r.kind))
+        .filter((r) => r.scheduleId === s.id && ["EXPENSE", "TRANSFER"].includes(r.kind))
         .map((r) => dateKey(r.date).slice(0, 7)),
     );
     let next: Date | null = null;
@@ -185,6 +189,7 @@ router.get("/", async (req: AuthRequest, res) => {
   res.json({
     accounts: balances,
     friends,
+    groups: groups.map(groupView),
     claims,
     schedules: planned,
     goals,
@@ -204,6 +209,28 @@ router.get("/", async (req: AuthRequest, res) => {
       where: { userId, accountId: null, kind: { notIn: ["FRIEND", "MATCHED"] } },
     }),
   });
+});
+
+router.post("/groups", async (req: AuthRequest, res) => {
+  const group = await prisma.expenseGroup.create({
+    data: { userId: req.userId!, ...groupInput.parse(req.body) },
+  });
+  res.status(201).json(groupView(group));
+});
+router.put("/groups/:id", async (req: AuthRequest, res) => {
+  const id = label.parse(req.params.id),
+    data = groupInput.parse(req.body);
+  const { count } = await prisma.expenseGroup.updateMany({ where: { id, userId: req.userId! }, data });
+  if (!count) throw new Invalid("Group not found", 404);
+  res.json(groupView({ id, ...data }));
+});
+router.delete("/groups/:id", async (req: AuthRequest, res) => {
+  const userId = req.userId!;
+  const { count } = await write(userId, (db) =>
+    db.expenseGroup.deleteMany({ where: { id: label.parse(req.params.id), userId } }),
+  );
+  if (!count) throw new Invalid("Group not found", 404);
+  res.sendStatus(204);
 });
 
 router.post("/friends", async (req: AuthRequest, res) => {

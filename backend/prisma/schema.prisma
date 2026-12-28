@@ -9,6 +9,7 @@ datasource db {
 
 model User {
   id           String        @id @default(uuid())
+  startDay     Int           @default(1) @map("start_day")
   email        String        @unique
   passwordHash String        @map("password_hash")
   createdAt    DateTime      @default(now()) @map("created_at")
@@ -18,6 +19,7 @@ model User {
   accounts     Account[]
   schedules    Schedule[]
   friends      Friend[]
+  groups       ExpenseGroup[]
   accountPreviews AccountPreview[]
 
   @@map("users")
@@ -33,6 +35,29 @@ model AccountPreview {
 
   @@index([expiresAt])
   @@map("account_previews")
+}
+
+model ExpenseGroup {
+  id      String @id @default(uuid())
+  userId  String @map("user_id")
+  user    User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name    String
+  nameKey String @map("name_key")
+  members String
+  bills   ExpenseGroupBill[]
+
+  @@unique([userId, nameKey])
+  @@map("expense_groups")
+}
+
+model ExpenseGroupBill {
+  transactionId String @id @map("transaction_id")
+  transaction   Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  groupId       String @map("group_id")
+  group         ExpenseGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([groupId])
+  @@map("expense_group_bills")
 }
 
 model Friend {
@@ -94,6 +119,7 @@ model Category {
 }
 
 model Transaction {
+  groupBill    ExpenseGroupBill?
   id           String            @id @default(uuid())
   userId       String            @map("user_id")
   date         DateTime
@@ -167,6 +193,7 @@ enum PaymentMode {
 
 model Budget {
   id         String   @id @default(uuid())
+  startDay   Int      @default(1) @map("start_day")
   userId     String   @map("user_id")
   categoryId String   @map("category_id")
   amount     Decimal  @db.Decimal(14, 2)
@@ -177,7 +204,7 @@ model Budget {
   user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, categoryId, month, year])
+  @@unique([userId, categoryId, month, year, startDay])
   @@index([userId, month, year])
   @@map("budgets")
 }

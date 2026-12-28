@@ -1,3 +1,7 @@
+import { useAmounts } from "../context/ledgerDisplay";
+import { getPlan, dates } from "../lib/planning";
+import BillReview from "../components/BillReview";
+import CycleSettings from "../components/CycleSettings";
 import { useState, type FormEvent } from "react";
 import { Link, NavLink, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { CalendarDays, CreditCard, Landmark, Pencil, Plus, Upload, Users, Wallet, X } from "lucide-react";
@@ -17,6 +21,7 @@ import {
 } from "../lib/finance";
 import { useResource } from "../lib/useResource";
 import { Dialog, Notice, Pending, Progress } from "../components/UI";
+import { Groups, NetBalances } from "../components/Groups";
 import AddTransaction from "../components/AddTransaction";
 import AccountStatement from "../components/AccountStatement";
 import Budgets from "./Budgets";
@@ -84,7 +89,10 @@ export function Editor({
           busy={busy}
           setBusy={setBusy}
           back={() => setStatement(false)}
-          done={(id) => { close(); saved(id); }}
+          done={(id) => {
+            close();
+            saved(id);
+          }}
         />
       )}
       <form className={statement ? "hidden" : "form-stack"} onSubmit={submit}>
@@ -113,8 +121,12 @@ export function Editor({
               </label>
             )}
             {!edit.account && type === "BANK" && (
-              <button type="button" className="text-button justify-self-start" disabled={busy}
-                onClick={() => setStatement(true)}>
+              <button
+                type="button"
+                className="text-button justify-self-start"
+                disabled={busy}
+                onClick={() => setStatement(true)}
+              >
                 <Upload size={16} /> Use this month’s statement
               </button>
             )}
@@ -240,6 +252,7 @@ export function Editor({
 }
 
 export function Accounts() {
+  const { money } = useAmounts();
   const state = useResource(getLedger);
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -400,7 +413,8 @@ export function Accounts() {
   );
 }
 
-function Person({ bill: b, refresh }: { bill: Bill; refresh: () => void }) {
+function Person({ bill: b, refresh, groupName }: { bill: Bill; refresh: () => void; groupName?: string }) {
+  const { money } = useAmounts();
   return (
     <li className="person-row">
       <div className="person-initial">{b.person[0]}</div>
@@ -411,6 +425,7 @@ function Person({ bill: b, refresh }: { bill: Bill; refresh: () => void }) {
         </Link>
         <small>
           {transactionDate(b.date)}
+          {groupName ? " · " + groupName : ""}
           {b.externalBill ? " · " + b.externalBill : ""}
         </small>
         {b.receipts.map((r) => (
@@ -537,13 +552,22 @@ function Friends({
 }
 
 export function People() {
+  const { cash } = useAmounts();
   const state = useResource(getLedger);
   const [history, setHistory] = useState(false);
+  const [groupId, selectGroup] = useState("");
   const [friendId, selectFriend] = useState("");
   const data = state.data;
+  const group = data?.groups?.find((g) => g.id === groupId);
+  const groupNames = new Map(data?.groups?.map((g) => [g.id, g.name]));
   const selected = data?.friends.find((f) => f.id === friendId);
   const claims =
-    data?.claims.filter((c) => !selected || personKey(c.person) === personKey(selected.name)) ?? [];
+    data?.claims.filter(
+      (c) =>
+        (!group || c.groupId === group.id) && (!selected || personKey(c.person) === personKey(selected.name)),
+    ) ?? [];
+  const total = (incoming: boolean) =>
+    cash(claims.reduce((sum, c) => sum + (c.receivable === incoming ? cents(c.remaining) : 0), 0));
   return (
     <>
       <div className="page-heading">
@@ -553,12 +577,14 @@ export function People() {
             Split existing payment
           </Link>
           <AddTransaction
+            group={group}
             initial="FRIEND"
             friendName={selected?.name}
             label="Someone paid for me"
             onAdded={state.refresh}
           />
           <AddTransaction
+            group={group}
             startShared
             friendName={selected?.name}
             label="New split bill"
@@ -570,10 +596,31 @@ export function People() {
         <Pending {...state} />
       ) : (
         <>
+          <Groups
+            group={group}
+            data={data}
+            select={(id) => {
+              selectGroup(id);
+              selectFriend("");
+            }}
+            refresh={state.refresh}
+          />
+          <div className="people-overview">
+            <div>
+              <p>{selected ? selected.name + " owes you" : "Owed to you"}</p>
+              <strong className="received">{total(true)}</strong>
+            </div>
+            <div>
+              <p>You owe {selected?.name}</p>
+              <strong>{total(false)}</strong>
+            </div>
+          </div>
+          <NetBalances group={group} claims={claims} refresh={state.refresh} />
           <Friends friends={data.friends} selected={selected} select={selectFriend} refresh={state.refresh} />
           <div className="actions mb-5">
             {claims.filter((c) => c.remaining > 0).length > 1 && (
               <AddTransaction
+                group={group}
                 initial="SETTLEMENT"
                 friendName={selected?.name}
                 label="Settle several bills"
@@ -588,19 +635,20 @@ export function People() {
           <div className="people-columns">
             {[true, false].map((incoming) => {
               const bills = claims.filter((c) => c.receivable === incoming && (history || c.remaining > 0));
-              const total = bills.reduce((sum, bill) => sum + cents(bill.remaining), 0);
               return (
                 <section key={String(incoming)}>
                   <div className="account-balance">
-                    <h2>{incoming ? "Owed to you" : "You owe"}</h2>
-                    <strong className={"numbers" + (incoming ? " received" : "")}>
-                      {money(total / 100)}
-                    </strong>
+                    <h2>{incoming ? "To collect" : "To pay"}</h2>
                   </div>
                   {bills.length ? (
                     <ul>
                       {bills.map((b) => (
-                        <Person key={b.id} bill={b} refresh={state.refresh} />
+                        <Person
+                          key={b.id}
+                          bill={b}
+                          groupName={groupNames.get(b.groupId ?? "")}
+                          refresh={state.refresh}
+                        />
                       ))}
                     </ul>
                   ) : (
@@ -627,6 +675,8 @@ export function People() {
 }
 
 function Recurring() {
+  const plan = useResource(getPlan);
+  const { money } = useAmounts();
   const state = useResource(getLedger);
   const [add, set] = useState(false);
   const [error, setError] = useState("");
@@ -634,6 +684,7 @@ function Recurring() {
     if (!confirm("Stop this forecast? Recorded payments will stay in Activity.")) return;
     try {
       await api.delete("/ledger/schedules/" + id);
+      plan.refresh();
       state.refresh();
     } catch {
       setError("Unable to stop this forecast.");
@@ -645,7 +696,7 @@ function Recurring() {
         <h1>Recurring payments</h1>
         <button className="button primary" onClick={() => set(true)}>
           <Plus size={16} />
-          Add payment
+          Add bill
         </button>
       </div>
       {error && <Notice>{error}</Notice>}
@@ -658,36 +709,163 @@ function Recurring() {
           <p>Add a monthly subscription, EMI or rent payment.</p>
         </div>
       ) : (
-        state.data.schedules.map((s) => (
-          <div className="schedule-row" key={s.id}>
-            <div>
-              <h3>{s.name}</h3>
-              <small>
-                {s.next ? "Due " + transactionDate(s.next) : "Complete"} ·{" "}
-                {s.months ? s.months + " months" : "Monthly"}
-              </small>
+        <>
+          {plan.data && plan.data.bills.length > 0 && (
+            <section className="mb-6">
+              <h2>Unpaid this cycle</h2>
+              {plan.data.bills.map((b) => (
+                <BillReview
+                  key={b.id + b.due}
+                  bill={b}
+                  asOf={plan.data!.asOf}
+                  refresh={() => {
+                    state.refresh();
+                    plan.refresh();
+                  }}
+                />
+              ))}
+            </section>
+          )}
+          <h2>All schedules</h2>
+          {state.data.schedules.map((s) => (
+            <div className="schedule-row" key={s.id}>
+              <div>
+                <h3>{s.name}</h3>
+                <small>
+                  {s.next ? "Due " + transactionDate(s.next) : "Complete"} ·{" "}
+                  {s.months ? s.months + (s.months === 1 ? " month" : " months") : "Monthly"}
+                </small>
+              </div>
+              <span className="amount ml-auto">{money(s.amount)}</span>
+              <button className="icon-button" aria-label={"Stop " + s.name} onClick={() => remove(s.id)}>
+                <X size={16} />
+              </button>
             </div>
-            <span className="amount ml-auto">{money(s.amount)}</span>
-            <button className="icon-button" aria-label={"Stop " + s.name} onClick={() => remove(s.id)}>
-              <X size={16} />
-            </button>
-          </div>
-        ))
+          ))}
+        </>
       )}
-      {add && <Editor edit={{ kind: "schedules" }} close={() => set(false)} saved={state.refresh} />}
+      {add && (
+        <Editor
+          edit={{ kind: "schedules" }}
+          close={() => set(false)}
+          saved={() => {
+            state.refresh();
+            plan.refresh();
+          }}
+        />
+      )}
     </>
   );
 }
+function CyclePlan() {
+  const resource = useResource(getPlan);
+  const { cash } = useAmounts();
+  const p = resource.data;
+  if (!p) return <Pending {...resource} />;
+  const query = new URLSearchParams({ startDate: p.cycle.startDate, endDate: p.asOf });
+  return (
+    <>
+      <div className="page-heading">
+        <h1>Your plan</h1>
+      </div>
+      <div className="plan-summary">
+        <section>
+          <h2>{dates(p.cycle)}</h2>
+          <CycleSettings plan={p} refresh={resource.refresh} />
+          <dl className="comparison numbers">
+            <div>
+              <dt>
+                <Link to={"/transactions?kind=INCOME&" + query}>Income received</Link>
+              </dt>
+              <dd>{cash(p.incomePaise)}</dd>
+            </div>
+            <div>
+              <dt>
+                <Link to={"/transactions?scope=spending&" + query}>Personal spending</Link>
+              </dt>
+              <dd>{cash(-p.personalPaise)}</dd>
+            </div>
+            <div>
+              <dt>
+                <Link to="/schedules">Unpaid bills</Link>
+              </dt>
+              <dd>{cash(-p.commitmentsPaise)}</dd>
+            </div>
+            <div>
+              <dt>
+                <Link to="/goals">Savings reserved</Link>
+              </dt>
+              <dd>{cash(-p.savingsPaise)}</dd>
+            </div>
+            <div>
+              <dt>{p.availablePaise < 0 ? "Shortfall" : "Safe to spend"}</dt>
+              <dd>
+                {p.dailyPaise === null && p.availablePaise >= 0 ? "—" : cash(Math.abs(p.availablePaise))}
+              </dd>
+            </div>
+          </dl>
+          <p className="muted">
+            Estimate through {transactionDate(p.asOf)}. Category limits don’t reduce this figure.
+          </p>
+          <Link className="text-button mt-4" to="/budgets">
+            Manage category budgets
+          </Link>
+        </section>
+        <section>
+          <div className="section-heading">
+            <h2>Unpaid bills</h2>
+            <Link className="text-button" to="/schedules">
+              Recurring
+            </Link>
+          </div>
+          {p.bills.map((b) => (
+            <BillReview key={b.id + b.due} bill={b} asOf={p.asOf} refresh={resource.refresh} />
+          ))}
+          {!p.bills.length && <p className="muted mt-2">No outstanding plans this cycle.</p>}
+          <div className="section-heading mt-6">
+            <h2>Savings goals</h2>
+            <Link className="text-button" to="/goals">
+              Manage
+            </Link>
+          </div>
+          {p.goals.map((g) => (
+            <Link className="schedule-row" key={g.id} to="/goals">
+              {g.name}
+              <span>
+                {g.status === "active"
+                  ? g.neededPaise
+                    ? cash(g.neededPaise) + " to save"
+                    : "On pace"
+                  : g.status}
+              </span>
+            </Link>
+          ))}
+          {!p.goals.length && <p className="muted mt-2">Set a target date to plan contributions.</p>}
+        </section>
+      </div>
+    </>
+  );
+}
+
 export function Plan() {
   const { pathname } = useLocation();
   return (
     <>
       <nav aria-label="Plan" className="plan-nav">
+        <NavLink to="/plan">Summary</NavLink>
         <NavLink to="/budgets">Budgets</NavLink>
-        <NavLink to="/goals">Savings goals</NavLink>
+        <NavLink to="/goals">Goals</NavLink>
         <NavLink to="/schedules">Recurring</NavLink>
       </nav>
-      {pathname === "/goals" ? <Goals /> : pathname === "/schedules" ? <Recurring /> : <Budgets />}
+      {pathname === "/plan" ? (
+        <CyclePlan />
+      ) : pathname === "/goals" ? (
+        <Goals />
+      ) : pathname === "/schedules" ? (
+        <Recurring />
+      ) : (
+        <Budgets />
+      )}
     </>
   );
 }

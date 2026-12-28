@@ -37,11 +37,14 @@ test("pre-ledger and current PostgreSQL records convert without login credential
    INSERT INTO bank_ranges(id,account_id,source,first_day,last_day,opening,balance)
      VALUES('range','bank','SBI','2026-08-03','2026-08-04',1000,899.95);
    INSERT INTO friends(id,user_id,name,name_key) VALUES ('friend','me','Asha','asha');
+   INSERT INTO expense_groups(id,user_id,name,name_key,members) VALUES ('g1','me','Trip','trip','["A"]');
+   INSERT INTO expense_group_bills(group_id,transaction_id) VALUES ('g1','one');
    UPDATE transactions SET account_id='bank';
    INSERT INTO claims(id,transaction_id,person,amount) VALUES('share','one','A',60);
    INSERT INTO transactions(id,user_id,date,description,type,amount,payment_mode,source,hash,kind,account_id)
     VALUES('receipt','me','2026-08-04','Received','CREDIT',20,'UPI','MANUAL','hash2','SETTLEMENT','bank');
    INSERT INTO settlements(transaction_id,claim_id,amount) VALUES('receipt','share',20);`);
+    await pg.exec("UPDATE users SET start_day=25 WHERE id='me'");
     const snapshotData = await snapshot(pg),
       { sql, report } = convert(snapshotData, owners);
     assert.equal(report[0].spending, 6005);
@@ -53,9 +56,13 @@ test("pre-ledger and current PostgreSQL records convert without login credential
     schema(db);
     db.exec(sql);
     verify(db);
+    assert.equal(db.prepare("SELECT startDay FROM users WHERE id='me'").get().startDay, 25);
+    assert.equal(db.prepare("SELECT startDay FROM budgets WHERE id='budget'").get().startDay, 1);
     assert.equal(db.prepare("SELECT verifiedBalance FROM accounts WHERE verifiedOn='2026-08-04'").get().verifiedBalance,89995);
     assert.equal(db.prepare("SELECT balance FROM bank_ranges WHERE firstDay='2026-08-03' AND lastDay='2026-08-04'").get().balance,89995);
     assert.equal(db.prepare("SELECT name FROM friends WHERE userId='me'").get().name, "Asha");
+    assert.equal(db.prepare("SELECT groupId FROM expense_group_bills WHERE transactionId='one'").get().groupId, "g1");
+    assert.equal(db.prepare("SELECT members FROM expense_groups WHERE id='g1'").get().members, '["A"]');
     assert.equal(db.prepare("SELECT date FROM transactions WHERE id='one'").get().date, "2026-08-03");
     db.close();
     const key = randomBytes(32);
@@ -347,6 +354,9 @@ test("Phase 1 upgrades preserve live read-only grants, refresh history and rollb
       .sort();
     for (const file of files.slice(0, 10)) db.exec(readFileSync("migrations/" + file, "utf8"));
     db.exec(`INSERT INTO users(id,email) VALUES ('owner','owner@example.test');
+ INSERT INTO categories(id,name) VALUES('food','Dining');
+ INSERT INTO budgets(id,userId,categoryId,amount,month,year,createdAt)
+ VALUES('old','owner','food',12345,2,2024,'2024-01-10T00:00:00Z');
  INSERT INTO mcp_clients(id,name,redirects,refresh) VALUES ('client','chat','[]',1);
  INSERT INTO mcp_grants(id,userId,clientId,redirect,resource,scope,challenge,accessHash,refreshHash,expiresAt,accessExpiresAt,lastTool)
  VALUES('grant','owner','client','https://chat.example','https://ledger.example/mcp','spending:read','fixture','access','refresh',9999999999,9999999999,'find_payments');
@@ -360,6 +370,14 @@ test("Phase 1 upgrades preserve live read-only grants, refresh history and rollb
     const snapshot = old();
     for (const file of files.slice(10)) db.exec(readFileSync("migrations/" + file, "utf8"));
     assert.deepEqual(old(), snapshot);
+    assert.deepEqual(
+      { ...db.prepare("SELECT startDay,createdAt,amount FROM budgets WHERE id='old'").get() },
+      { startDay: 1, createdAt: "2024-01-10T00:00:00Z", amount: 12345 },
+    );
+    db.exec(
+      "INSERT INTO budgets(id,userId,categoryId,amount,month,year,startDay) VALUES('new','owner','food',25000,2,2024,31)",
+    );
+    assert.throws(() => db.exec("UPDATE budgets SET startDay=1 WHERE id='new'"), /UNIQUE/);
     assert.equal(db.prepare("SELECT approved FROM mcp_grants").get().approved, "spending:read");
     assert.equal(db.prepare("SELECT digest FROM mcp_used_refresh").get().digest, "refresh");
     assert.equal(db.prepare("SELECT count(*) n FROM mcp_preferences").get().n, 0);

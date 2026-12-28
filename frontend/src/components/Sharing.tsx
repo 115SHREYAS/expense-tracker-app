@@ -1,3 +1,4 @@
+import { useAmounts } from "../context/ledgerDisplay";
 import { useState } from "react";
 import { Trash2, Plus, Users } from "lucide-react";
 import { cents, money, personKey, type Claim, type Friend, type Transaction } from "../lib/finance";
@@ -7,6 +8,7 @@ export function SharingFields({
   amount,
   friends,
   initialFriend,
+  initialMembers,
   existing = [],
   reference,
   refund = false,
@@ -14,6 +16,7 @@ export function SharingFields({
   amount: number;
   friends: Friend[];
   initialFriend?: string;
+  initialMembers?: string[];
   existing?: Claim[];
   reference?: string | null;
   refund?: boolean;
@@ -26,7 +29,7 @@ export function SharingFields({
           unit: "amount",
           shares: existing.map((c) => ({ person: c.person, amount: String(c.amount) })),
         }
-      : { mode: "equal", names: [initialFriend ?? ""] },
+      : { mode: "equal", names: initialFriend ? [initialFriend] : (initialMembers ?? [""]) },
   );
   const shares = calculate(state, total);
   const names = state.mode === "own" ? [state.group] : shares.map((s) => s.person);
@@ -182,7 +185,9 @@ export function SharingFields({
           {current <= 7 && (
             <div
               className="table-ring"
-              style={{ background: "conic-gradient(var(--chart) " + 100 / (current + 1) + "%,var(--line) 0)" }}
+              style={{
+                background: "conic-gradient(var(--chart) " + 100 / (current + 1) + "%,var(--line) 0)",
+              }}
             >
               <div>
                 <span>Your share</span>
@@ -314,6 +319,7 @@ export function SharingFields({
 }
 
 export function EntryAmount({ item: t }: { item: Transaction }) {
+  const { money, hidden } = useAmounts();
   const personal = ["EXPENSE", "FRIEND", "REFUND"].includes(t.kind);
   const credit = t.type === "CREDIT";
   const amount = personal ? Math.abs(t.personalAmount) : t.amount;
@@ -328,7 +334,7 @@ export function EntryAmount({ item: t }: { item: Transaction }) {
           {money(t.amount)} {credit ? "received" : "paid"}
         </small>
       )}
-      {!personal && t.kind !== "INCOME" && <small>₹0 spend</small>}
+      {!hidden && !personal && t.kind !== "INCOME" && <small>₹0 spend</small>}
     </div>
   );
 }

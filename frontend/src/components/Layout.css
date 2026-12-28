@@ -1,0 +1,401 @@
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  background: var(--canvas);
+}
+.header-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.header-tools .global-search {
+  display: none;
+}
+.saved-toast {
+  position: fixed;
+  z-index: 9;
+  bottom: calc(86px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: var(--canvas);
+  border-radius: 12px;
+  padding: 12px 20px;
+  font-weight: 560;
+  pointer-events: none;
+}
+.page .merchant {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 560;
+  min-width: 0;
+}
+.private :is(.progress-track, .goal-progress, .axis) {
+  visibility: hidden;
+}
+@media (min-width: 1021px) {
+  body:has(.site-header) {
+    --rail: clamp(210px, 17vw, 264px);
+    padding-left: var(--rail);
+  }
+  .site-header .header-content,
+  main.wrap.page {
+    width: min(calc(100% - 8vw), 1240px);
+  }
+  .site-header .header-content {
+    display: flex;
+  }
+  .site-header .header-content > a {
+    position: fixed;
+    top: 22px;
+    left: 24px;
+    z-index: 2;
+  }
+  .site-header .main-nav {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: var(--rail);
+    flex-direction: column;
+    gap: 6px;
+    background: var(--surface);
+    border-right: 1px solid var(--line);
+    padding: 100px 16px 24px;
+    overflow: auto;
+  }
+  .site-header .main-nav a {
+    padding: 14px 16px;
+    gap: 14px;
+    border-radius: 10px;
+    font-size: 15px;
+  }
+  .site-header .main-nav a svg {
+    display: block;
+  }
+  .site-header .main-nav a:hover {
+    background: var(--soft);
+  }
+  .site-header .main-nav a.active {
+    background: var(--tint);
+    color: var(--accent);
+  }
+  .header-tools {
+    width: 100%;
+    gap: 16px;
+  }
+  .header-tools .global-search {
+    display: flex;
+    width: min(340px, 40%);
+    margin-right: auto;
+  }
+  .header-tools input[type="search"] {
+    border-radius: 12px;
+    background: var(--soft);
+    border-color: transparent;
+  }
+}
+@media (min-width: 851px) and (max-width: 1020px) {
+  .site-header .header-content {
+    gap: 12px;
+  }
+  .site-header .main-nav {
+    gap: 15px;
+  }
+}
+@media (max-width: 1020px) {
+  .quick-add span {
+    display: none;
+  }
+  .header-tools .quick-add {
+    min-height: 40px;
+    width: 40px;
+    padding: 0;
+    border-radius: 50%;
+  }
+  .header-tools {
+    gap: 6px;
+  }
+}
+@media (max-width: 850px) {
+  .site-header .header-content {
+    gap: 4px;
+  }
+  .page .page-heading {
+    gap: 10px;
+    flex-wrap: nowrap;
+  }
+  .page .page-heading:has(.actions > :nth-child(2)),
+  .page .page-heading:has(.month-picker) {
+    flex-wrap: wrap;
+  }
+  .page .page-heading .actions {
+    width: auto;
+    flex-wrap: wrap;
+  }
+  .page .page-heading .actions:has(> :nth-child(2)) {
+    width: 100%;
+  }
+  .page .page-heading .actions:has(.month-picker),
+  .page .month-picker {
+    width: 100%;
+  }
+  .site-header .icon-button,
+  .page .icon-button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
+@media (max-width: 370px) {
+  .header-tools {
+    gap: 2px;
+  }
+  .site-header .brand {
+    font-size: 16px;
+    gap: 6px;
+  }
+}
+.dialog:has(.payment-entry) {
+  scroll-padding-bottom: 84px;
+}
+.dialog .payment-entry > .primary {
+  box-shadow:
+    0 0 0 10px var(--surface),
+    0 15px 0 10px var(--surface);
+}
+.dialog .payment-entry {
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.entry-amount {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: var(--accent);
+  font-size: 36px;
+}
+.quick-categories {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+}
+.quick-categories button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.quick-categories button[aria-pressed="true"],
+.quick-categories button:hover {
+  color: var(--accent);
+}
+.quick-categories button[aria-pressed="true"] .category-icon {
+  color: var(--accent);
+  background: var(--tint);
+  outline: 1px solid;
+}
+.payment-entry .form-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.payment-entry .field {
+  gap: 4px;
+}
+.bill-suggestion {
+  background: var(--tint);
+  padding: 12px;
+  border-radius: 12px;
+  display: grid;
+  gap: 8px;
+}
+.bill-review {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  font-weight: 560;
+  padding-block: 14px;
+  overflow-wrap: anywhere;
+}
+.bill-review b {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.bill-review > svg {
+  color: var(--muted);
+}
+.bill-review:hover,
+.bill-review .category-icon {
+  color: var(--accent);
+}
+.bill-review .category-icon {
+  background: var(--tint);
+}
+.bill-review + .bill-review {
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 380px) {
+  .payment-entry .form-pair {
+    gap: 8px;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+  .payment-entry .form-pair :is(select, input[type="date"]) {
+    padding-inline: 5px;
+    font-size: 14px;
+  }
+}
+.payment-types {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  background: var(--soft);
+  border-radius: 11px;
+  padding: 4px;
+}
+.payment-types:not(:has(select)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.payment-types button,
+.payment-types select {
+  font-size: 13px;
+  font-weight: 550;
+  min-height: 38px;
+  color: var(--muted);
+  border-radius: 8px;
+}
+.payment-types select {
+  padding: 0 3px;
+  border: 0;
+  height: 38px;
+  background: var(--soft);
+}
+.payment-types button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 5px #0001;
+}
+.entry-account {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.entry-account a {
+  grid-column: 1/-1;
+  grid-row: 2;
+}
+.payment-entry .quick-categories {
+  margin-top: 0;
+}
+.entry-type {
+  display: grid;
+  gap: 12px;
+}
+.link-suggestion {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  text-align: left;
+  justify-content: space-between;
+}
+.link-suggestion b {
+  color: var(--accent);
+  white-space: nowrap;
+}
+.payment-entry small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+@media (min-width: 1021px) {
+  .site-header .brand {
+    font-size: 18px;
+  }
+  .site-header .header-content > a {
+    left: 20px;
+  }
+}
+@media (max-width: 400px) {
+  .payment-entry .payment-types :is(button, select) {
+    font-size: 12px;
+  }
+  .entry-account select {
+    padding-inline: 6px;
+    font-size: 14px;
+  }
+}
+.quick-amount .entry-amount input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  font-size: clamp(34px, 6vw, 44px);
+  font-weight: 580;
+  letter-spacing: -0.05em;
+  height: 56px;
+  background: transparent;
+  color: var(--ink);
+  padding: 0 6px;
+  border: none;
+  font-variant-numeric: tabular-nums;
+}
+.quick-amount .entry-amount input.long-amount[type="text"] {
+  font-size: clamp(20px, 5vw, 27px);
+}
+.quick-amount .entry-amount .icon-button {
+  background: var(--soft);
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+.quick-amount .icon-button[aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--tint);
+}
+.quick-amount [role="status"]:not(:empty) {
+  margin-top: 7px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.entry-keypad {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 12px;
+}
+.entry-keypad button {
+  display: grid;
+  place-items: center;
+  background: var(--soft);
+  font-size: 21px;
+  font-weight: 520;
+  min-height: 44px;
+  border-radius: 10px;
+}
+.entry-keypad button:nth-child(4n) {
+  background: var(--tint);
+  color: var(--accent);
+  font-size: 24px;
+}
+.entry-keypad button:nth-last-child(-n + 2) {
+  font-size: 15px;
+}
+.entry-keypad button:last-child {
+  grid-column: span 3;
+  background: var(--tint);
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.entry-keypad button:active {
+  background: var(--action);
+  color: var(--action-ink);
+}
+.quick-categories button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.payment-entry .button.primary {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

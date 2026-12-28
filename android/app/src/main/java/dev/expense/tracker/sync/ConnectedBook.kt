@@ -5,6 +5,7 @@ import dev.expense.tracker.Dashboard
 import dev.expense.tracker.data.*
 import dev.expense.tracker.data.Period
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -12,7 +13,8 @@ data class Option(val id: String, val name: String)
 data class Bank(val choice: Option, val balance: Long?, val change: Long, val type: String,
                 val opening: Long?, val start: String?, val verified: Verified?,
                 val ranges: List<BankRange>, val statements: List<Statement>)
-data class Budget(val name: String, val spent: Long, val limit: Long, val id: String = "", val categoryId: String = "")
+data class Budget(val name: String, val spent: Long, val limit: Long, val id: String = "", val categoryId: String = "",
+                  val projected: Long? = null)
 data class Due(val title: String, val amount: Long)
 data class RemoteRow(
     val revision: Int, val account: String?, val method: String?, val kind: String, val credit: Boolean,
@@ -24,6 +26,8 @@ data class RemoteRow(
 
 data class Receivable(val id: String, val person: String, val remaining: Long, val bill: String)
 
+data class ExpenseGroup(val choice: Option, val members: List<String>)
+
 data class ConnectedBook(
     val board: Dashboard, val accounts: List<Bank>, val categories: List<Option>,
     val people: Map<String, Long>, val friends: List<String>, val budgets: List<Budget>,
@@ -33,12 +37,48 @@ data class ConnectedBook(
     val goals: List<Goal>, val asOf: LocalDate,
     val claims: List<Receivable> = emptyList(), val inbox: InboxState = InboxState(),
     val history: List<Entry> = rows, val daily: Long? = null, val pageLoaded: Boolean = true,
-    val syncedAt: String? = null,
-)
+    val syncedAt: String? = null, val planning: JsonObject? = null, val totals: JsonObject? = null,
+    val groups: List<ExpenseGroup> = emptyList(),
+) {
+    fun balances(groupId: String?): List<Settlement> {
+        if (groupId == null) return settlements
+        return settlements.mapNotNull { person ->
+            val shares = person.shares.filter { it.groupId == groupId }
+            if (shares.isEmpty()) null else Settlement(shares.first().person, shares)
+        }
+    }
 
-fun Period.range(now: LocalDate): Pair<LocalDate, LocalDate> = when (this) {
-    Period.Month -> now.withDayOfMonth(1) to now
-    Period.Previous -> now.minusMonths(1).withDayOfMonth(1) to now.withDayOfMonth(1).minusDays(1)
+    fun settlementOptions(credit: Boolean, amount: Long): List<Settlement> {
+        val names = groups.associate { it.choice.id to it.choice.name }
+        return settlements.flatMap { person ->
+            val open = person.shares.filter { it.remaining > 0 }
+            buildList {
+                if (open.size > 1) add(person)
+                for ((id, bills) in open.groupBy { it.groupId }) {
+                    val name = names[id] ?: continue
+                    if (bills.size > 1 && bills.size < open.size) add(Settlement(person.person, bills, name))
+                }
+                open.forEach { add(Settlement(person.person, listOf(it), names[it.groupId])) }
+            }
+        }.filter { (it.net > 0) == credit && kotlin.math.abs(it.net) >= amount }
+    }
+
+    val startDay get() = planning?.getAsJsonObject("cycle")?.get("startDay")?.asInt ?: 1
+    val cycle get() = cycleRange(asOf, startDay)
+}
+
+fun cycleStart(date: LocalDate, day: Int, offset: Long = 0): LocalDate {
+    require(day in 1..31)
+    fun anchor(m: YearMonth) = m.atDay(minOf(day, m.lengthOfMonth()))
+    val month = YearMonth.from(date)
+    return anchor(month.plusMonths(offset - if (date < anchor(month)) 1 else 0))
+}
+fun cycleRange(date: LocalDate, day: Int, offset: Long = 0) =
+    cycleStart(date, day, offset)..cycleStart(date, day, offset + 1).minusDays(1)
+
+fun Period.range(now: LocalDate, startDay: Int = 1): Pair<LocalDate, LocalDate> = when (this) {
+    Period.Month -> cycleStart(now, startDay) to now
+    Period.Previous -> cycleStart(now, startDay, -1) to cycleStart(now, startDay).minusDays(1)
     Period.Week -> now.minusDays(6) to now
     Period.Rolling -> now.minusDays(29) to now
     Period.Year -> now.withDayOfYear(1) to now
@@ -75,14 +115,17 @@ fun connectedBook(records: List<Cache>, changes: List<Change>, filter: Filter): 
     val overview = home.getAsJsonObject("overview")
     val totals = overview.getAsJsonObject("summary")
     val period = Period.valueOf(home.get("period").asString)
-    val (first, last) = period.range(LocalDate.parse(home.get("today").asString))
+    val planning = ledger.getAsJsonObject("planning")
+    val startDay = planning?.getAsJsonObject("cycle")?.get("startDay")?.asInt ?: 1
+    val (first, last) = period.range(LocalDate.parse(home.get("today").asString), startDay)
+    val firstMonth = YearMonth.from(cycleStart(first, startDay))
     val yearly = period == Period.Year
-    fun slot(day: LocalDate) = if (yearly) day.monthValue - 1 else (day.toEpochDay() - first.toEpochDay()).toInt()
+    fun slot(day: LocalDate) = if (yearly) java.time.temporal.ChronoUnit.MONTHS.between(firstMonth, YearMonth.from(cycleStart(day, startDay))).toInt() else (day.toEpochDay() - first.toEpochDay()).toInt()
     val trend = LongArray(slot(last) + 1)
     for (day in overview.list("days")) trend[slot(LocalDate.parse(day.text("date")))] += day.pa("amount")
     val ticks = List(minOf(4, trend.size)) {
         val index = it * trend.lastIndex.toLong() / maxOf(1, minOf(3, trend.lastIndex))
-        if (yearly) first.plusMonths(index).format(monthLabel) else first.plusDays(index).format(dayLabel)
+        if (yearly) firstMonth.plusMonths(index).format(monthLabel) else first.plusDays(index).format(dayLabel)
     }
     val summary = Summary(totals.pa("totalExpense"), totals.pa("totalIncome"), totals.pa("bankChange"),
         ledger.pa("toCollect"), trend.toList(), ticks,
@@ -102,7 +145,8 @@ fun connectedBook(records: List<Cache>, changes: List<Change>, filter: Filter): 
         claims.sumOf { if (it.get("receivable").asBoolean) it.pa("remaining") else -it.pa("remaining") }
     }
     val budgets = home.getAsJsonObject("budgets").list("budgets").map {
-        Budget(it.get("categoryName").asString, it.pa("spent"), it.pa("amount"), it.text("id").orEmpty(), it.text("categoryId").orEmpty())
+        Budget(it.get("categoryName").asString, it.pa("spent"), it.pa("amount"), it.text("id").orEmpty(), it.text("categoryId").orEmpty(),
+            it.text("projectedPaise")?.toLong())
     }
     val upcoming = ledger.list("schedules").filter { it.text("next") != null }.sortedBy { it.text("next") }.map {
         val due = LocalDate.parse(it.get("next").asString.take(10)).format(dayLabel)
@@ -111,7 +155,8 @@ fun connectedBook(records: List<Cache>, changes: List<Change>, filter: Filter): 
     val obligations = ledger.list("claims").filter { it.text("id") != null }.map {
         Obligation(it.text("id")!!, it.text("person")!!, it.text("bill").orEmpty(), it.pa("remaining"),
             it.get("receivable").asBoolean, it.text("date").orEmpty().take(10),
-            it.list("receipts").map { r -> Option(r.text("id")!!, money(r.pa("amount"))) })
+            it.list("receipts").map { r -> Option(r.text("id")!!, money(r.pa("amount"))) },
+            it.text("groupId"), it.text("billId"))
     }
     val settlements = obligations.groupBy { personKey(it.person) }.values.map { Settlement(it.first().person, it) }
     val forecasts = ledger.list("schedules").map {
@@ -131,6 +176,10 @@ fun connectedBook(records: List<Cache>, changes: List<Change>, filter: Filter): 
             .map { Receivable(it.get("id").asString, it.get("person").asString, it.pa("remaining"), it.text("bill").orEmpty()) },
         history = if (filter.params.isEmpty()) rows else records.filter { it.key == Filter().key }
             .flatMap { json(it.json).list("transactions") }.map { it.entry() },
+        groups = ledger.list("groups").map { group ->
+            ExpenseGroup(group.choice(), group.getAsJsonArray("members").map { it.asString })
+        },
+        planning = planning, totals = pages.firstOrNull()?.getAsJsonObject("totals"),
         pageLoaded = pages.isNotEmpty(), syncedAt = home.text("syncedAt")?.replace('T', ' '),
         daily = if (period == Period.Previous) null else overview.list("days")
             .filter { it.text("date") == last.toString() }.sumOf { it.pa("amount") })

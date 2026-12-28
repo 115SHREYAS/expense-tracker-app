@@ -2,12 +2,13 @@ import { createHash } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
 import {
+  billGroup,
   checkAction,
-  checkPair,
   checkSplit,
   create,
   guard,
   patch,
+  scheduleLink,
   splitSchema,
   treatment,
   unchanged,
@@ -18,7 +19,7 @@ import { categorize, inferPaymentMode } from "../src/services/merchant";
 import { exportCsv } from "../src/services/csv";
 import { existingPayment } from "./payment";
 import { Ledger } from "./db";
-import { entry, entries, filter, rules, claimsFor } from "./entries";
+import { entry, entries, filter, searchPage, rules, claimsFor } from "./entries";
 
 type Queue = (s: D1PreparedStatement) => void;
 const id = () => crypto.randomUUID();
@@ -30,7 +31,7 @@ async function classify(
   accountId = t.accountId,
   undo = false,
 ) {
-  const { shares, previous, categoryId } = await checkAction(
+  const { shares, previous, categoryId, pair, scheduleId, scheduleTarget } = await checkAction(
     {
       account: (id) => l.account(id),
       goal: (id) => l.owns("savings_goals", id),
@@ -55,8 +56,9 @@ async function classify(
   const transfer = action.kind === "TRANSFER" ? action : null;
   queue(
     l.sql(
-      `UPDATE transactions SET kind=?,previousKind=?,categoryId=?,accountId=?,linkedId=?,externalBill=?,counterId=?,revision=revision+1 WHERE userId=? AND id=?`,
+      `UPDATE transactions SET kind=?,scheduleId=?,previousKind=?,categoryId=?,accountId=?,linkedId=?,externalBill=?,counterId=?,revision=revision+1 WHERE userId=? AND id=?`,
       action.kind,
+      scheduleId,
       previous,
       categoryId,
       action.kind === "FRIEND" ? null : accountId,
@@ -100,18 +102,22 @@ async function classify(
         t.description,
       ),
     );
-  if (transfer?.pairId) {
-    const other = await entry(l, transfer.pairId);
-    checkPair(t, other, transfer);
-    // The first side is still queued, so validate the pair against the planned movement.
-    if (other.id === t.id || other.isSplit || other.claims.length)
-      throw new Invalid("Unlink this payment before pairing");
-    guard(other);
+  if (scheduleTarget)
     queue(
       l.sql(
-        "UPDATE transactions SET kind='MATCHED',previousKind=kind,linkedId=?,revision=revision+1 WHERE id=? AND userId=?",
+        "UPDATE transactions SET scheduleId=?,revision=revision+1 WHERE id=? AND userId=?",
+        scheduleTarget.scheduleId,
+        scheduleTarget.id,
+        l.user,
+      ),
+    );
+  if (pair) {
+    queue(
+      l.sql(
+        "UPDATE transactions SET kind='MATCHED',scheduleId=?,previousKind=kind,linkedId=?,revision=revision+1 WHERE id=? AND userId=?",
+        pair.kind === "EXPENSE" ? pair.scheduleId : null,
         t.id,
-        other.id,
+        pair.id,
         l.user,
       ),
     );
@@ -127,21 +133,18 @@ transactions.get("/", async (req, res) => {
       limit: z.coerce.number().int().min(1).max(200).default(50),
     })
     .parse(req.query);
-  const f = filter(req.query);
   const version = async () =>
     (await l.one<{ version: number }>("SELECT version FROM users WHERE id=?", l.user))!.version;
   const ledgerVersion = res.locals.mobile ? await version() : undefined;
-  const [list, count] = await Promise.all([
-    entries(l, f, limit, (page - 1) * limit),
-    l.one<{ n: number }>("SELECT COUNT(*) n FROM transactions t WHERE " + f.where, l.user, ...f.params),
-  ]);
-  const total = count!.n;
+  const { rows: list, totals } = await searchPage(l, req.query, limit, (page - 1) * limit);
+  const total = totals.count;
   if (res.locals.mobile && ledgerVersion !== (await version()))
     throw new Invalid("Activity changed. Refresh and try again.", 409);
   res.json({
     ledgerVersion,
     transactions: list.map(view),
     total,
+    totals,
     page,
     totalPages: Math.ceil(total / limit),
   });
@@ -202,6 +205,8 @@ export async function queuePayment(
   };
   await l.category(d.categoryId);
   await l.account(d.accountId);
+  scheduleLink(d, { kind: d.type === "DEBIT" ? "EXPENSE" : "INCOME" });
+  if (d.scheduleId && !(await l.owns("schedules", d.scheduleId))) throw new Invalid("Unknown schedule");
   if (d.captured && d.type === "CREDIT" && !d.action)
     throw new Invalid("Choose how to record this credit", 422);
   if (d.captured && !d.accountId) throw new Invalid("Choose the funding account");
@@ -215,6 +220,20 @@ export async function queuePayment(
       d.reference,
       d.captured,
     );
+    if (existing && (d.scheduleId || d.groupId))
+      throw new Invalid("Payment already recorded. Link the original in Activity.", 422);
+    if (existing && d.action?.kind === "SETTLEMENT") {
+      const rows = await l.rows<{ claimId: string; amount: number }>(
+        "SELECT claimId,amount FROM settlements WHERE transactionId=?",
+        existing,
+      );
+      const requested = d.action.allocations;
+      if (
+        rows.length !== requested.length ||
+        !rows.every((r) => requested.some((a) => a.claimId === r.claimId && paise(a.amount) === r.amount))
+      )
+        throw new Invalid("Payment already recorded. Match its repayment in Activity.", 422);
+    }
     if (existing) return confirmed(existing, true);
   }
   const categoryId = d.categoryId ?? categorize(d.description, await rules(l))?.categoryId ?? null;
@@ -249,7 +268,7 @@ export async function queuePayment(
     externalBill: null,
     batch: null,
     balance: null,
-    scheduleId: null,
+    scheduleId: d.scheduleId ?? null,
     category: null,
     account: null,
     linked: null,
@@ -262,8 +281,8 @@ export async function queuePayment(
   };
   queue(
     l.sql(
-      `INSERT INTO transactions(id,userId,date,description,amount,type,accountId,categoryId,app,reference,source,hash,kind,paymentMode)
-    VALUES(?,?,?,?,?,?,?,?,?,?,'MANUAL',?,?,?)`,
+      `INSERT INTO transactions(id,userId,date,description,amount,type,accountId,categoryId,app,reference,source,hash,kind,paymentMode,scheduleId)
+    VALUES(?,?,?,?,?,?,?,?,?,?,'MANUAL',?,?,?,?)`,
       t.id,
       l.user,
       dateKey(t.date),
@@ -277,8 +296,14 @@ export async function queuePayment(
       hash,
       t.kind,
       t.paymentMode,
+      t.scheduleId,
     ),
   );
+  const groupId = billGroup(d);
+  if (groupId) {
+    if (!(await l.owns("expense_groups", groupId))) throw new Invalid("Unknown group");
+    queue(l.sql("INSERT INTO expense_group_bills(transactionId,groupId) VALUES(?,?)", t.id, groupId));
+  }
   if (d.action) {
     try {
       await classify(l, queue, t, d.action);
@@ -376,17 +401,36 @@ transactions.patch("/:id", async (req, res) => {
         );
       }
     }
-    if (d.scheduleId !== undefined) {
-      if (d.scheduleId !== null && !(await l.owns("schedules", d.scheduleId)))
+    const scheduleId = scheduleLink(d, t);
+    if (scheduleId !== undefined) {
+      if (scheduleId !== null && !(await l.owns("schedules", scheduleId)))
         throw new Invalid("Unknown schedule");
+      if (t.scheduleId && t.scheduleId !== scheduleId && t.related.length)
+        queue(
+          l.sql(
+            "UPDATE transactions SET scheduleId=NULL,revision=revision+1 WHERE userId=? AND kind='MATCHED' AND linkedId=? AND scheduleId=?",
+            l.user,
+            t.id,
+            t.scheduleId,
+          ),
+        );
+      t.scheduleId = scheduleId;
       queue(
         l.sql(
           "UPDATE transactions SET scheduleId=?,revision=revision+1 WHERE userId=? AND id=?",
-          d.scheduleId,
+          scheduleId,
           l.user,
           key,
         ),
       );
+    }
+    const groupId = billGroup(d, t.claims.length);
+    if (groupId !== undefined) {
+      if (groupId && !(await l.owns("expense_groups", groupId))) throw new Invalid("Unknown group");
+      queue(l.sql("DELETE FROM expense_group_bills WHERE transactionId=?", key));
+      if (groupId)
+        queue(l.sql("INSERT INTO expense_group_bills(transactionId,groupId) VALUES(?,?)", key, groupId));
+      queue(l.sql("UPDATE transactions SET revision=revision+1 WHERE id=? AND userId=?", key, l.user));
     }
     if (d.undo) {
       if (!t.previousKind) throw new Invalid("There is no match to undo");

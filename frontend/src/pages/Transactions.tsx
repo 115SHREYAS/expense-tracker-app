@@ -9,33 +9,37 @@ import {
   ChevronRight,
   ChevronDown,
 } from "lucide-react";
-import api, { cloudflare, errorMessage } from "../lib/api";
+import api, { errorMessage } from "../lib/api";
 import {
   getCategories,
   getLedger,
-  money,
+  type Kind,
   paymentModes,
   transactionDate,
   treatments,
   type Transaction,
 } from "../lib/finance";
 import { useResource } from "../lib/useResource";
-import { CategoryIcon, Notice, Pending, Progress } from "../components/UI";
+import { CategoryIcon, Dialog, Notice, Pending, Progress } from "../components/UI";
 import AddTransaction, { PaymentDialog } from "../components/AddTransaction";
 import { EntryAmount } from "../components/Sharing";
 import SplitModal from "../components/SplitModal";
+import { useAmounts } from "../context/ledgerDisplay";
+import { cycleFor, dates, getPlan } from "../lib/planning";
 import "./Transactions.css";
 
 interface Results {
   transactions: Transaction[];
   total: number;
   totalPages: number;
+  totals?: { grossPaise: number; personalPaise: number; movementPaise: number };
 }
 const limit = 25;
 
 export default function Transactions() {
   const [params, setParams] = useSearchParams();
-  const [show, setShow] = useState(() => params.has("merchant") || params.has("startDate"));
+  const { money, cash, hidden } = useAmounts();
+  const [draft, setDraft] = useState<URLSearchParams | null>(null);
   const [editing, edit] = useState<Transaction | null>(null);
   const [initial, setInitial] = useState<"SETTLEMENT" | "MATCHED" | undefined>();
   const [split, divide] = useState<Transaction | null>(null);
@@ -44,7 +48,15 @@ export default function Transactions() {
   const [exporting, setExporting] = useState(false);
   const [basis, setBasis] = useState("personal");
   const page = Number(params.get("page") || 1);
-  const filters = Array.from(params.keys()).filter((k) => !["page", "search"].includes(k));
+  const keys = Array.from(params.keys()).filter(
+    (k) => !["page", "search", "startDate", "endDate"].includes(k),
+  );
+  const from = params.get("startDate"),
+    through = params.get("endDate");
+  const bank = params.get("scope") === "bank";
+  const income = params.get("kind") === "INCOME";
+  const filters = keys.length + Number(!!(from || through));
+  const plan = useResource(getPlan);
   const categories = useResource(getCategories);
   const ledger = useResource(getLedger);
   const query = params.toString();
@@ -54,9 +66,15 @@ export default function Transactions() {
   );
   const state = useResource(load, { keepOnRefresh: true });
   const data = state.data;
-  function change(key: string, value: string) {
-    const next = new URLSearchParams(params);
+  function nextFilters() {
+    // BrowserRouter updates the URL before React commits the new controls.
+    // Keep a just-selected cycle if the next keystroke arrives during that render.
+    const next = new URLSearchParams(window.location.search);
     next.delete("page");
+    return next;
+  }
+  function change(key: string, value: string) {
+    const next = nextFilters();
     if (value) next.set(key, value);
     else next.delete(key);
     setParams(next, { replace: true });
@@ -64,6 +82,7 @@ export default function Transactions() {
   function refresh() {
     state.refresh();
     ledger.refresh();
+    plan.refresh();
     edit(null);
     divide(null);
     setError("");
@@ -112,9 +131,44 @@ export default function Transactions() {
     }
   }
   const field = (key: string) => ({
-    value: params.get(key) ?? "",
-    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => change(key, e.target.value),
+    value: draft?.get(key) ?? "",
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
+      const next = new URLSearchParams(draft ?? "");
+      if (e.target.value) next.set(key, e.target.value);
+      else next.delete(key);
+      setDraft(next);
+    },
   });
+  const filterLabel = (k: string) => {
+    const value = params.get(k) ?? "";
+    switch (k) {
+      case "accountId":
+        return ledger.data?.accounts.find((a) => a.id === value)?.name ?? "Account";
+      case "category":
+        return categories.data?.find((c) => c.id === value)?.name ?? "Category";
+      case "kind":
+        return treatments[value as Kind] ?? value;
+      case "scope":
+        return (
+          (
+            {
+              bank: "Bank movements",
+              spending: "Personal spending",
+              unassigned: "No account",
+              uncategorized: "Uncategorized spending",
+            } as Record<string, string>
+          )[value] ?? value
+        );
+      case "type":
+        return value === "DEBIT" ? "Paid" : "Received";
+      case "id":
+        return "Selected payment";
+      case "matchAmount":
+        return hidden ? "Amount" : money(Number(value));
+      default:
+        return value;
+    }
+  };
   return (
     <>
       <div className="page-heading">
@@ -124,12 +178,6 @@ export default function Transactions() {
             <Upload size={16} />
             Import
           </Link>
-          <AddTransaction
-            onAdded={() => {
-              refresh();
-              setParams({});
-            }}
-          />
         </div>
       </div>
       <section className="ledger">
@@ -140,100 +188,224 @@ export default function Transactions() {
               type="search"
               placeholder="Merchant, app, person or reference"
               aria-label="Search activity"
-              {...field("search")}
+              value={params.get("search") ?? ""}
+              onChange={(event) => change("search", event.target.value)}
             />
           </div>
-          <button className="button" aria-expanded={show} onClick={() => setShow(!show)}>
+          <button className="button" aria-haspopup="dialog" onClick={() => setDraft(nextFilters())}>
             <SlidersHorizontal size={16} />
-            Filters{filters.length ? " (" + filters.length + ")" : ""}
+            Filters{filters ? " (" + filters + ")" : ""}
           </button>
-          {(filters.length > 0 || params.get("search")) && (
+        </div>
+        <div className="filter-chips">
+          {from || through ? (
+            <button
+              onClick={() => {
+                const n = nextFilters();
+                n.delete("startDate");
+                n.delete("endDate");
+                setParams(n);
+              }}
+            >
+              {from && through
+                ? dates({ startDate: from, endDate: through })
+                : from
+                  ? "From " + transactionDate(from)
+                  : "Through " + transactionDate(through!)}{" "}
+              ×
+            </button>
+          ) : (
+            <button onClick={() => setDraft(nextFilters())}>All dates</button>
+          )}
+          {keys.map((k) => (
+            <button key={k} onClick={() => change(k, "")}>
+              {filterLabel(k)} ×
+            </button>
+          ))}
+          {(filters > 0 || params.get("search")) && (
             <button className="text-button" onClick={() => setParams({})}>
               Clear all
             </button>
           )}
         </div>
-        {show && (
-          <div className="filter-fields">
-            {cloudflare && params.has("merchant") && (
-              <label className="field">
-                Description contains
-                <input maxLength={120} {...field("merchant")} />
-              </label>
-            )}
-            <label className="field">
-              From
-              <input type="date" {...field("startDate")} />
-            </label>
-            <label className="field">
-              To
-              <input type="date" {...field("endDate")} />
-            </label>
-            <label className="field">
-              Account
-              <select {...field("accountId")}>
-                <option value="">All accounts</option>
-                {ledger.data?.accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              Treatment
-              <select {...field("kind")}>
-                <option value="">All treatments</option>
-                {Object.entries(treatments).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              Category
-              <select {...field("category")}>
-                <option value="">All categories</option>
-                {categories.data?.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              Method
-              <select {...field("paymentMode")}>
-                <option value="">All methods</option>
-                {Object.entries(paymentModes).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              Direction
-              <select {...field("type")}>
-                <option value="">Both</option>
-                <option value="DEBIT">Paid</option>
-                <option value="CREDIT">Received</option>
-              </select>
-            </label>
-            <label className="field">
-              View
-              <select {...field("scope")}>
-                <option value="">All entries</option>
-                <option value="spending">Personal spending</option>
-                {cloudflare && <option value="uncategorized">Uncategorized spending</option>}
-                <option value="bank">Bank movements</option>
-                <option value="unassigned">No account</option>
-              </select>
-            </label>
-          </div>
+        {draft && (
+          <Dialog title="Filter activity" safeWhenHidden onClose={() => setDraft(null)} busy={false}>
+            <form
+              className="form-stack"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setParams(draft);
+                setDraft(null);
+              }}
+            >
+              <div className="filter-fields">
+                {plan.data && (
+                  <div className="actions col-span-full">
+                    {[plan.data.cycle, cycleFor(plan.data.asOf, plan.data.cycle.startDay, -1)].map(
+                      (cycle, i) => (
+                        <button
+                          type="button"
+                          className="text-button"
+                          key={cycle.startDate}
+                          onClick={() => {
+                            const next = new URLSearchParams(draft);
+                            next.set("startDate", cycle.startDate);
+                            next.set("endDate", cycle.endDate);
+                            setDraft(next);
+                          }}
+                        >
+                          {i ? "Previous cycle" : "This cycle"} · {dates(cycle)}
+                        </button>
+                      ),
+                    )}
+                  </div>
+                )}
+                {params.has("merchant") && (
+                  <label className="field">
+                    Description contains
+                    <input maxLength={120} {...field("merchant")} />
+                  </label>
+                )}
+                <label className="field">
+                  From
+                  <input type="date" {...field("startDate")} />
+                </label>
+                <label className="field">
+                  To
+                  <input type="date" min={draft.get("startDate") || undefined} {...field("endDate")} />
+                </label>
+                <label className="field">
+                  Account
+                  <select {...field("accountId")}>
+                    <option value="">All accounts</option>
+                    {ledger.data?.accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  Treatment
+                  <select {...field("kind")}>
+                    <option value="">All treatments</option>
+                    {Object.entries(treatments).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  Category
+                  <select {...field("category")}>
+                    <option value="">All categories</option>
+                    {categories.data?.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  Method
+                  <select {...field("paymentMode")}>
+                    <option value="">All methods</option>
+                    {Object.entries(paymentModes).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  Direction
+                  <select {...field("type")}>
+                    <option value="">Both</option>
+                    <option value="DEBIT">Paid</option>
+                    <option value="CREDIT">Received</option>
+                  </select>
+                </label>
+                <label className="field">
+                  View
+                  <select {...field("scope")}>
+                    <option value="">All entries</option>
+                    <option value="spending">Personal spending</option>
+                    <option value="uncategorized">Uncategorized spending</option>
+                    <option value="bank">Bank movements</option>
+                    <option value="unassigned">No account</option>
+                  </select>
+                </label>
+              </div>
+              <div className="actions justify-between">
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() =>
+                    setDraft(
+                      new URLSearchParams(params.get("search") ? { search: params.get("search")! } : {}),
+                    )
+                  }
+                >
+                  Reset filters
+                </button>
+                <button className="button primary">Apply filters</button>
+              </div>
+            </form>
+          </Dialog>
         )}
         {error && <Notice>{error}</Notice>}
+        {data?.totals && (
+          <section className="search-totals numbers" aria-live="polite">
+            <div className="section-heading">
+              <div>
+                <h2>
+                  {bank
+                    ? "Bank movement"
+                    : income
+                      ? "Income received"
+                      : params.has("category")
+                        ? "My spending in category"
+                        : "My spending"}
+                </h2>
+                <strong>
+                  {cash(
+                    bank
+                      ? data.totals.movementPaise
+                      : income
+                        ? data.totals.grossPaise
+                        : data.totals.personalPaise,
+                  )}
+                </strong>
+              </div>
+              <span className="muted">
+                {data.total} {data.total === 1 ? "match" : "matches"} across all pages
+              </span>
+            </div>
+            <details>
+              <summary>All totals and calculation</summary>
+              <dl>
+                <div>
+                  <dt>Net personal spending</dt>
+                  <dd>{cash(data.totals.personalPaise)}</dd>
+                </div>
+                <div>
+                  <dt>{bank && !params.get("accountId") ? "Net bank movement" : "Net account movement"}</dt>
+                  <dd>{cash(data.totals.movementPaise)}</dd>
+                </div>
+                <div>
+                  <dt>Gross face value</dt>
+                  <dd>{cash(data.totals.grossPaise)}</dd>
+                </div>
+              </dl>
+              <small>
+                Personal spending counts your share{params.has("category") ? " in this category" : ""} after
+                refunds. Movement includes entries needing review. Gross adds the full amounts of every row,
+                including pending and matched copies.
+              </small>
+            </details>
+          </section>
+        )}
         {!data ? (
           <Pending {...state} />
         ) : !data.transactions.length ? (
@@ -266,9 +438,20 @@ export default function Transactions() {
                 ["INCOME", "EXPENSE", "REVIEW"].includes(t.kind) && !t.claims.length && !t.isSplit
                   ? (ledger.data?.claims.filter(
                       (c) =>
-                        c.receivable === (t.type === "CREDIT") && c.remaining === t.amount && c.date <= t.date,
+                        c.receivable === (t.type === "CREDIT") &&
+                        c.remaining === t.amount &&
+                        c.date <= t.date,
                     ) ?? [])
                   : [];
+              const billMatches =
+                !t.scheduleId && ["EXPENSE", "TRANSFER"].includes(t.kind)
+                  ? plan.data?.bills.filter(
+                      (b) =>
+                        t.date.slice(0, 10) <= plan.data!.asOf &&
+                        b.due.slice(0, 7) === t.date.slice(0, 7) &&
+                        b.amountPaise === Math.round(t.amount * 100),
+                    )
+                  : undefined;
               return (
                 <article className="activity-item" key={t.id}>
                   <button
@@ -292,7 +475,9 @@ export default function Transactions() {
                     </span>
                     <span>
                       {t.kind === "FRIEND" ? t.claims[0]?.person : (t.account?.name ?? "Unassigned")}
-                      <small>{t.kind !== "FRIEND" && [t.app, t.paymentMode].filter(Boolean).join(" · ")}</small>
+                      <small>
+                        {t.kind !== "FRIEND" && [t.app, t.paymentMode].filter(Boolean).join(" · ")}
+                      </small>
                     </span>
                     <span className={"kind " + t.kind}>
                       {t.claims.length && t.kind === "EXPENSE" ? "Shared bill" : treatments[t.kind]}
@@ -368,7 +553,9 @@ export default function Transactions() {
                             <h3>{t.kind === "EXPENSE" ? "Repayments" : "Amounts to pay"}</h3>
                             <span className="amount">{money(remaining)} open</span>
                           </div>
-                          <Progress value={100 - (100 * remaining) / bills.reduce((n, c) => n + c.amount, 0)} />
+                          <Progress
+                            value={100 - (100 * remaining) / bills.reduce((n, c) => n + c.amount, 0)}
+                          />
                           {bills.map((c) => (
                             <div key={c.id} className="schedule-row">
                               <span>
@@ -392,6 +579,20 @@ export default function Transactions() {
                           <Link className="text-button" to="/people">
                             View repayment history
                           </Link>
+                        </div>
+                      )}
+                      {!!billMatches?.length && (
+                        <div className="review-line">
+                          Same amount as {billMatches.map((b) => b.name).join(", ")} this month.{" "}
+                          <button
+                            className="text-button"
+                            onClick={() => {
+                              setInitial(undefined);
+                              edit(t);
+                            }}
+                          >
+                            Check recurring bill
+                          </button>
                         </div>
                       )}
                       {suggested.length > 0 && (
@@ -421,12 +622,14 @@ export default function Transactions() {
                       ))}
                       {t.kind === "PENDING" && (
                         <p>
-                          Excluded from totals. Check for another copy or confirm how this payment should count.
+                          Included in gross face value only. Check for another copy or confirm how this
+                          payment should count.
                         </p>
                       )}
                       {t.kind === "REVIEW" && (
                         <p>
-                          Included in account movement only. Choose its treatment to update spending and income.
+                          Included in account movement only. Choose its treatment to update spending and
+                          income.
                         </p>
                       )}
                       <div className="actions">

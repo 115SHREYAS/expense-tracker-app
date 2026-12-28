@@ -270,6 +270,7 @@ export async function checkMcp({ mf, db, origin }) {
       ["find_payments", { accountId: "private" }],
       ["find_payments", { limit: 26 }],
       ["summarize_spending", { userId: "other" }],
+      ["summarize_spending", { cycle: "current" }],
       ["summarize_spending", { startDate: "2026-01-03" }],
       ["summarize_spending", { endDate: "2029-02-28" }],
       ["create_payment", { amount: 100 }],
@@ -298,6 +299,7 @@ export async function checkMcp({ mf, db, origin }) {
       travel.transactions.map((t) => t.id),
       ["refund", "trip"],
     );
+    assert.equal(travel.totals.personalPaise, 60000);
     const refunds = (await query("find_payments", { ...february, merchant: "refund" })).structuredContent;
     assert.equal(refunds.payments[0].personalPaise, -10001);
     assert.equal(refunds.payments[0].grossPaise, 10001);
@@ -317,6 +319,14 @@ export async function checkMcp({ mf, db, origin }) {
     }
     const page = (await query("find_payments", { ...february, limit: 1 })).structuredContent;
     assert.equal(page.hasMore, true);
+    assert.equal(page.totals.personalPaise, trip.personalPaise);
+    assert.deepEqual(
+      page.totals,
+      (await (await api(page.activityUrl.slice(origin.length + 1))).json()).totals,
+    );
+    assert.equal(result.totals.grossPaise, 60000);
+    assert.equal(result.totals.personalPaise, 30000);
+    assert.equal(refunds.totals.personalPaise, -10001);
     assert.equal(page.payments.length, 1);
     assert.equal(page.payments[0].personalPaise, 0);
     const [app] = await list();
@@ -332,6 +342,29 @@ export async function checkMcp({ mf, db, origin }) {
       assert.equal(response.status, 200);
       return response.json();
     };
+    await db.prepare("UPDATE users SET startDay=25 WHERE id='me'").run();
+    const previous = await sum({ cycle: "previous" });
+    assert.equal(previous.startDate.slice(-2), "25");
+    assert.equal(previous.endDate.slice(-2), "24");
+    const cycleSearch = (await query("find_payments", { cycle: "previous" })).structuredContent;
+    assert.equal(cycleSearch.startDate, previous.startDate);
+    const selected = (await query("spending_dashboard", january)).structuredContent;
+    assert.equal(selected.current.startDate, january.startDate);
+    assert.equal(selected.budgetCycle.startDate, "2025-12-25");
+    assert.equal(selected.budgetCycle.endDate, "2026-01-24");
+    assert.equal(selected.budgets.length, 0);
+    const clipped = await query("analyze_spending", {
+      startDate: january.startDate,
+      endDate: february.endDate,
+    });
+    assert.deepEqual(
+      clipped.structuredContent.monthly.map((m) => [m.month, m.startDate, m.endDate, m.personalPaise]),
+      [
+        ["2025-12", "2026-01-01", "2026-01-24", 30000],
+        ["2026-01", "2026-01-25", "2026-02-24", 80000],
+      ],
+    );
+    await db.prepare("UPDATE users SET startDay=1 WHERE id='me'").run();
     const second = await connectAgain();
     const annual = { startDate: "2026-01-01", endDate: "2026-12-31" };
     const analysis = { name: "analyze_spending", arguments: annual };

@@ -62,18 +62,23 @@ private suspend fun syncPage(
         }
     }
     val version = if (pending.isEmpty()) before else snapshot()
-    val now = indianDay()
-    val (first, last) = period.range(now)
+    // Older servers ignore the query and retain their calendar defaults.
+    val ledger = client.read("ledger", mapOf("planning" to "1")).asJsonObject
+    val plan = ledger.getAsJsonObject("planning")
+    val now = plan?.text("asOf")?.let(java.time.LocalDate::parse) ?: indianDay()
+    val day = plan?.getAsJsonObject("cycle")?.get("startDay")?.asInt ?: 1
+    val budgetStart = cycleStart(now, day)
+    val (first, last) = period.range(now, day)
     val home = JsonObject().apply {
         addProperty("ledgerVersion", version)
         addProperty("syncedAt", indiaNow().withSecond(0).withNano(0).toString())
         addProperty("period", period.name)
         addProperty("today", now.toString())
         add("overview", client.read("analytics/overview", mapOf("startDate" to "$first", "endDate" to "$last")))
-        add("ledger", client.read("ledger"))
+        add("ledger", ledger)
         add("categories", client.read("categories"))
         add("goals", client.read("goals").asJsonObject.get("goals"))
-        add("budgets", client.read("budgets", mapOf("year" to "${now.year}", "month" to "${now.monthValue}")))
+        add("budgets", client.read("budgets", mapOf("year" to "${budgetStart.year}", "month" to "${budgetStart.monthValue}")))
     }
     val page = client.fetch(user.id, Filter(), 1, version)
     val selected = if (filter.params.isEmpty()) null else client.fetch(user.id, filter, 1, version)

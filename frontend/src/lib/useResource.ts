@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { LedgerVersion } from "../context/ledgerDisplay";
+import { useContext, useEffect, useState } from "react";
 
 // A changed loader or refresh replaces the previous request, including any late result.
 export function useResource<T>(load: () => Promise<T>, { keepOnRefresh = false } = {}) {
-  const [version, setVersion] = useState(0);
+  const [revision, setVersion] = useState(0);
+  const version = useContext(LedgerVersion) + revision;
   const [result, setResult] = useState<{
     load: typeof load;
     version: number;

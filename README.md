@@ -10,12 +10,14 @@ If you pay ₹600 for dinner and split it equally with a friend, your bank balan
 
 | View | What you can do |
 | --- | --- |
-| **Overview** | Compare spending, income and changes in bank balances. Check upcoming card bills and outstanding shares. |
+| **Overview** | Customise sections and compare spending pace, income and bank balances. Inspect safe-to-spend and a daily allowance alongside upcoming card bills and outstanding shares. |
 | **Activity** | Add or import payments, review suggested categories, match duplicates and export personal spending or all movements as CSV. |
 | **Accounts** | Track bank accounts, cards, cash and wallets. Set opening balances, record transfers and check unbilled card activity. |
-| **People** | Split bills equally, by amount, percentage or item. Track partial repayments and settle multiple bills at once. |
-| **Plan** | Set monthly category budgets, forecast recurring payments and EMIs, and track savings goals. |
+| **People** | Split bills with private groups, review net balances, copy reminders and open a UPI app. Record full or partial repayments. |
+| **Plan** | Choose a financial month start day, set category budgets, forecast recurring payments and EMIs, and track savings pace. |
 | **Connected Apps** | In the Cloudflare build, compare spending with an AI chat, approve drafts, manage scheduled reports and revoke access. See the [MCP guide](docs/mcp.md). |
+
+[Financial months and planning](docs/ledger.md#financial-months-and-planning) explains budget history, allowance assumptions and search totals.
 
 ## Run locally
 
@@ -60,7 +62,7 @@ Use one file per funding account, up to 10 MB. If Google Pay and PhonePe both dr
 | Credit card CSV | [Card template](frontend/public/payments.csv) | Credit card, including RuPay UPI purchases |
 | Manual UPI CSV | [UPI template](frontend/public/upi.csv) for missing payments | Bank account, card or wallet |
 
-For CSV imports, keep the headers and replace the sample rows. Use `YYYY-MM-DD` dates, positive rupee amounts and `DEBIT` or `CREDIT`. The app skips exact repeats from the same source and account. **Pending** payments affect no totals until you resolve them. **Needs review** payments already affect the account balance.
+For CSV imports, keep the headers and replace the sample rows. Use `YYYY-MM-DD` dates, positive rupee amounts and `DEBIT` or `CREDIT`. The app skips exact repeats from the same source and account. **Pending** payments affect no posted totals until you resolve them. **Needs review** payments already affect the account balance.
 
 See the [ledger guide](docs/ledger.md#reviewing-imports-and-planning) for matching, refunds, card payments and recurring expenses.
 

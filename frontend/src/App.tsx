@@ -1,3 +1,4 @@
+import GuidedSetup from "./pages/GuidedSetup";
 import Insights from "./pages/Insights";
 import EmailLogin from "./pages/EmailLogin";
 import { ConnectedApps, Consent } from "./pages/ConnectedApps";
@@ -80,12 +81,14 @@ export default function App() {
               }
             />
             {cloudflare && <Route path="/insights" element={<Insights />} />}
+            <Route path="/setup" element={<GuidedSetup />} />
             <Route path="/transactions" element={<Transactions />} />
             {cloudflare && <Route path="/connected-apps" element={<ConnectedApps />} />}
             <Route path="/upload" element={<UploadPage />} />
             <Route path="/accounts/check/:id" element={<BalanceCheck />} />
             <Route path="/accounts" element={<Accounts />} />
             <Route path="/people" element={<People />} />
+            <Route path="/plan" element={<Plan />} />
             <Route path="/budgets" element={<Plan />} />
             <Route path="/goals" element={<Plan />} />
             <Route path="/schedules" element={<Plan />} />

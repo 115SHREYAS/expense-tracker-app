@@ -84,6 +84,7 @@ internal fun PaymentEditor(desk: Desk, entry: Entry?, task: Movement?, close: ()
     } else {
         Field("amount", "Amount (₹)", amount, 16) { amount = it }
         Field("merchant", "Description", description, 500) { description = it }
+        Calculator(amount) { amount = it }
         Field("date", "Date (YYYY-MM-DD)", date, 10) { date = it }
     }
     if (mode != otherPayer && remote?.kind != "FRIEND") {
@@ -95,10 +96,24 @@ internal fun PaymentEditor(desk: Desk, entry: Entry?, task: Movement?, close: ()
     if (mode in listOf(keep, split, refund, otherPayer) && remote?.editable != false) {
         Select("Choose category", book.categories, category, optional = true) { category = it }
     }
-    if (entry != null && (book.forecasts.isNotEmpty() || remote?.scheduleId != null)) {
+    val linkable = mode == transfer || mode == split || (mode == keep && remote?.kind in listOf("EXPENSE", "TRANSFER"))
+    if (entry != null && linkable && (book.forecasts.isNotEmpty() || remote?.scheduleId != null)) {
         Select("No forecast", book.forecasts.map { Option(it.choice.id, "${it.choice.name} · ${money(it.amount)}") },
             schedule, optional = true) { schedule = it }
         Note("A linked payment counts toward the forecast for its payment month.")
+    }
+    val bills = if (entry == null && (mode == transfer || mode == split))
+        runCatching { book.billsFor(LocalDate.parse(date)) }.getOrDefault(emptyList()) else emptyList()
+    if (bills.isNotEmpty() || (entry == null && schedule != null)) {
+        Select("No recurring bill", bills.map { Option(it.id, "${it.name} · ${money(it.amount)}") },
+            schedule, optional = true) { schedule = it }
+    }
+    val previousGroup = entry?.let { row -> book.settlements.asSequence().flatMap { it.shares }.find { it.billId == row.id }?.groupId }
+    var groupId by remember { mutableStateOf(previousGroup ?: task?.expenseGroup?.choice?.id) }
+    val groupable = mode == split || mode == refund || mode == otherPayer || (mode == keep && !remote?.claims.isNullOrEmpty())
+    if (groupable && book.groups.isNotEmpty()) {
+        Select("No group", book.groups.map { it.choice }, groupId, true) { groupId = it }
+        Note("Changing the group keeps the bill’s participants.")
     }
     var action: Fields? = null
     var ready = total != null && description.isNotBlank() && (account != null || mode == otherPayer ||
@@ -106,9 +121,11 @@ internal fun PaymentEditor(desk: Desk, entry: Entry?, task: Movement?, close: ()
     when (mode) {
         split, refund -> {
             val original = if (mode == refund) FindPayment(desk, entry, total, refund, account) else null
-            val shares = ShareFields(book, total, remote?.claims.orEmpty(), mode == split && entry == null)
+            val shares = ShareFields(book, total, remote?.claims.orEmpty(), mode == split && entry == null,
+                task?.expenseGroup?.members.orEmpty())
             if (mode == split) Field("external", "External bill reference (optional)", external, 128) { external = it }
-            ready = ready && shares != null && (mode != refund || original != null)
+            if (groupId != null && shares.isNullOrEmpty()) Note("Add a share or choose No group.")
+            ready = ready && (groupId == null || !shares.isNullOrEmpty()) && shares != null && (mode != refund || original != null)
             action = sharing(if (mode == split) "EXPENSE" else "REFUND", shares.orEmpty(), external.ifBlank { null }) +
                 ("linkedId" to original?.id)
         }
@@ -131,17 +148,17 @@ internal fun PaymentEditor(desk: Desk, entry: Entry?, task: Movement?, close: ()
         otherPayer -> {
             Note("Enter only your share. This creates a debt without moving money.")
             Field("person", "Paid by", person, 160) { person = it }
-            if (book.friends.isNotEmpty()) Picker("Choose friend", book.friends) { person = it }
+            val friends = (book.groups.find { it.choice.id == groupId }?.members.orEmpty() + book.friends).distinctBy(::personKey)
+            if (friends.isNotEmpty()) Picker("Choose friend", friends) { person = it }
             ready = ready && person.isNotBlank()
             action = mapOf("kind" to "FRIEND", "person" to person)
         }
         settle -> {
             if (entry != null) {
-                val options = book.settlements.flatMap { s ->
-                    listOf(s) + if (s.shares.size > 1) s.shares.map { Settlement(s.person, listOf(it)) } else emptyList()
-                }.filter { it.net != 0L && (it.net > 0) == credit && kotlin.math.abs(it.net) >= entry.amount }
+                val options = book.settlementOptions(credit, entry.amount)
                 val names = options.mapIndexed { index, s ->
-                    "${index+1}. ${s.person} · ${s.shares.singleOrNull()?.bill ?: "Net"} · ${money(kotlin.math.abs(s.net))}"
+                    val scope = s.groupName?.let { "$it · " }.orEmpty()
+                    "${index+1}. ${s.person} · $scope${s.shares.singleOrNull()?.bill ?: "Net"} · ${money(kotlin.math.abs(s.net))}"
                 }
                 if (options.isEmpty()) Note("No outstanding balance covers this payment.")
                 else Picker(group?.person ?: "Choose settlement", names) { group = options[names.indexOf(it)] }
@@ -167,27 +184,30 @@ internal fun PaymentEditor(desk: Desk, entry: Entry?, task: Movement?, close: ()
         if (method != remote?.method) put("paymentMode", method)
         if (app.trim() != entry?.app.orEmpty()) put("app", app.trim().ifBlank { null })
         if (category != remote?.categoryId) put("categoryId", category)
-        if (schedule != remote?.scheduleId) put("scheduleId", schedule)
+        if (linkable && schedule != remote?.scheduleId) put("scheduleId", schedule)
         if (account != remote?.accountId) put("accountId", account)
+        if (groupable && groupId != previousGroup) put("groupId", groupId)
         if (action != null) put("action", action)
     }
     Submit(if (entry == null) "Save transaction" else "Save changes", ready && (entry == null || changes.isNotEmpty()), close) {
         if (entry != null) desk.mobile.edit(desk.user, entry, changes)
         else {
             val day = requireNotNull(runCatching { LocalDate.parse(date) }.getOrNull()) { "Use YYYY-MM-DD for the date." }
+            require(schedule == null || bills.any { it.id == schedule }) { "Choose a bill in the payment month." }
             desk.mobile.save(desk.user, PaymentInput(id, description.trim(), requireNotNull(total), day,
                 if (mode == otherPayer) "" else requireNotNull(account), category, credit, method,
-                app.trim().ifBlank { null }, reference.trim().ifBlank { null }, emptyList(), treatment = requireNotNull(action)))
+                app.trim().ifBlank { null }, reference.trim().ifBlank { null }, emptyList(), treatment = requireNotNull(action), scheduleId = schedule,
+                groupId = groupId.takeIf { groupable }))
         }
     }
 }
 
 @Composable
-private fun ShareFields(book: ConnectedBook, total: Long?, existing: List<Pair<String, Long>>, newBill: Boolean): List<Pair<String, Long>>? {
+private fun ShareFields(book: ConnectedBook, total: Long?, existing: List<Pair<String, Long>>, newBill: Boolean, members: List<String>): List<Pair<String, Long>>? {
     var division by remember { mutableStateOf(if (existing.isEmpty()) Division.Equal else Division.Amount) }
     val rows = remember { mutableStateListOf<Portion>().apply {
         addAll(existing.map { Portion(it.first, it.second.rupees()) })
-        if (newBill) add(Portion(""))
+        if (newBill) addAll(members.ifEmpty { listOf("") }.map { Portion(it) })
     } }
     Section("Shares")
     Picker(division.name, Division.entries.map { it.name }) { value ->
