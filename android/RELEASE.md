@@ -4,11 +4,11 @@
 
 This update keeps the existing package, signing identity, permissions and Room schema. It fixes a missed background delivery during startup and adds optional encrypted SMS capture after login expiry or biometric lock. New Android logins last 30 days once the updated Worker is deployed separately. Installing the APK alone leaves the server deadline unchanged. The [SMS guide](SMS-BETA.md) describes the new status under Manage capture.
 
-The unsigned APK for this update is `ExpenseTracker-1.0.2-PersonalSMS-unsigned.apk`. Its SHA-256 is `65a63195df6e7c804d027e80c5967a3876a7d48d120f86963f12d8fdee4d3454`. Use the updated tools that recognize code 17. From the extracted update's android folder, run the following on the original Windows signing machine with the existing personal identity. Use the signed 1.0.0 or 1.0.1 installer as the previous APK.
+The combined 1.0.2 build includes salary cycles, group settlements and the redesigned screens. Verify that its Worker is live with migrations through 0015 before installing. Use the SHA-256 recorded by the build machine for the combined APK. The earlier SMS-only candidate also used code 17 and has a different digest. From the android folder, run the following on the original Windows signing machine with the existing personal identity. Use the signed 1.0.0 or 1.0.1 installer as the previous APK.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$hash = '65a63195df6e7c804d027e80c5967a3876a7d48d120f86963f12d8fdee4d3454'
+$hash = Read-Host 'Unsigned APK SHA-256 from the combined build'
 $unsigned = '..\v1.0.2\ExpenseTracker-1.0.2-PersonalSMS-unsigned.apk'
 $previous = Read-Host 'Full path to the signed previous personal APK'
 $output = Join-Path (Split-Path $previous) 'ExpenseTracker-1.0.2-PersonalSMS.apk'

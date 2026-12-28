@@ -2,7 +2,7 @@
 
 The [personal APKs](RELEASE.md) keep `dev.expense.tracker.sms` and require signing with the original identity. Version codes 14 through 17 target API 36. See [Phase 5](PHASE5.md) for optional generic Plan notices, quick entry, image and statement sharing and local rule previews. Automatic posting remains disabled. Play publication is deferred. Keep Play Protect and all Android restrictions enabled. If installation or special access is blocked, use manual entry and statements. Never uninstall the earlier build as an upgrade workaround. Uninstalling deletes the local Inbox, keys and unsynced changes.
 
-**Server dependency.** This APK does not update the hosted ledger. The HTTPS Worker needs the mobile sessions, revision checks, ledger features and D1 migrations through [0009](../backend/migrations/0009_capture_requests.sql) from this checkout. Verify those separately before using a real account. Testing here uses only synthetic records.
+**Server dependency.** The HTTPS Worker needs mobile sessions, revision checks, salary cycles, groups and D1 migrations through [0015](../backend/migrations/0015_expense_groups.sql) from this checkout. Verify the hosted release before using a real account. Testing here uses only synthetic records.
 
 ## Upgrading from an earlier personal build
 
