@@ -21,18 +21,19 @@ class BankSmsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Sms.Intents.SMS_RECEIVED_ACTION || !context.canReceiveSms()) return
         val received = System.currentTimeMillis()
-        val recipient = mobile.captureRecipient()
+        val recipient = mobile.smsRecipient()
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 withTimeout(8000) {
-                    val user = recipient() ?: return@withTimeout
+                    val deliver = recipient() ?: return@withTimeout
                     val parts = Sms.Intents.getMessagesFromIntent(intent) ?: return@withTimeout
                     if (parts.size !in 1..12) return@withTimeout
                     val address = parts.first().originatingAddress ?: return@withTimeout
                     val bank = BankSms.source(address) ?: return@withTimeout
-                    mobile.capture(user, bank, true) {
-                        if (!context.canReceiveSms()) return@capture null
+                    deliver(bank) {
+                        // Abort the transaction, including its status, if access was revoked.
+                        check(context.canReceiveSms())
                         BankSms.multipart(address, parts.map { it.originatingAddress to it.messageBody }, received)
                     }
                 }

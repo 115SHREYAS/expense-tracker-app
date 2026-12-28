@@ -17,6 +17,7 @@ export type LoginUser = {
   username: string | null;
 };
 export const sessionSeconds = 24 * 60 * 60;
+export const mobileSessionSeconds = 30 * sessionSeconds;
 
 const username = z
   .string()
@@ -113,7 +114,7 @@ export function emailLogin(options: AuthOptions) {
           `INSERT INTO login_sessions(digest,userId,expiresAt,credentialRevision)
         SELECT ?,userId,unixepoch()+?,revision FROM user_credentials WHERE userId=? AND revision=?`,
         )
-        .bind(hash, sessionSeconds, account.id, account.revision),
+        .bind(hash, mobile ? mobileSessionSeconds : sessionSeconds, account.id, account.revision),
       db.prepare("DELETE FROM login_attempts WHERE account=? AND network=?").bind(key, network),
       db.prepare("DELETE FROM login_sessions WHERE expiresAt<=unixepoch()"),
       sessionQuery(hash),

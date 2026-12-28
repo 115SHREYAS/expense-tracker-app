@@ -23,6 +23,9 @@ internal class Session(
     val server: String = BuildConfig.SERVER, val generation: String = UUID.randomUUID().toString(),
 )
 
+// May authorize a local Inbox write only. Never store a bearer or credentials here.
+internal class SmsGrant(val owner: String, val generation: String, val server: String = BuildConfig.SERVER)
+
 // Only the ciphertext and IV leave Android Keystore's cipher. The password is never persisted.
 internal class SessionVault(context: Context) {
     private val prefs = context.getSharedPreferences("mobile-session", Context.MODE_PRIVATE)
@@ -46,13 +49,37 @@ internal class SessionVault(context: Context) {
 
     private fun decode(key: String) = Base64.decode(requireNotNull(prefs.getString(key, null)), Base64.NO_WRAP)
 
-    fun save(session: Session, unlocked: Cipher? = null, slot: String = "active") {
+    private fun seal(edit: android.content.SharedPreferences.Editor, slot: String, value: Any, unlocked: Cipher? = null) {
         val c = unlocked ?: cipher(true, false)
         c.updateAAD(slot.toByteArray())
-        val bytes = c.doFinal(Gson().toJson(session).toByteArray())
-        val edit = prefs.edit().putString(slot, Base64.encodeToString(bytes, Base64.NO_WRAP))
+        val bytes = c.doFinal(Gson().toJson(value).toByteArray())
+        edit.putString(slot, Base64.encodeToString(bytes, Base64.NO_WRAP))
             .putString("$slot.iv", Base64.encodeToString(c.iv, Base64.NO_WRAP))
+    }
+
+    fun saveSms(grant: SmsGrant?) {
+        val edit = prefs.edit()
+        if (grant == null) edit.remove("sms").remove("sms.iv") else seal(edit, "sms", grant)
+        check(edit.commit())
+    }
+
+    fun readSms(): SmsGrant? {
+        if (!prefs.contains("sms")) return null
+        val c = cipher(false, false, "sms")
+        c.updateAAD("sms".toByteArray())
+        return Gson().fromJson(String(c.doFinal(decode("sms"))), SmsGrant::class.java)
+            .takeIf { it.server == BuildConfig.SERVER && it.owner.startsWith(it.server) }
+    }
+
+    fun save(session: Session, unlocked: Cipher? = null, slot: String = "active", sms: SmsGrant? = null) {
+        val edit = prefs.edit()
+        seal(edit, slot, session, unlocked)
         if (slot == "active") edit.putBoolean("biometric", unlocked != null)
+        // A password login replaces the owner atomically. Biometric wrapping
+        // keeps the current enrollment and queued logouts never inherit it.
+        if (unlocked == null) {
+            if (sms == null) edit.remove("sms").remove("sms.iv") else seal(edit, "sms", sms)
+        }
         // A crash cannot restore a signed-out session between writing the
         // revocation and removing the active token.
         if (slot.startsWith("logout-")) edit.remove("active").remove("active.iv").remove("biometric")
@@ -69,8 +96,9 @@ internal class SessionVault(context: Context) {
 
     fun pendingLogouts() = prefs.all.keys.filter { it.startsWith("logout-") && !it.endsWith(".iv") }
 
-    fun clear(slot: String = "active") {
+    fun clear(slot: String = "active", revokeSms: Boolean = false) {
         val edit = prefs.edit().remove(slot).remove("$slot.iv")
+        if (revokeSms) edit.remove("sms").remove("sms.iv")
         if (slot == "active") edit.remove("biometric")
         check(edit.commit())
     }

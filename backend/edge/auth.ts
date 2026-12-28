@@ -6,6 +6,7 @@ import {
   credentials,
   emailLogin,
   enrollment,
+  mobileSessionSeconds,
   reset,
   sessionSeconds,
   type AuthOptions,
@@ -57,7 +58,7 @@ export function authRouter(options: RouterOptions) {
     if (!res.locals.mobile) return next();
     if (req.path === "/auth/mobile/login") {
       const session = await login.login(credentials.parse(req.body), network(req), true);
-      res.json({ ...session, expiresIn: sessionSeconds });
+      res.json({ ...session, expiresIn: mobileSessionSeconds });
       return;
     }
     const bearer = /^Bearer ([0-9a-f]{64})$/.exec(req.get("authorization") ?? "");

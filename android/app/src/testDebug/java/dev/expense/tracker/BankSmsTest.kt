@@ -23,11 +23,44 @@ class BankSmsTest {
     private val debit = "Sent Rs.1,250.07\nFrom HDFC Bank A/C *1234\nTo City Cafe\nOn 05/10/26\nUPI Ref No. 00075918. Not you? Call the bank."
     private fun parse(text: String) = BankSms.parse("HDFC", text, time)
 
+    @Test fun hdfcUpiSmsCreatesOneDraftWithoutAnAmountInTheWalletNotification() {
+        val body = """
+            Sent Rs.1.00
+            From HDFC Bank A/C *1234
+            To TEST  PAYEE
+            On 05/10/26
+            Ref 000123456789
+            Not You?
+            Call 18002586161/SMS BLOCK UPI to 7308080808
+        """.trimIndent()
+        for (wallet in listOf("Google Pay", "Samsung Wallet")) {
+            assertNull(PaymentAlerts.notification(wallet, "Payment successful", "Sent to TEST PAYEE", null, time))
+        }
+        var state = InboxState()
+        for (sender in listOf("AD-HDFCBK-S", "VM-HDFCBN-T", "HDFCBN")) {
+            val parts = body.chunked(55).map { sender to it }
+            val draft = requireNotNull(BankSms.multipart(sender, parts, time)) { sender }
+            assertEquals(100L, draft.amount)
+            assertEquals("TEST PAYEE", draft.merchant)
+            assertEquals("1234", draft.hint)
+            assertEquals("000123456789", draft.reference)
+            assertEquals(Method.UPI, draft.method)
+            assertEquals(setOf("HDFC SMS"), draft.sources)
+            assertNull(draft.app)
+            assertFalse(draft.credit)
+            assertTrue(draft.review)
+            state = state.receive(draft)
+        }
+        assertEquals(1, state.drafts.size)
+        assertTrue(state.sending.isEmpty())
+    }
+
     @Test fun onlyKnownTransactionalHeadersAreAccepted() {
         assertEquals("HDFC", BankSms.source("AD-HDFCBK-T"))
         assertEquals("SBI", BankSms.source("vm-sbiinb-s"))
         assertEquals("SBI Card", BankSms.source("SBICRD"))
-        for (value in listOf("5550", "+910000000000", "HDFCBK-P", "AD-HDFCBK-T!", "HDFCBK Fake"))
+        for (value in listOf("5550", "+910000000000", "HDFCBK-P", "AD-HDFCBK-T!", "HDFCBK Fake",
+            "VM-HDFCBN-P", "HDFCBN-S-extra", "AD-HDFCBX-S"))
             assertNull(BankSms.source(value))
         assertNull(BankSms.parse("Unknown", debit, time))
     }

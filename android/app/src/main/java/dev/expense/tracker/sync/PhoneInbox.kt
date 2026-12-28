@@ -22,15 +22,21 @@ data class Consent(
     val muteSms: Boolean = false,
     val muteNotifications: Boolean = false,
 ) {
+    fun acceptsSms(source: String) = !paused && !muteSms && source in sms
+
     fun accepts(user: Profile, source: String, incomingSms: Boolean) =
-        generation == user.generation && !paused &&
-            if (incomingSms) !muteSms && source in sms else !muteNotifications && source in notifications
+        generation == user.generation &&
+            if (incomingSms) acceptsSms(source) else !paused && !muteNotifications && source in notifications
 }
 
 private fun Draft.identity(): String? {
     if (hint != null && reference != null) return "$hint/$credit/$amount/$reference"
     return delivery?.let { "notice/$it/$credit/$amount/${hint.orEmpty()}/${reference.orEmpty()}" }
 }
+
+// Keep only the latest check for an opted-in bank, inside the encrypted Inbox.
+enum class SmsResult { Captured, Duplicate, Skipped }
+data class SmsCheck(val time: Long, val result: SmsResult)
 
 data class InboxState(
     val consent: Consent = Consent(),
@@ -43,9 +49,20 @@ data class InboxState(
     val notified: Set<String> = emptySet(),
     val corrections: Map<String, String> = emptyMap(),
     val rules: List<TrialRule> = emptyList(),
+    val lastSms: SmsCheck? = null,
 ) {
     fun forUser(user: Profile) = if (consent.generation == user.generation) this
-        else copy(consent = Consent(user.generation), reminders = reminders.copy(notify = false))
+        else copy(consent = Consent(user.generation), reminders = reminders.copy(notify = false), lastSms = null)
+
+    fun checkSms(draft: Draft?): InboxState {
+        val next = draft?.let(::receive) ?: this
+        val result = when {
+            draft == null -> SmsResult.Skipped
+            next === this -> SmsResult.Duplicate
+            else -> SmsResult.Captured
+        }
+        return next.copy(lastSms = SmsCheck(System.currentTimeMillis(), result))
+    }
 
     fun receive(d: Draft): InboxState {
         val key = d.identity()
@@ -110,15 +127,44 @@ internal class PhoneInbox(private val db: LedgerDatabase, keyProvider: () -> Sec
 
     fun observe(user: Profile) = dao.inbox(user.id).map { open(it).forUser(user) }
 
+    suspend fun update(user: Profile, transform: suspend (InboxState) -> InboxState) =
+        write(user.id) { stored ->
+            val state = stored.forUser(user)
+            transform(state).takeUnless { it == state } ?: stored
+        }
+
+    suspend fun localSms(grant: SmsGrant, bank: String, valid: () -> Boolean, parse: () -> Draft?) =
+        db.withTransaction {
+            if (!valid()) return@withTransaction
+            write(grant.owner) { old ->
+                if (old.consent.generation != grant.generation || !old.consent.acceptsSms(bank) || !valid()) old
+                else old.checkSms(parse())
+            }
+            // Roll back a delivery that raced revocation, even during encryption.
+            check(valid())
+        }
+
+    // Only the same account with an explicit enrollment can carry SMS choices
+    // over a fresh login. Notifications and reminders always require new consent.
+    suspend fun renewSms(prior: SmsGrant, session: Session): SmsGrant? {
+        if (prior.owner != session.owner || prior.server != session.server) return null
+        val renewed = write(prior.owner) { old ->
+            if (old.consent.generation != prior.generation) old
+            else old.copy(consent = old.consent.copy(generation = session.generation, notifications = emptySet(),
+                muteNotifications = false), reminders = old.reminders.copy(notify = false))
+        }
+        return if (renewed) SmsGrant(session.owner, session.generation) else null
+    }
+
     // Room serializes ingestion, consent changes and the handoff to the existing outbox.
-    suspend fun update(user: Profile, transform: suspend (InboxState) -> InboxState) = db.withTransaction {
-        val old = open(dao.readInbox(user.id)).forUser(user)
+    private suspend fun write(owner: String, transform: suspend (InboxState) -> InboxState) = db.withTransaction {
+        val old = open(dao.readInbox(owner))
         val next = transform(old)
         if (old == next) return@withTransaction false
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
-        cipher.updateAAD(user.id.toByteArray())
-        dao.writeInbox(InboxRecord(user.id, cipher.iv + cipher.doFinal(codec.toJson(next).toByteArray())))
+        cipher.updateAAD(owner.toByteArray())
+        dao.writeInbox(InboxRecord(owner, cipher.iv + cipher.doFinal(codec.toJson(next).toByteArray())))
         true
     }
 

@@ -1,5 +1,16 @@
 # Android verification
 
+## 1.0.2 · code 17, background SMS capture and sessions
+
+The release tests exercise local expiry with and without enrollment, simulated biometric lock, pause, SMS renewal for the same owner, account isolation, sign-out and revocation. They use synthetic accounts and a simulated Keystore. Two regression tests reproduced a login blocking the stop control and a late server rejection missing a restored session. Both passed after the fixes. The packaged Worker smoke test verifies the 30-day mobile deadline in D1 and in the login response, the 24-hour web cookie and revocation. No live server update or physical phone test was performed.
+
+
+The 1.0.0 parser accepted the multiline ₹1.00 HDFC debit with a synthetic `AD-HDFCBK-S` header. The release receiver could lose it while waiting for unrelated queue recovery during a cold start. A controlled delay in that step left the old Inbox empty after the broadcast finished. The updated receiver saved the draft while recovery was still blocked. This demonstrates a failure mode. The cause of any particular missed delivery on a physical phone remains unverified.
+
+Run the [SMS release test](SMS-BETA.md#local-build-and-device-checklist) with the opt-in build. Robolectric uses the release manifest, a synthetic 3GPP SMS, a test application that injects the ledger, and temporary AES keys in place of hardware Keystore. No Activity opens. The test reopens Room to check the encrypted Inbox and verifies repeat delivery, a second distinct reference, an OTP, a bank without consent and an empty sync queue.
+
+For a device check, install the signed update over 1.0.0 and verify the active session and HDFC SMS selection. Leave the tracker and check the next naturally occurring payment against **Last bank SMS checked** and the Inbox. Record the outcome without names, account digits, SMS text or references. The host test cannot confirm carrier delivery, device battery policy or hardware Keystore behaviour.
+
 ## 1.0.0 · code 15, personal release candidate
 
 **Local checks passed. Production and device acceptance remain open.** Work stayed on release/android-0.4.2 on sh-remote-1. The [unsigned builds and Windows instructions](RELEASE.md) retain dev.expense.tracker.sms. No signing key was available here. No main integration, deployment, remote migration, live financial data access or phone access took place.

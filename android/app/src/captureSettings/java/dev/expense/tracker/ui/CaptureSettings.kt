@@ -19,10 +19,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.expense.tracker.BuildConfig
 import dev.expense.tracker.capture.*
 import dev.expense.tracker.sync.*
 import java.text.DateFormat
 import java.util.Date
+
+internal fun smsCheckTime(time: Long): String =
+    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.MEDIUM).format(Date(time))
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -35,6 +39,7 @@ internal fun CaptureSettings(mobile: MobileLedger, user: Profile, state: InboxSt
     var sms by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     val bound by connected.collectAsStateWithLifecycle()
+    val localSms by mobile.localSmsEnabled.collectAsStateWithLifecycle(false)
     val consent = state.consent
     LifecycleResumeEffect(user.generation) {
         listener = runCatching { listenerEnabled(context) }.getOrDefault(false)
@@ -45,10 +50,13 @@ internal fun CaptureSettings(mobile: MobileLedger, user: Profile, state: InboxSt
         sms = it
         note = if (it) "" else "SMS access unavailable. Manual entry and import still work."
     }
+    val notificationsOn = listener && bound && !consent.muteNotifications && consent.notifications.isNotEmpty()
+    val smsOn = sms && !consent.muteSms && consent.sms.isNotEmpty()
     val status = when {
         consent.paused -> "Paused"
-        listener && bound && !consent.muteNotifications && consent.notifications.isNotEmpty() ||
-            sms && !consent.muteSms && consent.sms.isNotEmpty() -> "On"
+        notificationsOn && smsOn -> "On"
+        notificationsOn -> "Notifications only"
+        smsOn -> "SMS only"
         else -> "Off"
     }
     Section("Capture · $status") { Link("Manage capture") { sheet = true } }
@@ -59,9 +67,11 @@ internal fun CaptureSettings(mobile: MobileLedger, user: Profile, state: InboxSt
     ModalBottomSheet(onDismissRequest = { sheet = false }, containerColor = colors.surface) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             Section("Capture · $status") { Link("Done") { sheet = false } }
-            Note("Selecting a source with Android access starts capture, including in the background. Only selected alerts are parsed on this device.")
+            Note(if (localSms) "Selected bank SMS can create local drafts while locked or after your session expires."
+                else if (user.biometric) "Biometric lock stops capture when you leave Expense Tracker."
+                else "Selected sources can create drafts in the background while you’re signed in. You can close the app.")
             Note("Encrypted drafts keep payment details and a masked account hint. Alert text is discarded. Only confirmed payments sync.")
-            Note("Sign-out and biometric lock stop capture. Missed alerts are not backfilled. Check your statement before confirming.")
+            Note("Signing out stops all capture. App notifications need an active, unlocked session. Missed alerts are not backfilled.")
             Note(state.last?.let { "Last capture · " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) }
                 ?: "No alerts captured yet")
             Link(if (consent.paused) "Resume capture" else "Pause capture") {
@@ -89,10 +99,27 @@ internal fun CaptureSettings(mobile: MobileLedger, user: Profile, state: InboxSt
             }
             DividerLine()
             Section("Incoming bank SMS")
+            Note("If a payment app hides the amount, select your bank here. New payments appear in Inbox for review.")
             Note("Android delivers new SMS from all senders. No history is read. Bank headers can be spoofed.")
             Note(if (sms) "Access granted · ${consent.sms.size} selected" else "SMS access off")
+            val check = state.lastSms
+            if (check != null) {
+                val time = smsCheckTime(check.time)
+                val result = when (check.result) {
+                    SmsResult.Captured -> "Draft created or updated"
+                    SmsResult.Duplicate -> "Payment already seen"
+                    SmsResult.Skipped -> "No clear payment found"
+                }
+                Note("Last bank SMS checked · $time · $result")
+            } else if (smsOn && !consent.paused) Note("No selected bank SMS checked this session.")
             if (consent.sms.isNotEmpty()) Channel("Capture SMS", !consent.muteSms) { checked ->
                 mobile.configure(user) { it.copy(muteSms = !checked) }
+            }
+            if (BuildConfig.FLAVOR == "sms" && (localSms || consent.sms.isNotEmpty())) {
+                Note("Keep SMS capture on for this account after login expiry and while locked. Drafts stay encrypted on this phone until you sign in and review them. You can stop this from the sign-in screen.")
+                Channel("Keep SMS capture on while locked or expired", localSms) { checked ->
+                    if (checked) mobile.enableLocalSms(user) else mobile.stopLocalSms()
+                }
             }
             Sources(BankSms.banks, consent.sms) { name, checked ->
                 mobile.configure(user) { it.copy(sms = if (checked) it.sms + name else it.sms - name) }

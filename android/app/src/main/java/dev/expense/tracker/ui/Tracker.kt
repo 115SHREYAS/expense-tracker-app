@@ -103,6 +103,10 @@ private fun Welcome(appearance: Appearance, choose: (Appearance) -> Unit, model:
         var busy by remember { mutableStateOf(false) }
         Column(Modifier.padding(horizontal = 8.dp, vertical = 26.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Welcome back", style = MaterialTheme.typography.titleLarge)
+            if (mobile != null && mobile.localSmsEnabled.collectAsStateWithLifecycle(false).value) {
+                Note("Local bank SMS capture is enabled on this phone. Sign in to review drafts.")
+                Link("Stop local SMS capture") { mobile.stopLocalSms() }
+            }
             if (locked && activity != null) {
                 Action("Unlock", Modifier.fillMaxWidth()) { mobile.biometric(activity) }
                 Link("Use password") { mobile.locked.value = false; login = true }

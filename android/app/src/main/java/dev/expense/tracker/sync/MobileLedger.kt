@@ -22,6 +22,8 @@ import retrofit2.HttpException
 
 data class Profile(val id: String, val email: String, val biometric: Boolean, val generation: String)
 
+internal typealias SmsDelivery = suspend (String, () -> Draft?) -> Unit
+
 @Singleton
 class MobileLedger @Inject constructor(@param:ApplicationContext private val context: Context) {
     private val db by lazy { Room.databaseBuilder(context, LedgerDatabase::class.java, "ledger.db").addMigrations(inboxMigration).build() }
@@ -57,26 +59,43 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
     val filter = selection.asStateFlow()
     private val range = MutableStateFlow(Period.Month)
 
-    @Volatile private var restoredGeneration: String? = null
-    private val initialized = scope.launch {
-        if (BuildConfig.SERVER.isEmpty()) return@launch
+    private val smsGrant = MutableStateFlow<SmsGrant?>(null)
+    val localSmsEnabled = smsGrant.map { it != null }.distinctUntilChanged()
+    private val restoredSms = scope.async {
+        if (BuildConfig.FLAVOR != "sms" || BuildConfig.SERVER.isEmpty()) return@async null
         try {
+            vault.readSms()?.also { smsGrant.value = it }
+        } catch (_: Exception) {
+            runCatching { vault.saveSms(null) }
+            null
+        }
+    }
+
+    // A broadcast has a short lifetime. Publish the restored session before
+    // inspecting pending logouts or opening the sync queue.
+    private val restoredGeneration = scope.async {
+        if (BuildConfig.SERVER.isEmpty()) return@async null
+        try {
+            restoredSms.join()
             masked.value = privacy.getBoolean("hidden", false)
             if (vault.locked) locked.value = true
-            else vault.read()?.let { saved ->
-                restoredGeneration = saved.generation
-                activate(saved)
-            }
+            else vault.read()?.let(::activate)
+            current.value?.generation
         } catch (_: Exception) {
             message.value = "Sign in again to open your ledger."
+            null
         } finally { opening.value = false }
+    }
 
+    private val initialized = scope.launch {
+        restoredGeneration.join()
+        if (BuildConfig.SERVER.isEmpty()) return@launch
         // Repair a process death between the Room commit and WorkManager enqueue.
         // KEEP avoids extending a chain when it was the worker that started us.
         runCatching {
             vault.pendingLogouts().forEach { schedule(it, ExistingWorkPolicy.KEEP) }
             val saved = session ?: return@runCatching
-            if (dao.waiting(saved.owner).isNotEmpty() && session === saved)
+            if (dao.waiting(saved.owner, 1).isNotEmpty() && session === saved)
                 schedule(saved.generation, ExistingWorkPolicy.KEEP)
         }
     }
@@ -112,14 +131,60 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
 
     fun shareRecipient(): suspend () -> Profile? = recipient(false)
 
-    private fun recipient(capture: Boolean): suspend () -> Profile? {
-        val atDelivery = current.value
-        val restoring = !initialized.isCompleted && !locked.value
-        return {
-            if (atDelivery == null && restoring) initialized.join()
-            val recipient = atDelivery ?: current.value?.takeIf {
-                restoring && it.generation == restoredGeneration
+    // Bind the broadcast before dispatch. A local grant never becomes a Profile
+    // and cannot be used by notifications, sharing, sync or the ledger UI.
+    internal fun smsRecipient(): suspend () -> SmsDelivery? {
+        val restoring = !restoredSms.isCompleted
+        val atDelivery = smsGrant.value
+        val signedIn = captureRecipient()
+        return resolve@{
+            val grant = if (restoring) restoredSms.await() else atDelivery
+            if (grant != null) {
+                if (!personalCapture || smsGrant.value !== grant) return@resolve null
+                return@resolve { bank, parse -> inbox.localSms(grant, bank, { smsGrant.value === grant }, parse) }
             }
+            val user = signedIn() ?: return@resolve null
+            return@resolve { bank, parse -> capture(user, bank, true, parse) }
+        }
+    }
+
+    fun enableLocalSms(user: Profile) {
+        scope.launch {
+            auth.withLock {
+                if (BuildConfig.FLAVOR != "sms" || !eligible(user)) return@withLock
+                try {
+                    val grant = SmsGrant(user.id, user.generation)
+                    vault.saveSms(grant)
+                    if (eligible(user)) smsGrant.value = grant else vault.saveSms(null)
+                } catch (_: Exception) { message.value = "Couldn’t enable local SMS capture." }
+            }
+        }
+    }
+
+    fun stopLocalSms() {
+        scope.launch {
+            restoredSms.join()
+            auth.withLock {
+                try {
+                    vault.saveSms(null)
+                    smsGrant.value = null
+                } catch (_: Exception) {
+                    message.value = "Couldn’t stop local capture. Revoke SMS access in Android settings."
+                }
+            }
+        }
+    }
+
+    private fun recipient(capture: Boolean): suspend () -> Profile? {
+        // Check completion first. If restoration finishes between these reads,
+        // either the snapshot or the deferred result will identify the owner.
+        val restoring = !restoredGeneration.isCompleted && !locked.value
+        val atDelivery = current.value
+        return {
+            val recipient = atDelivery ?: if (restoring) {
+                val generation = restoredGeneration.await()
+                current.value?.takeIf { it.generation == generation }
+            } else null
             recipient?.takeIf { active(it) && (!capture || personalCapture) }
         }
     }
@@ -127,11 +192,16 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
     suspend fun capture(user: Profile, source: String, sms: Boolean, parse: () -> Draft?): Boolean =
         withContext(Dispatchers.IO) {
             if (!eligible(user)) return@withContext false
+            var captured = false
             inbox.update(user) { state ->
                 if (!eligible(user) || !state.consent.accepts(user, source, sms)) return@update state
-                val draft = parse() ?: return@update state
-                if (eligible(user)) state.receive(draft) else state
+                val draft = parse()
+                if (!eligible(user)) return@update state
+                val next = if (sms) state.checkSms(draft) else draft?.let(state::receive) ?: state
+                captured = next.drafts !== state.drafts
+                next
             }
+            captured
         }
 
     suspend fun saveImage(user: Profile, draft: Draft) = withContext(Dispatchers.IO) {
@@ -222,20 +292,31 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
         message.value = ""
     }
 
-    suspend fun login(name: String, password: String) = withContext(Dispatchers.IO) {
+    internal suspend fun login(name: String, password: String, client: WorkerApi = api()) = withContext(Dispatchers.IO) {
         initialized.join()
-        auth.withLock {
+        // Finish prior sync writes before renewing Inbox consent. The stop
+        // control needs only auth, so it remains available during the request.
+        network.withLock {
             if (session != null) return@withLock
             try {
-                val data = api().send("auth/mobile/login",
+                val data = client.send("auth/mobile/login",
                     Gson().toJson(mapOf("identifier" to name.trim(), "password" to password)))
                 val user = data.getAsJsonObject("user")
                 val s = Session(BuildConfig.SERVER + user.get("id").asString, user.get("email").asString, data.get("token").asString,
                     System.currentTimeMillis() + data.get("expiresIn").asLong * 1000)
-                vault.save(s)
-                selection.value = Filter()
-                range.value = Period.Month
-                activate(s)
+                auth.withLock {
+                    if (session != null) return@withContext
+                    val renewed = smsGrant.value?.let {
+                        try { inbox.renewSms(it, s) }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { null } // An unavailable Inbox must not block password login.
+                    }
+                    vault.save(s, sms = renewed)
+                    smsGrant.value = renewed
+                    selection.value = Filter()
+                    range.value = Period.Month
+                    activate(s)
+                }
             } catch (e: Exception) {
                 message.value = when ((e as? HttpException)?.code()) {
                     401 -> "Check your email and password."
@@ -294,14 +375,22 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
         }
     }
 
-    private fun expire() {
+    // A request can finish after biometric relock. A late 401 must never
+    // revoke another login, even if it belongs to the same account.
+    private suspend fun unauthorized(s: Session) = auth.withLock {
+        if ((session?.generation ?: smsGrant.value?.generation) == s.generation)
+            expire(revoked = true)
+    }
+
+    private fun expire(revoked: Boolean = false) {
+        if (revoked) smsGrant.value = null
         runCatching { stopReminders() }
         session = null
         current.value = null
         locked.value = false
         selection.value = Filter()
         range.value = Period.Month
-        runCatching { vault.clear() }
+        runCatching { vault.clear(revokeSms = revoked) }
         message.value = "Session expired. Sign in to resume sync."
     }
 
@@ -309,10 +398,12 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
         val prior = session ?: return
         opening.value = true
         expiry?.cancel()
+        smsGrant.value = null
         session = null
         current.value = null
         scope.launch {
             auth.withLock {
+                smsGrant.value = null
                 try {
                     val slot = "logout-${prior.generation}"
                     vault.save(prior, slot = slot)
@@ -324,7 +415,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
                     range.value = Period.Month
                     message.value = ""
                 } catch (_: Exception) {
-                    runCatching { vault.clear() }
+                    runCatching { vault.clear(revokeSms = true) }
                     message.value = "Couldn’t queue sign-out. Check your session on the web."
                 } finally { opening.value = false }
             }
@@ -393,7 +484,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
                     }
                     block(api(s.token)).also { check(session === s) }
                 } catch (e: HttpException) {
-                    if (e.code() == 401) auth.withLock { if (session === s) expire() }
+                    if (e.code() == 401) unauthorized(s)
                     throw e
                 }
             }
@@ -475,7 +566,7 @@ class MobileLedger @Inject constructor(@param:ApplicationContext private val con
             throw e
         } catch (e: Exception) {
             if (e is HttpException && e.code() == 401) {
-                auth.withLock { if (session === s) expire() }
+                unauthorized(s)
                 true
             } else {
                 if (session === s) message.value = when {

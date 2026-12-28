@@ -59,7 +59,7 @@ jobs:
           :app:assemblePersonalBenchmark :benchmark:assembleBenchmark
           :app:assemblePersonalRelease :app:assemblePlayRelease :app:lintPersonalDebug
           -PincludeSmsBeta=true -PexpenseServer=https://ledger.example.test/
-          :app:assembleSmsRelease :app:bundleSmsRelease
+          :app:testSmsReleaseUnitTest :app:assembleSmsRelease :app:bundleSmsRelease
       - run: python3 tools/check_manifests.py --apks --sms
       - run: python3 tools/check_profile.py app/build/outputs/apk/sms/release/app-sms-release-unsigned.apk
       - run: python3 -B tools/test_manifests.py

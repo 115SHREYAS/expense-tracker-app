@@ -11,7 +11,7 @@ import check_manifests
 import check_profile
 
 ORIGIN = b"https://expenses.shreyasbuilds.dev/"
-VERSIONS = {14: "0.9.0", 15: "1.0.0"}
+VERSIONS = {14: "0.9.0", 15: "1.0.0", 16: "1.0.1", 17: "1.0.2"}
 
 
 def check(apk, expected):

@@ -10,7 +10,8 @@ import java.util.UUID
 /** Only structured fields leave this parser. A sender header is a filter, never proof of payment. */
 internal object BankSms {
     private val senders = mapOf(
-        "HDFCBK" to "HDFC", "HDFCCC" to "HDFC", "SBIBNK" to "SBI", "SBIINB" to "SBI", "SBIPSG" to "SBI",
+        "HDFCBK" to "HDFC", "HDFCBN" to "HDFC", "HDFCCC" to "HDFC",
+        "SBIBNK" to "SBI", "SBIINB" to "SBI", "SBIPSG" to "SBI",
         "ICICIB" to "ICICI", "ICICIT" to "ICICI", "AXISBK" to "Axis", "SBICRD" to "SBI Card", "AMEXIN" to "Amex",
     )
     val banks = senders.values.distinct()

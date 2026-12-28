@@ -1,5 +1,25 @@
 # Personal Android release candidate
 
+## 1.0.2 personal SMS update · code 17
+
+This update keeps the existing package, signing identity, permissions and Room schema. It fixes a missed background delivery during startup and adds optional encrypted SMS capture after login expiry or biometric lock. New Android logins last 30 days once the updated Worker is deployed separately. Installing the APK alone leaves the server deadline unchanged. The [SMS guide](SMS-BETA.md) describes the new status under Manage capture.
+
+The unsigned APK for this update is `ExpenseTracker-1.0.2-PersonalSMS-unsigned.apk`. Its SHA-256 is `65a63195df6e7c804d027e80c5967a3876a7d48d120f86963f12d8fdee4d3454`. Use the updated tools that recognize code 17. From the extracted update's android folder, run the following on the original Windows signing machine with the existing personal identity. Use the signed 1.0.0 or 1.0.1 installer as the previous APK.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$hash = '65a63195df6e7c804d027e80c5967a3876a7d48d120f86963f12d8fdee4d3454'
+$unsigned = '..\v1.0.2\ExpenseTracker-1.0.2-PersonalSMS-unsigned.apk'
+$previous = Read-Host 'Full path to the signed previous personal APK'
+$output = Join-Path (Split-Path $previous) 'ExpenseTracker-1.0.2-PersonalSMS.apk'
+$keyDirectory = Read-Host 'Directory containing the existing personal identity'
+& .\tools\Sign-PersonalApk.ps1 -KeyDirectory $keyDirectory -PreviousApk $previous -UnsignedApk $unsigned -ExpectedSha256 $hash -OutputApk $output
+```
+
+Verify the signed hash after transfer. Android should offer **Update**. Keep the existing installation and its data. The build is unsigned until the script succeeds.
+
+## Archived releases through 1.0.0
+
 **Unsigned. Hold installation until signing and hosted verification.** The app targets https://expenses.shreyasbuilds.dev/ and expects mobile protocol 1 and D1 through 0009. [Production approval and rollback](../docs/android-rollout.md), [verification results](VERIFICATION.md) and [Galaxy acceptance](GALAXY.md) are separate gates. No synthetic result qualifies an automation rule. Posting stays off.
 
 ## Verify the transfer

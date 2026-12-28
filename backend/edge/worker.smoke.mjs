@@ -143,6 +143,7 @@ test("packaged Worker uses private password RPC, scoped email codes, isolated le
     async function signedIn(r) {
       const result = await r.json();
       assert.equal(r.status, 200, JSON.stringify(result));
+      assert.match(r.headers.get("set-cookie"), /Max-Age=86400\b/);
       assert.deepEqual(Object.keys(result), ["user"]);
       assert.deepEqual(Object.keys(result.user).sort(), ["createdAt", "email", "id", "username"]);
       return { user: result.user, cookie: cookieFor(r, "session") };
@@ -216,6 +217,12 @@ test("packaged Worker uses private password RPC, scoped email codes, isolated le
       assert.equal(response.headers.has("set-cookie"), false);
       const session = await response.json();
       assert.equal(session.user.id, user.id);
+      assert.equal(session.expiresIn, 30 * 86400);
+      const remaining = await db
+        .prepare("SELECT expiresAt-unixepoch() AS remaining FROM login_sessions WHERE digest=?")
+        .bind(createHash("sha256").update("mobile:" + session.token).digest("hex"))
+        .first("remaining");
+      assert.ok(remaining > session.expiresIn - 60 && remaining <= session.expiresIn);
       return session.token;
     };
     const token = await signIn();
